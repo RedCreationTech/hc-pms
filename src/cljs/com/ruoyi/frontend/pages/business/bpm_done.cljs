@@ -4,6 +4,7 @@
     ["@ant-design/icons" :refer [ReloadOutlined RollbackOutlined]]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.components.time-format :refer [fmt-time]]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -15,8 +16,10 @@
        #js {:title "办理人" :dataIndex "assignee" :key "assignee" :width 120}
        #js {:title "流程实例" :dataIndex "process-instance-id" :key "process-instance-id"
             :width 90 :render (fn [v] (r/as-element (if v [antd/tag {:color "blue"} v] "-")))}
-       #js {:title "开始时间" :dataIndex "start-time" :key "start-time" :width 180}
-       #js {:title "结束时间" :dataIndex "end-time" :key "end-time" :width 180}
+       #js {:title "开始时间" :dataIndex "start-time" :key "start-time" :width 180
+            :render (fn [v] (r/as-element [:span (fmt-time v)]))}
+       #js {:title "结束时间" :dataIndex "end-time" :key "end-time" :width 180
+            :render (fn [v] (r/as-element [:span (fmt-time v)]))}
        #js {:title "操作" :key "action" :width 100
             :render (fn [_ ^js record]
                       (let [task (js->clj record :keywordize-keys true)]

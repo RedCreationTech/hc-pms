@@ -42,7 +42,10 @@
 
 (defn dept-tree-select
   "部门树选择器.
-  props: :value :on-change/:onChange :placeholder :allow-clear?"
+
+  支持的 props: :value :on-change/:onChange :placeholder :allow-clear? :popup-match-width?
+  :value 为 nil 时视为非受控, 置于 Form.Item 内时由 Form.Item 注入 value/onChange;
+  :popup-match-width? false 时下拉宽度不跟随输入框, 长部门名不再被压缩成逐字换行."
   [props]
   (let [props (normalize-props props)
         value (:value props)
@@ -58,14 +61,15 @@
         js/undefined)
       [])
     [antd/tree-select
-     {:style (merge {:width "100%"} (:style props))
-      :placeholder (or placeholder "请选择部门")
-      :allowClear (if (false? allow-clear?) false true)
-      :showSearch true
-      :treeDefaultExpandAll true
-      :loading loading?
-      :treeData (clj->js (build-tree-data items))
-      :value (when value (str value))
-      :on-change (fn [v]
-                   (when (fn? on-change)
-                     (on-change (when v (js/parseInt v 10)))))}]))
+     (cond-> {:style (merge {:width "100%"} (:style props))
+              :placeholder (or placeholder "请选择部门")
+              :allowClear (if (false? allow-clear?) false true)
+              :showSearch true
+              :treeDefaultExpandAll true
+              :loading loading?
+              :treeData (clj->js (build-tree-data items))}
+       (some? value) (assoc :value (str value))
+       (false? (:popup-match-width? props)) (assoc :popupMatchSelectWidth false)
+       true (assoc :on-change (fn [v]
+                                (when (fn? on-change)
+                                  (on-change (when (some? v) (js/parseInt v 10)))))))]))

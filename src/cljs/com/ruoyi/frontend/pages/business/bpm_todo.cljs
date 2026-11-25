@@ -10,6 +10,7 @@
     [com.ruoyi.frontend.components.bpm-flow-designer :as bpmfd]
     [com.ruoyi.frontend.components.form-render :as fr]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.components.time-format :refer [fmt-time]]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -48,7 +49,8 @@
             :width 180 :ellipsis true}
        #js {:title "流程实例" :dataIndex "process-instance-id" :key "process-instance-id"
             :width 80 :render (fn [v] (r/as-element (if v [antd/tag {:color "blue"} v] "-")))}
-       #js {:title "创建时间" :dataIndex "create-time" :key "create-time" :width 160}
+       #js {:title "创建时间" :dataIndex "create-time" :key "create-time" :width 160
+            :render (fn [v] (r/as-element [:span (fmt-time v)]))}
        #js {:title "操作" :key "action" :width 300
             :render (fn [_ ^js record]
                       (let [task (js->clj record :keywordize-keys true)

@@ -4,6 +4,8 @@
     ["@ant-design/icons" :refer [PlusOutlined ReloadOutlined]]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.components.dept-tree-select :refer [dept-tree-select]]
+    [com.ruoyi.frontend.components.form-dependencies :refer [form-field]]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -39,7 +41,9 @@
                  :onFinish (fn [v] (rf/dispatch [:hrm/submit (js->clj v :keywordize-keys true)]))}
       [antd/form-item {:label "工号" :name "emp_no" :rules [{:required true}]} [antd/input {:placeholder "工号"}]]
       [antd/form-item {:label "姓名" :name "name" :rules [{:required true}]} [antd/input {:placeholder "姓名"}]]
-      [antd/form-item {:label "部门ID" :name "dept_id"} [antd/input-number {:style {:width "100%"} :min 0}]]
+      [form-field {:label "部门" :name "dept_id"
+                   :child [dept-tree-select {:placeholder "请选择部门" :allow-clear? true
+                                             :popup-match-width? false}]}]
       [antd/form-item {:label "性别" :name "gender"} [antd/select {:style {:width "100%"}} [antd/select-option {:value "1"} "男"] [antd/select-option {:value "0"} "女"]]]
       [antd/form-item {:label "电话" :name "phone"} [antd/input {:placeholder "电话"}]]
       [antd/form-item {:label "入职日期" :name "hire_date"} [antd/input {:placeholder "YYYY-MM-DD"}]]]]))
