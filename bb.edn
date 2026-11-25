@@ -52,4 +52,15 @@
                            :task (deploy/logs! *command-line-args*)}
 
          deploy:rollback  {:doc  "回滚到上一版 jar 并重新验证"
-                           :task (deploy/rollback!)}}}
+                           :task (deploy/rollback!)}
+
+         ;; crapper/mutator 把"文件不在覆盖率报告里"当 0% 覆盖 (ub-tools/crapper/src/crapper/analyze.py
+         ;; 的 _coverage: None -> 0.0), 而 :cov 排除了 obs.trace 与 integrant.trace.
+         ;; 直接对 src/clj 全量分析会把这两个命名空间算成最差, 榜单失真.
+         ;; 这里只喂参与覆盖率统计的源码, 并复用 target/coverage/lcov.info (先跑 clj -M:cov --lcov).
+         crap {:doc  "CRAP 榜 (复用 target/coverage, 只看参与覆盖率的源码)"
+               :task (do (shell {:dir "."} "crapper --use-existing-coverage"
+                                "src/clj/com/ruoyi/bpm" "src/clj/com/ruoyi/domain"
+                                "src/clj/com/ruoyi/infra" "src/clj/com/ruoyi/web"
+                                "src/clj/com/ruoyi/core.clj" "src/clj/com/ruoyi/config.clj"
+                                "src/clj/com/ruoyi/task.clj"))}}}

@@ -94,3 +94,50 @@
                     acc
                     (recur (call 'dept-parent-id depts did) (inc n) (conj acc did))))]
       (is (= [20 10 100] chain)))))
+
+(def ^:private candidates
+  ;; candidate-names 的输入形状: candidate-param 下按策略取对应 id 列.
+  ;; ROLE/POST 用 some 做包含匹配 (一个用户可属多个角色/岗位),
+  ;; USER/DEPT_MEMBER 用 contains? 精确匹配.
+  [{:user_id 1 :user_name "alice" :dept_id 10 :role_ids [7 8] :post_ids [3]}
+   {:user_id 2 :user_name "bob" :dept_id 20 :role_ids [9] :post_ids [4]}
+   {:user_id 3 :user_name "carol" :dept_id 20 :role_ids [] :post_ids []}])
+
+
+(deftest candidate-names-test
+  (testing "USER 策略: 按 user-ids 精确取用户名"
+    (is (= ["alice" "bob"]
+           (call 'candidate-names {:candidate-strategy "USER"
+                                   :candidate-param {:user-ids [1 2]}}
+                 candidates))))
+  (testing "USER 策略: 数字与字符串 id 都能对上"
+    (is (= ["alice" "bob"]
+           (call 'candidate-names {:candidate-strategy "USER"
+                                   :candidate-param {:user-ids ["1" 2]}}
+                 candidates))))
+  (testing "ROLE 策略: 用户属于配置角色之一即入选 (包含匹配)"
+    (is (= ["alice" "bob"]
+           (call 'candidate-names {:candidate-strategy "ROLE"
+                                   :candidate-param {:role-ids [7 9]}}
+                 candidates))))
+  (testing "POST 策略: 用户岗位在配置里即入选"
+    (is (= ["bob"]
+           (call 'candidate-names {:candidate-strategy "POST"
+                                   :candidate-param {:post-ids ["4"]}}
+                 candidates))))
+  (testing "DEPT_MEMBER 策略: 按部门成员精确匹配"
+    (is (= ["bob" "carol"]
+           (call 'candidate-names {:candidate-strategy "DEPT_MEMBER"
+                                   :candidate-param {:dept-ids [20]}}
+                 candidates))))
+  (testing "未知策略返回空, 不抛异常"
+    (is (= [] (call 'candidate-names {:candidate-strategy "SELF"
+                                      :candidate-param {:user-ids [1]}}
+                    candidates))))
+  (testing "缺少 candidate-param 时按空 id 列处理"
+    (is (= [] (call 'candidate-names {:candidate-strategy "USER"} candidates))))
+  (testing "结果去重"
+    (is (= ["alice"]
+           (call 'candidate-names {:candidate-strategy "USER"
+                                   :candidate-param {:user-ids [1 1 "1"]}}
+                 candidates)))))

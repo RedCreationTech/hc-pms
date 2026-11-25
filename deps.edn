@@ -122,5 +122,28 @@
                                     "--html" "--text"
                                     "-e" "com.ruoyi.integrant.trace"
                                     "-e" "com.ruoyi.obs.trace"
-                                    "--runner" "clojure.test"]}}
+                                    "--runner" "clojure.test"]}
+
+           ;; crapper 跑覆盖率写死 `clj -M:cov --lcov` (见 ub-tools/crapper/src/crapper/runners.py
+           ;; 的 _cover_clojure). 这里给同名别名: 与 :coverage 相同, 只是 :main-opts 不再写死
+           ;; 输出开关, 让追加的 --lcov 生效并额外产出 target/coverage/lcov.info.
+           :cov {:extra-deps  {criterium/criterium                  {:mvn/version "0.4.6"}
+                               expound/expound                      {:mvn/version "0.9.0"}
+                               integrant/repl                       {:mvn/version "0.5.1"}
+                               pjstadig/humane-test-output          {:mvn/version "0.11.0"}
+                               ring/ring-devel                      {:mvn/version "1.15.3"}
+                               ring/ring-mock                       {:mvn/version "0.6.2"}
+                               org.clojure/tools.namespace          {:mvn/version "1.5.0"}
+                               peridot/peridot                      {:mvn/version "0.5.4"}
+                               org.clj-commons/byte-streams         {:mvn/version "0.3.4"}
+                               com.lambdaisland/classpath           {:mvn/version "0.6.58"}
+                               cloverage/cloverage                  {:mvn/version "1.2.4"}}
+                 :extra-paths ["env/dev/clj" "env/dev/resources" "env/test/resources" "test/clj"]
+                 :main-opts   ["-m" "cloverage.coverage"
+                               "-p" "src/clj"
+                               "-s" "test/clj"
+                               "-o" "target/coverage"
+                               "-e" "com.ruoyi.integrant.trace"
+                               "-e" "com.ruoyi.obs.trace"
+                               "--runner" "clojure.test"]}}
  }
