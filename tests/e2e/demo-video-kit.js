@@ -101,6 +101,20 @@ async function settle(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+// ── 页面导航记录 ──
+// Playwright 一段录像只对应一个页面, 章内 page.goto 之后注入的光标与时间码条会被销毁 (画面里鼠标消失,
+// 底部时间码条不再刷新). 这里记下每次导航开始的时刻 (T, 毫秒): compose.py 据此在时间码条缺失处切开录像,
+// 只在有时间码的段里解码, 并把需要重装的注入前的导航标为 clock=false.
+function trackNav(page, T, reapply) {
+  const navs = [];
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame()) return;
+    navs.push({ T: T(), clock: !reapply, url: frame.url() });
+    if (reapply) reapply(page);
+  });
+  return navs;
+}
+
 // ── 录屏时间轴 ──
 // 片段 = 某个镜头在某个账号录像中的一段连续画面; rec.cut 在不入镜的后台操作前后切开同一镜头, 下一条字幕在新片段开始时出现.
 
@@ -176,4 +190,4 @@ async function api(page, method, url, data, expected = 200) {
   return body.data;
 }
 
-module.exports = { VIEWPORT, wait, installCursor, installClock, glide, tap, typeInto, settle, recorder, login, api };
+module.exports = { VIEWPORT, wait, installCursor, installClock, trackNav, glide, tap, typeInto, settle, recorder, login, api };

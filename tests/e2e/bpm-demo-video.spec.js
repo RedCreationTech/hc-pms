@@ -34,12 +34,21 @@ const tbody = page => page.locator('.ant-table-tbody tr:not(.ant-table-measure-r
 const contentArea = page => page.locator('.ant-table-wrapper, .ant-pro-page-container, main').first();
 
 // 打开某模块页并等表格/空态稳定, 供镜头展示真实内容 (建模列表 / 报表看板等非填表镜头用).
+// 页面整页导航后, 应用在首帧画出来之前会先录到一段纯白 (录像里就是 0.4 秒白屏):
+// 等布局骨架与列表就位, 并且再等两帧绘制, 镜头起点才不会从白屏开始.
+async function paintReady(page) {
+  await page.locator('.app-layout, .ant-layout, main, #app').first().waitFor({ timeout: 15000 }).catch(() => {});
+  await settle(page);
+  await page.waitForTimeout(320);
+}
+
 async function openList(page, route) {
   await page.goto(route);
   await page.waitForLoadState('networkidle');
   try { await page.locator('.ant-table-tbody, .ant-empty').first().waitFor({ timeout: 4000 }); }
   catch (_) { await page.waitForTimeout(1500); }
   await settle(page);
+  await paintReady(page);
 }
 
 // ── 通用: 点某按钮弹出对话框 -> 逐字填表 -> 点确定 -> 等对话框关闭 -> (可选)等台账出现新行 ──
@@ -47,6 +56,7 @@ async function dialogCreate(page, { path, addButton, fill, rowMarker }) {
   await page.goto(path);
   await page.waitForLoadState('networkidle');
   await settle(page);
+  await paintReady(page);
   await tap(page, page.getByRole('button', { name: addButton }).first());
   const modal = page.getByRole('dialog').last();
   await expect(modal, `应弹出对话框: ${addButton}`).toBeVisible({ timeout: 10000 });
@@ -60,20 +70,38 @@ async function dialogCreate(page, { path, addButton, fill, rowMarker }) {
 }
 
 // ── 审批链: 在"我的待办"里定位某任务行 -> 点"通过" -> 填意见 -> 确定 -> 弹窗关闭 ──
-async function approveTodoTask(page, taskName, comment) {
-  await page.goto('/office/bpm/todo');
-  await page.waitForLoadState('networkidle');
+// 拆成"打开并填意见"与"提交"两步, 镜头内可在两步之间切字幕; approveTodoTask 保持整段一气呵成.
+const todoRow = (page, taskName) => tbody(page).filter({ hasText: taskName }).first();
+
+// 待办行是异步分页查询的结果: 逐行滑到可见位置会偶发 30 秒定位超时, 先等出现再滑动.
+async function expectTodoRow(page, taskName) {
+  await expect(todoRow(page, taskName), `待办应出现任务: ${taskName}`).toBeVisible({ timeout: 20000 });
   await settle(page);
-  const row = tbody(page).filter({ hasText: taskName }).first();
-  await expect(row, `待办应出现任务: ${taskName}`).toBeVisible({ timeout: 20000 });
-  await tap(page, row.getByRole('button', { name: /通\s*过/ }));
+}
+
+async function openApproveDialog(page, taskName, comment) {
+  await expectTodoRow(page, taskName);
+  await tap(page, todoRow(page, taskName).getByRole('button', { name: /通\s*过/ }));
   const modal = page.getByRole('dialog').filter({ hasText: taskName }).last();
   await expect(modal, `应弹出审批对话框: ${taskName}`).toBeVisible({ timeout: 10000 });
   const box = modal.getByPlaceholder(/意见/);
   await box.fill('');
   await box.pressSequentially(comment, { delay: 45 });
+  await settle(page);
+}
+
+async function runApprove(page, taskName) {
+  const modal = page.getByRole('dialog').filter({ hasText: taskName }).last();
   await tap(page, modal.getByRole('button', { name: OK_RE }));
   await expect(modal, '审批对话框提交后应关闭').toBeHidden({ timeout: 15000 });
+}
+
+async function approveTodoTask(page, taskName, comment) {
+  await page.goto('/office/bpm/todo');
+  await page.waitForLoadState('domcontentloaded');
+  await settle(page);
+  await openApproveDialog(page, taskName, comment);
+  await runApprove(page, taskName);
 }
 
 // ── 一次性准备 (不录像): 只建演示账号 -- common 角色员工 + hr 候选人 (请假终审节点 candidateUsers=hr). ──
@@ -96,6 +124,8 @@ async function prepare(page, suffix) {
   const hr = await ensureUser(page, { user_name: 'hr', nick_name: 'HR专员', role_id: common.role_id });
   return {
     suffix, empName, empId: emp.user_id, hrName: 'hr',
+    // 员工按每轮新建的账号录屏; 运维靶实例与 "我的已办" 需要 admin 名下数据, 故 admin 也补齐管理员角色.
+    adminName: 'admin',
     leaveReason: `家中有事申请年假三天_${suffix}`,
     reimburseReason: `出差交通报销_${suffix}`,
     calTitle: `项目周会_${suffix}`,
@@ -118,8 +148,12 @@ const CHAPTERS = {
     await rec.end();
 
     // 01-2 进入请假模型编辑器, 点击"流程设计"步骤, 设计器渲染总体流程节点
-    await page.goto(`/office/bpm/model/edit?id=${LEAVE_MODEL_ID}`);
-    await page.waitForLoadState('networkidle');
+    // 深链接 /office/bpm/model/edit?id=... 从地址栏打开时页面不挂载 (整页刷新后白屏, 自动化里表现为页面被关掉):
+    // 和真实用户一样从列表行点"设计"进入, 编辑器就是新开的页签, 地址栏也是正常的 SPA 路由.
+    const leaveRow = tbody(page).filter({ hasText: '请假' }).first();
+    await expect(leaveRow, '流程模型列表应有请假模板').toBeVisible({ timeout: 20000 });
+    await tap(page, leaveRow.getByRole('button', { name: /设\s*计/ }));
+    await page.getByText('流程设计', { exact: true }).first().waitFor({ timeout: 30000 });
     await settle(page);
     await rec.shot('01-2');
     await tap(page, page.getByText('流程设计', { exact: true }).first());
@@ -186,32 +220,36 @@ const CHAPTERS = {
     await settle(admin);
     await rec.end();
 
-    // 02-3 刷新待办推进到分管领导审批, 再次通过 -> 流转至 HR确认
+    // 02-3 待办推进到分管领导审批 -> 点通过填意见 -> 提交 -> 刷新待办, 该任务已流转给 HR.
+    // 待办页在镜内打开, 打开的等待与提交后的刷新都用 rec.next 对齐下一句字幕 (见 kit 的 cut 说明).
     await rec.shot('02-3');
-    await approveTodoTask(admin, '分管领导审批', '同意, 转人力备案');
-    await admin.goto('/office/bpm/todo');
-    await admin.waitForLoadState('networkidle');
-    await settle(admin);
+    await openList(admin, '/office/bpm/todo');
+    await expectTodoRow(admin, '分管领导审批');
+    await glide(admin, todoRow(admin, '分管领导审批'));
+    await rec.cut(() => openApproveDialog(admin, '分管领导审批', '同意, 转人力备案').then(() => settle(admin)));
+    await runApprove(admin, '分管领导审批');
+    await rec.cut(() => openList(admin, '/office/bpm/todo').then(() => settle(admin)));
+    // 任务已流转给 HR: 待办里可能只剩其它流程的同名任务或干脆没有, 停在待办列表画面即可, 不再点具体行.
     await glide(admin, contentArea(admin));
-    await rec.next();
     await settle(admin);
     await rec.end();
 
-    // 02-4 hr 候选人待办出现 HR确认, 点通过 -> 请假实例办结
+    // 02-4 hr 侧 HR确认 任务按候选人归属出现 -> 点通过填意见 -> 实例办结
     await rec.shot('02-4');
-    await approveTodoTask(hr, 'HR确认', '已备案, 批准');
-    await hr.goto('/office/bpm/todo');
-    await hr.waitForLoadState('networkidle');
-    await settle(hr);
+    await openList(hr, '/office/bpm/todo');
+    await expectTodoRow(hr, 'HR确认');
+    await glide(hr, todoRow(hr, 'HR确认'));
+    await rec.cut(() => openApproveDialog(hr, 'HR确认', '已备案, 批准').then(() => settle(hr)));
+    await runApprove(hr, 'HR确认');
+    await rec.cut(() => openList(hr, '/office/bpm/todo').then(() => settle(hr)));
     await glide(hr, contentArea(hr));
-    await rec.next();
     await settle(hr);
     await rec.end();
 
     // 02-5 员工回到请假页, 该请假状态由"审批中"翻为"已通过"
     await rec.shot('02-5');
     await emp.goto('/office/oa/leave');
-    await emp.waitForLoadState('networkidle');
+    await emp.waitForLoadState('domcontentloaded');
     await settle(emp);
     const myLeave = tbody(emp).filter({ hasText: st.leaveReason }).first();
     await expect(myLeave, '请假单应已通过').toContainText('已通过', { timeout: 15000 });
@@ -245,7 +283,7 @@ const CHAPTERS = {
     await rec.shot('03-2');
     await approveTodoTask(admin, '部门经理审批', '费用合理, 同意');
     await admin.goto('/office/bpm/todo');
-    await admin.waitForLoadState('networkidle');
+    await admin.waitForLoadState('domcontentloaded');
     await settle(admin);
     await glide(admin, contentArea(admin));
     await rec.next();
@@ -256,12 +294,12 @@ const CHAPTERS = {
     await rec.shot('03-3');
     await approveTodoTask(admin, '财务审核', '票据齐全, 准予核销');
     await admin.goto('/office/bpm/todo');
-    await admin.waitForLoadState('networkidle');
+    await admin.waitForLoadState('domcontentloaded');
     await settle(admin);
     await glide(admin, contentArea(admin));
     await rec.next();
     await emp.goto('/office/oa/reimburse');
-    await emp.waitForLoadState('networkidle');
+    await emp.waitForLoadState('domcontentloaded');
     await settle(emp);
     await rec.end();
   },
@@ -300,13 +338,19 @@ const CHAPTERS = {
 
   '05': async ({ pages, rec, st }) => {
     const page = pages.admin;
-    // 05-1 HRM 页面新增员工 (工号/姓名/电话)
+    // 05-1 HRM 页面新增员工 (工号/姓名/部门/电话)
     await rec.shot('05-1');
     await dialogCreate(page, {
       path: '/office/hrm/employee', addButton: '新增员工',
       fill: async (p, modal) => {
         await typeInto(p, modal.getByPlaceholder('工号'), st.hrmCode);
         await typeInto(p, modal.getByPlaceholder('姓名'), st.hrmName);
+        const deptField = modal.locator('.ant-form-item').filter({ hasText: '部门' }).first();
+        const deptPicker = deptField.locator('.ant-select').first();
+        await deptPicker.click();
+        // 部门树用 portal 渲染到 body 下 (不是 modal 后代), 选项须从页面级定位.
+        await page.locator('.ant-select-tree-title').filter({ hasText: /^研发部门$/ }).first().click({ timeout: 15000 });
+        await expect(deptPicker).toContainText('研发部门', { timeout: 5000 });
         await typeInto(p, modal.getByPlaceholder('电话'), '13800001234');
       },
       rowMarker: st.hrmName,
@@ -336,7 +380,7 @@ const CHAPTERS = {
   '06': async ({ pages, rec }) => {
     const page = pages.admin;
     await page.goto('/office/report');
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
     await settle(page);
     // 06-1 办公报表看板真实聚合统计 (跨请假/报销/员工/客户)
     await rec.shot('06-1');
@@ -351,37 +395,45 @@ const CHAPTERS = {
     const page = pages.employee;
 
     // 07-1 "我的流程"列表, 展示带 business_key 的实例行
+    // 07 章须随整片录制: 本员工的请假/报销实例由前序章节现场产生, 只重录本章时这里必然是空表.
     await openList(page, '/office/bpm/instance');
     await rec.shot('07-1');
-    const anyRow = tbody(page).first().or(page.locator('.ant-empty')).first();
+    // 列表里可能已有其它账号发起的实例 (演示库不是每次全新), 优先指向本片员工自己的实例行.
+    const ownRow = tbody(page).filter({ hasText: st.empName }).first();
+    const anyRow = (await ownRow.count()) ? ownRow : tbody(page).first().or(page.locator('.ant-empty')).first();
     await glide(page, anyRow);
     await rec.next();
     await glide(page, page.locator('.ant-table').first());
     await rec.end();
 
-    // 07-2 点开某实例的"详情" -> 流程图 tab (bpmn 高亮已完成/进行中节点)
+    // 07-2 点某实例的"详情"打开流程详情抽屉, 滚到"流程图"看高亮 (已完成绿色, 进行中蓝色; 未走到保持默认灰)
     await rec.shot('07-2');
-    const firstRow = tbody(page).filter({ hasText: /.+/ }).first();
-    if (await firstRow.count()) {
-      await tap(page, firstRow.getByRole('button', { name: /详\s*情|查看/ }).first()).catch(() => {});
+    const detailBtn = tbody(page).first().getByRole('button', { name: /详\s*情/ }).first();
+    if (await detailBtn.count()) {
+      await tap(page, detailBtn);
     } else {
-      await page.goto('/office/bpm/instance').catch(() => {});
+      await page.goto('/office/bpm/instance');
     }
-    await page.waitForLoadState('networkidle');
-    await settle(page);
-    const diagramTab = page.getByRole('tab', { name: /流程图|Diagram/ }).first();
-    if (await diagramTab.count()) await tap(page, diagramTab).catch(() => {});
-    await glide(page, page.locator('.bpmn-viewer, .bjs-diagram-parent, .ant-tabs-content, main').first());
+    const drawer = page.getByRole('dialog').filter({ hasText: /流程详情/ }).last();
+    await expect(drawer, '应打开实例详情抽屉').toBeVisible({ timeout: 15000 });
+    await expect(drawer.getByText('审批历史'), '详情抽屉应渲染审批历史').toBeVisible({ timeout: 15000 });
+    // 流程图画布是 bpmn-js 的 SVG (不带 .djs-container): 按抽屉里唯一的 svg 定位.
+    const canvas = drawer.locator('svg').first();
+    await canvas.waitFor({ state: 'visible', timeout: 20000 });
+    await drawer.getByText('流程图').first().scrollIntoViewIfNeeded();
+    await page.waitForTimeout(900);
+    await glide(page, drawer.getByText('流程图').first());
     await rec.next();
-    await settle(page);
+    await canvas.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(600);
+    await glide(page, canvas);
     await rec.end();
 
-    // 07-3 切换到"历史轨迹" tab, 时间轴展示提交->审批->通过
+    // 07-3 在同一个详情抽屉里回到"审批历史"时间轴 (基本流程之后的留痕段落)
     await rec.shot('07-3');
-    const histTab = page.getByRole('tab', { name: /历史|轨迹|History/ }).first();
-    if (await histTab.count()) await tap(page, histTab).catch(() => {});
+    await drawer.getByText('审批历史').first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(600);
-    await glide(page, page.locator('.ant-timeline, .ant-descriptions, .ant-tabs-content, main').first());
+    await glide(page, drawer.getByText('审批历史').first());
     await rec.next();
     await settle(page);
     await rec.end();
@@ -394,13 +446,17 @@ const CHAPTERS = {
 
     // 08-1 已办: 曾经审批过的任务 -> 点开某行查看表单与意见
     await openList(admin, '/office/bpm/done');
+    // 已办列表是异步查询. 骨架屏撤下、行渲染完再开镜头, 否则镜头里先是十几秒不动的占位骨架.
+    await expect(admin.locator('.ant-spin-spinning')).toHaveCount(0, { timeout: 20000 });
+    await expect(tbody(admin).first()).toBeVisible({ timeout: 20000 });
+    await settle(admin);
     await rec.shot('08-1');
     const doneRow = tbody(admin).first().or(admin.locator('.ant-empty')).first();
     await glide(admin, doneRow);
     await rec.next();
     if (await tbody(admin).count()) {
       await tap(admin, tbody(admin).first().getByRole('button', { name: /详\s*情|查看/ }).first()).catch(() => {});
-      await admin.waitForLoadState('networkidle');
+      await admin.waitForLoadState('domcontentloaded');
       await glide(admin, admin.locator('.ant-drawer, .ant-modal, main').first());
     }
     await rec.end();
@@ -442,7 +498,7 @@ const CHAPTERS = {
     // 09-2 激活
     await rec.shot('09-2');
     await admin.reload();
-    await admin.waitForLoadState('networkidle');
+    await admin.waitForLoadState('domcontentloaded');
     await settle(admin);
     const suspRow = tbody(admin).filter({ hasText: /激\s*活/ }).first();
     if (await suspRow.count()) {
@@ -457,7 +513,7 @@ const CHAPTERS = {
     // 09-3 终止(作废)
     await rec.shot('09-3');
     await admin.reload();
-    await admin.waitForLoadState('networkidle');
+    await admin.waitForLoadState('domcontentloaded');
     await settle(admin);
     const termRow = tbody(admin).filter({ hasText: /终\s*止/ }).first();
     if (await termRow.count()) {
@@ -528,7 +584,18 @@ const CHAPTERS = {
     const traModal = admin.getByRole('dialog').filter({ hasText: /转办任务/ }).last();
     await expect(traModal, '应弹出转办对话框').toBeVisible({ timeout: 10000 });
     await tap(admin, traModal.locator('.ant-select').first());
-    const traOpt = admin.locator('.ant-select-item-option').filter({ hasText: /HR专员|hr/ }).first();
+    // 下拉是虚拟列表 (演示库里 300+ 用户, hr 排在第 340 位之后), 必须滚动到 hr 出现再点它.
+    const traDropdown = admin.locator('.ant-select-dropdown:visible').first();
+    // 选项文字是昵称"hr:" 之外的 "HR专员" (用户名 hr 不直接显示), 用昵称匹配最稳.
+    const traOpt = admin.locator('.ant-select-item-option:visible').filter({ hasText: 'HR专员' }).first();
+    // 一次性滚到底 (逐步累加会被虚拟列表渲染回滚, 滚不到末尾), 再往上找 hr.
+    await traDropdown.locator('.rc-virtual-list-holder').first()
+      .evaluate(el => { el.scrollTop = el.scrollHeight; }).catch(() => {});
+    const holder = traDropdown.locator('.rc-virtual-list-holder').first();
+    for (let i = 0; i < 40 && !(await traOpt.count()); i++) {
+      await holder.evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - 300); }).catch(() => {});
+      await admin.waitForTimeout(150);
+    }
     await expect(traOpt, '转办下拉应出现 HR 用户').toBeVisible({ timeout: 5000 });
     await tap(admin, traOpt);
     await tap(admin, traModal.getByRole('button', { name: OK_RE }));
@@ -550,7 +617,16 @@ const CHAPTERS = {
     const signModal = admin.getByRole('dialog').filter({ hasText: /加签/ }).last();
     await expect(signModal, '应弹出加签对话框').toBeVisible({ timeout: 10000 });
     await tap(admin, signModal.locator('.ant-select').first());
-    const signOpt = admin.locator('.ant-select-item-option').filter({ hasText: /HR专员|hr/ }).first();
+    // 与转办同一套虚拟列表: 先滚到底再往上找"HR专员".
+    const signDropdown = admin.locator('.ant-select-dropdown:visible').first();
+    await signDropdown.locator('.rc-virtual-list-holder').first()
+      .evaluate(el => { el.scrollTop = el.scrollHeight; }).catch(() => {});
+    const signOpt = admin.locator('.ant-select-item-option:visible').filter({ hasText: 'HR专员' }).first();
+    for (let i = 0; i < 40 && !(await signOpt.count()); i++) {
+      await signDropdown.locator('.rc-virtual-list-holder').first()
+        .evaluate(el => { el.scrollTop = Math.max(0, el.scrollTop - 300); }).catch(() => {});
+      await admin.waitForTimeout(150);
+    }
     await expect(signOpt, '加签人下拉应出现 HR 用户').toBeVisible({ timeout: 5000 });
     await tap(admin, signOpt);
     await admin.keyboard.press('Escape');
@@ -565,6 +641,98 @@ const CHAPTERS = {
     await settle(admin);
     await rec.end();
   },
+
+  // 11 表单设计器: 从流程表单列表点"设计"进入设计器, 用模板铺字段, 改字段属性后保存 (真实 PUT 落库).
+  '11': async ({ pages, rec, st }) => {
+    const admin = pages.admin;
+
+    // 11-1 流程表单列表 -> 某表单的"设计" (设计器在 cut 之后才打开, 画布就绪后再切下一句字幕)
+    const designer = admin.getByRole('dialog').filter({ hasText: '表单设计' }).last();
+    // 登录页与首次导航必须在 shot 之前完成, 否则镜头会从登录页开始 (同 10-1 / 12-1).
+    await openList(admin, '/office/bpm/form');
+    const formRow = tbody(admin).first();
+    await expect(formRow, '流程表单列表应有可设计的内置表单').toBeVisible({ timeout: 15000 });
+    await rec.shot('11-1');
+    await rec.cut(async () => {
+      await tap(admin, formRow.getByRole('button', { name: /设\s*计/ }));
+      await expect(designer, '应打开表单设计器').toBeVisible({ timeout: 15000 });
+      await expect(designer.locator('.bpm-fd-lib-item').first(), '设计器应渲染组件库').toBeVisible({ timeout: 15000 });
+      await settle(admin);
+    });
+    await glide(admin, designer);
+    await rec.end();
+
+    // 11-2 套用模板 -> 改标题与必填 -> 保存表单 (PUT /business/bpm/form/:id)
+    await rec.shot('11-2');
+    const formName = `演示请假单_${st.suffix}`;
+    await tap(admin, designer.getByPlaceholder('表单名称'));
+    await designer.getByPlaceholder('表单名称').fill('');
+    await designer.getByPlaceholder('表单名称').pressSequentially(formName, { delay: 45 });
+    const tplSelect = designer.locator('.ant-select').first();
+    await glide(admin, tplSelect);
+    await tap(admin, tplSelect);
+    // AntD Select 的选项挂在 body 下的 .ant-select-item-option 里 (role=option 的节点在某些主题下被隐藏).
+    await tap(admin, admin.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: '请假申请' }).first());
+    const cards = designer.locator('.bpm-fd-card');
+    await expect.poll(() => cards.count(), { timeout: 10000, message: '套用模板后画布应出现字段' }).toBeGreaterThan(0);
+    // 选中第一个字段, 在右栏把标题改掉并勾选必填.
+    await tap(admin, cards.first());
+    const props = designer.locator('.bpm-fd-props, .bpm-fd-right').first();
+    const titleInput = (await props.count() ? props : designer).locator('input').first();
+    await tap(admin, titleInput);
+    await titleInput.fill('');
+    await titleInput.pressSequentially('请假事由(演示)', { delay: 40 });
+    const saveResp = admin.waitForResponse(r => r.url().includes('/business/bpm/form/') && r.request().method() === 'PUT', { timeout: 20000 }).catch(() => null);
+    await tap(admin, designer.getByRole('button', { name: '保存表单' }));
+    const saved = await saveResp;
+    if (saved) { const body = await saved.json().catch(() => ({})); expect(body.code, `保存表单: ${body.msg}`).toBe(200); }
+    await expect(designer, '保存后设计器应关闭').toBeHidden({ timeout: 15000 }).catch(() => {});
+    await settle(admin);
+    // 保存后回到列表: 第一条表单行仍在 (设计器保存的是字段 JSON, 名称沿用原值).
+    await expect(tbody(admin).first()).toBeVisible({ timeout: 10000 });
+    await glide(admin, contentArea(admin));
+    await settle(admin);
+    await rec.end();
+  },
+
+  // 12 模型与分类维护: 新建流程分类 (真实 POST 落库), 再回模型列表对照分类归属.
+  '12': async ({ pages, rec, st }) => {
+    const admin = pages.admin;
+    const catName = `演示分类_${st.suffix}`;
+
+    // 12-1 流程分类 -> 新增 -> 填名称/编码/排序 -> 确定
+    // 与 11-1 同理: 登录页与首次导航先走完再开镜头.
+    await openList(admin, '/office/bpm/category');
+    await rec.shot('12-1');
+    await glide(admin, contentArea(admin));
+    await rec.next();
+    await dialogCreate(admin, {
+      path: '/office/bpm/category', addButton: /新增流程分类|新增/,
+      fill: async (p, modal) => {
+        await typeInto(p, modal.getByPlaceholder('分类名称'), catName);
+        await typeInto(p, modal.getByPlaceholder('编码'), `demo_${st.suffix}`);
+        // 排序是 antd InputNumber: 这个主题下渲染成 text 输入框, 没有 role=spinbutton.
+        await typeInto(p, modal.getByPlaceholder('排序'), '9');
+      },
+    });
+    // 演示库累积了上百条历史分类 (测试遗留), 列表按 order_num/sort 排序, 新分类落在末页:
+    // 落库真值改用与前端同一条查询的 HTTP 复核 (按名称过滤), 画面停在分类台账第一页.
+    const found = await api(admin, 'GET', `/api/business/bpm/category?name=${encodeURIComponent(catName)}&page=1&size=10`);
+    expect(found.total, `新建的分类应可经分类列表查到: ${catName}`).toBeGreaterThan(0);
+    await settle(admin);
+    await glide(admin, contentArea(admin));
+    await settle(admin);
+    await rec.end();
+
+    // 12-2 回到流程模型列表, 展示模型与分类的归属关系
+    await rec.shot('12-2');
+    await openList(admin, '/office/bpm/model');
+    const modelRow = tbody(admin).filter({ hasText: '请假' }).first();
+    await expect(modelRow, '流程模型列表应有请假模板').toBeVisible({ timeout: 20000 });
+    await glide(admin, modelRow);
+    await settle(admin);
+    await rec.end();
+  },
 };
 
 test.describe('BPM 与办公一体化演示视频录屏 (真实逐步操作)', () => {
@@ -573,43 +741,90 @@ test.describe('BPM 与办公一体化演示视频录屏 (真实逐步操作)', (
   test('流程建模发布 / 请假逐级审批 / 报销审批 / OA / HRM / CRM / 报表 (录屏 + 时间轴)', async ({ browser }) => {
     // DEMO_CHAPTERS="10" 只重录指定章: 不清空整个 raw (其它章 webm 合成仍需), 仅删被重录章的 webm.
     const only = process.env.DEMO_CHAPTERS ? process.env.DEMO_CHAPTERS.split(',').map(s => s.trim()).filter(Boolean) : null;
+    const RESUME_FROM = (process.env.DEMO_RESUME_FROM || '').trim();
+    const wanted = only || (RESUME_FROM ? S.chapters.map(c => c.no).filter(n => n >= RESUME_FROM) : null);
     fs.mkdirSync(RAW, { recursive: true });
-    if (only) {
+    if (wanted) {
       for (const f of fs.readdirSync(RAW)) {
-        if (only.some(c => f.startsWith(`ch-${c}-`) || f.startsWith(`ch-${c.slice(1)}-`))) fs.rmSync(path.join(RAW, f), { force: true });
+        if (wanted.some(c => f.startsWith(`ch-${c}-`) || f.startsWith(`ch-${c.slice(1)}-`))) fs.rmSync(path.join(RAW, f), { force: true });
       }
     } else {
       fs.rmSync(RAW, { recursive: true, force: true });
       fs.mkdirSync(RAW, { recursive: true });
     }
+    // 光标与时间码条注入页面主世界 (context.addInitScript 只对之后新建的 document 生效, 恢复录屏上下文时还要用).
+    const applyOverlays = p => Promise.all([installCursor.toString(), installClock.toString()].map(
+      fn => p.evaluate(`(${fn})()`).catch(() => {})));
+    const installOverlays = async (context) => {
+      await context.addInitScript(installCursor);
+      // 时间码条固定在视口底部; 若上层元素新建层叠上下文, 全屏接管的层会把它整段盖住 (曾导致整章解不出时间码).
+      await context.addInitScript(installClock);
+      await context.addInitScript(() => {
+        const put = () => {
+          const c = document.getElementById('__demo_clock');
+          if (c) c.style.setProperty('z-index', '2147483647', 'important');
+        };
+        const id = setInterval(put, 200);
+        setTimeout(() => clearInterval(id), 15000);
+      });
+    };
     const recorded = async () => {
       const context = await browser.newContext({ baseURL: BASE_URL, viewport: VIEWPORT, recordVideo: { dir: RAW, size: VIEWPORT } });
-      await context.addInitScript(installCursor);
-      await context.addInitScript(installClock);
+      await installOverlays(context);
       const page = await context.newPage();
-      return { context, page, t0: Date.now() };
+      // 时间码 t0 取"首个页面开始加载"的时刻: Playwright 的 webm 第一帧正是那一刻,
+      // 而上下文创建到第一次导航之间还有空白期. 用创建时刻当 t0 会让 identity 对齐整体偏晚 (画面领先字幕).
+      const loaded = page.waitForEvent('load').catch(() => {});
+      const rec_ctx = { context, page, t0: null, navs: [] };
+      rec_ctx.t0Promise = loaded.then(() => (rec_ctx.t0 = Date.now()));
+      // 章内的整页导航 (如审批链 approveTodoTask 的 goto) 会销毁注入的光标与时间码条, 录像里留下无法解码、
+      // 也没有鼠标的洞. 导航一开始就重新注入, 并把它记进 reloads.json 供 compose.py 按段解码时间码.
+      // 重新注入: 两者都可直接在当前页面主世界重跑, 对已加载的页面立即生效.
+      rec_ctx.navs = kit.trackNav(page, () => Date.now(), applyOverlays);
+      return rec_ctx;
     };
 
+    // 只重录部分章节 (DEMO_CHAPTERS / DEMO_RESUME_FROM) 时沿用上次的 state.json: 新后缀会让 07/08 章找不到
+    // 前序章节现场产生的实例, 而前序章节的 webm 这次并不重录, 画面与台账必须对得上.
+    const partial = wanted && wanted.length > 0 && wanted.length < S.chapters.length;
+    const saved = !fs.existsSync(path.join(OUT, 'state.json')) ? null
+      : JSON.parse(fs.readFileSync(path.join(OUT, 'state.json'), 'utf8'));
+    const reuse = partial && saved && saved.empName ? saved : null;
+    console.log(reuse ? `partial run: reuse state suffix=${reuse.suffix}` : 'full run: new state suffix');
+
     // 准备 (不录像): 只建演示账号 (员工 + hr 候选人), 业务数据全部留给录屏镜头现场操作产生.
+    // 复用旧 state 时不重跑 prepare, 但仍要先登录一次 admin, 后面的各章会各自登录.
     const prepCtx = await browser.newContext({ baseURL: BASE_URL, viewport: VIEWPORT });
     const prep = await prepCtx.newPage();
     await login(prep);
-    const st = await prepare(prep, Date.now().toString(36).slice(-4));
+    // 每次整片录制换新后缀 (staff/title 也随之换), 复用旧后缀会命中上一次留下的账号与台账行.
+    const st = reuse || await prepare(prep, Date.now().toString(36).slice(-4) + Math.floor(Math.random() * 4096).toString(36));
     await prepCtx.close();
 
     const creds = { admin: ['admin', 'admin123'], employee: [st.empName, PASSWORD], hr: [st.hrName, PASSWORD] };
     const clips = [];
     for (const chapter of S.chapters) {
       if (only && !only.includes(chapter.no)) continue;
+      // DEMO_RESUME_FROM=<chapter>: 从指定章录到末章 (前序章节的 webm 已被 DEMO_CHAPTERS 一并跳过, 不会重新录制).
+      if (RESUME_FROM && chapter.no < RESUME_FROM) continue;
       const whos = [...new Set(S.shots.filter(s => s.chapter === chapter.no).map(s => s.who))];
       const ctx = {};
       const errors = [];
       for (const who of whos) {
         ctx[who] = await recorded();
         ctx[who].page.on('pageerror', error => errors.push(`${who}: ${error.message}`));
-        await login(ctx[who].page, ...creds[who]);
+        // 先导航到登录页, 避免录像开头一段空白 (webm 起点的页面时刻)
+        await ctx[who].page.goto('/').catch(() => {});
+        // 导航本身会重建 document: addInitScript 的新文档钩子在页面已加载时才补跑, 先显式装一次再等稳定.
+        await applyOverlays(ctx[who].page);
+        await settle(ctx[who].page);
+        await ctx[who].page.getByPlaceholder('用户名').fill(creds[who][0]);
+        await ctx[who].page.getByPlaceholder('密码').fill(creds[who][1]);
+        await ctx[who].page.getByRole('button', { name: /登\s*录/ }).click();
+        await expect.poll(() => ctx[who].page.evaluate(() => localStorage.getItem('ruoyi_token'))).toBeTruthy();
       }
-      const rec = kit.recorder(S, ctx);
+      // recorder 用 now(who) = (Date.now() - pages[who].t0)/1000 记时刻: 传进去的必须带 t0 (ctx 里的 t0 是 Promise).
+      const rec = kit.recorder(S, Object.fromEntries(Object.entries(ctx).map(([who, c]) => [who, { page: c.page, t0: c.t0 }])));
       const pages = Object.fromEntries(Object.entries(ctx).map(([k, v]) => [k, v.page]));
       try {
         await CHAPTERS[chapter.no]({ pages, rec, st });
@@ -622,15 +837,20 @@ test.describe('BPM 与办公一体化演示视频录屏 (真实逐步操作)', (
           await c.page.video().saveAs(path.join(OUT, rel));
           await c.page.video().delete();
           c.rel = rel;
+          // 导航时刻是台账时钟 (Date.now()); compose.py 需要的是"秒进录像": 以首个 load 为 0 点换算.
+          fs.writeFileSync(path.join(OUT, rel.replace(/\.webm$/, '.reloads.json')),
+            JSON.stringify(c.navs.map(n => ({ t: (n.T - c.t0) / 1000, clock: n.clock, url: n.url })), null, 2));
         }
       }
       expect([...new Set(rec.timeline.clips.map(c => c.shot))], `第 ${chapter.no} 章镜头须与分镜一致`)
         .toEqual(S.shots.filter(s => s.chapter === chapter.no).map(s => s.id));
-      clips.push(...rec.timeline.clips.map(c => ({ ...c, video: ctx[c.who].rel, t0: ctx[c.who].t0 })));
+      const t0s = await Promise.all(Object.values(ctx).map(c => c.t0Promise));
+      const t0Of = Object.fromEntries(Object.keys(ctx).map((who, i) => [who, t0s[i]]));
+      clips.push(...rec.timeline.clips.map(c => ({ ...c, video: ctx[c.who].rel, t0: t0Of[c.who] })));
     }
-    const expectedShots = only ? S.shots.filter(s => only.includes(s.chapter)).map(s => s.id) : S.shots.map(s => s.id);
+    const expectedShots = wanted ? S.shots.filter(s => wanted.includes(s.chapter)).map(s => s.id) : S.shots.map(s => s.id);
     expect([...new Set(clips.map(c => c.shot))]).toEqual(expectedShots);
-    const outName = only ? 'timeline.partial.json' : 'timeline.json';
+    const outName = wanted ? 'timeline.partial.json' : 'timeline.json';
     fs.writeFileSync(path.join(OUT, outName),
       JSON.stringify({ viewport: VIEWPORT, recorded_at: new Date().toISOString(), clips }, null, 2));
     fs.writeFileSync(path.join(OUT, 'state.json'), JSON.stringify(st, null, 2));

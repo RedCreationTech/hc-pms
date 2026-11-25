@@ -76,6 +76,38 @@ def probe_duration(path):
     return float(res.stdout.strip())
 
 
+def frame_count(path):
+    res = run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-count_packets',
+               '-show_entries', 'stream=nb_read_packets', '-of', 'default=nw=1:nk=1', path])
+    return int(res.stdout.strip())
+
+
+def band_rows(rel):
+    """录像底部灰色补边的行数 (从页面最后一整行往下全是同一灰度).
+
+    取样点在页面中段: 章节卡片与登录页没有补边, 取整片都会得到的中间帧最稳.
+    """
+    if rel in _BANDS:
+        return _BANDS[rel]
+    path = os.path.join(OUT, rel)
+    width, height = map(int, run(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries',
+                                  'stream=width,height', '-of', 'csv=p=0:s=x', path]).stdout.strip().split('x'))
+    at = frame_count(path) / FPS / 2
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', f'{at:.2f}', '-i', path, '-frames:v', '1',
+                          '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], capture_output=True).stdout
+    rows = 0
+    for y in range(height - 1, 0, -1):
+        row = raw[y * width:(y + 1) * width]
+        if not row or max(row) - min(row) > 2 or abs(row[0] - BAND_FILL) > 6:
+            break
+        rows += 1
+    _BANDS[rel] = rows if rows < height // 2 else 0
+    return _BANDS[rel]
+
+
+_BANDS = {}
+
+
 def mimo_synth(text, dest_raw_wav):
     """Synthesize one narration line via Xiaomi MiMo TTS (OpenAI-compatible chat.completions).
 
@@ -181,36 +213,166 @@ def clip_video(timeline, clip):
     return clip.get('video') or timeline['videos'][clip['who']]
 
 
+_SEGMENTS = {}
+_LUMA = {}
+_VAR = {}
+
+
+def segments(rel):
+    """Split a recording where the picture is not the running app (soft/hard reloads).
+
+    The recorder logs every main-frame navigation to <raw>.reloads.json as {t, clock, url}: t counts
+    seconds into the video, clock is False for a navigation the injected overlays do not survive
+    (a real document load). A navigation keeps the document alive but still blanks the screen for a
+    moment (the SPA router remounts the page), so it is not usable material either: the clip is cut
+    there instead of spanning the transition. Returns [(seek, length)] covering the recorded span.
+    """
+    if rel in _SEGMENTS:
+        return _SEGMENTS[rel]
+    marks = [0.0]
+    rl = f'{os.path.splitext(rel)[0]}.reloads.json'
+    if os.path.exists(os.path.join(OUT, rl)):
+        marks += sorted({r['t'] for r in json.load(open(os.path.join(OUT, rl), encoding='utf-8')) if r['t'] > 0.05})
+    # 录像起点到首个导航之间是正常画面 (登录), 不能因为没有导航记录就整段丢掉;
+    # total 用帧数换算: webm 的 format duration 只是容器标称值, 个别录像会短于实际帧.
+    total = frame_count(os.path.join(OUT, rel)) / FPS
+    marks = [m for m in marks if m < total - 0.05] + [total]
+    _SEGMENTS[rel] = [(a, b - a) for a, b in zip(marks, marks[1:]) if b > a + 0.05]
+    return _SEGMENTS[rel]
+
+
 def reading_time(text):
     # Same rule as storyboard.js minDuration: at least 2.8 s, 6.5 characters per second.
     return max(2.8, len(text) / 6.5)
 
 
+def luma(rel):
+    """Per-frame mean brightness of a recording (one byte per pixel at 80x45), for static detection."""
+    if rel in _LUMA:
+        return _LUMA[rel]
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', os.path.join(OUT, rel), '-vf',
+                          'fps=%d,scale=80:45,format=gray' % FPS, '-f', 'rawvideo', '-'],
+                         capture_output=True).stdout
+    size = 80 * 45
+    _LUMA[rel] = [sum(raw[i * size:(i + 1) * size]) / size for i in range(len(raw) // size)]
+    return _LUMA[rel]
+
+
+def variance(rel):
+    """Per-frame mean-square brightness of the content area, for blank (skeleton/spinner) detection.
+
+    A layout skeleton and a "loading" table both look washed out: almost no dark pixels, so the
+    mean square stays low.  Real pages here carry a dark sidebar and a filled table, so the same
+    measure jumps well above it.  Means alone cannot tell them apart (both are near-white).
+    """
+    if rel in _VAR:
+        return _VAR[rel]
+    # Skip the sidebar so its constant dark block does not mask a blank content area.
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', os.path.join(OUT, rel), '-vf',
+                          'fps=%d,crop=iw*5/6:ih*0.8:iw/6:ih*0.1,scale=80:45,format=gray' % FPS,
+                          '-f', 'rawvideo', '-'],
+                         capture_output=True).stdout
+    size = 80 * 45
+    _VAR[rel] = [sum(b * b for b in raw[i * size:(i + 1) * size]) / size
+                 for i in range(len(raw) // size)]
+    return _VAR[rel]
+
+
+def visual_change(rel, start, end):
+    """Earliest moment in (start, end) whose picture differs from the frame before it, else None.
+
+    Recording a long wait (a dialog submitting, a route settling) leaves the same picture on screen
+    for many seconds; the clip can skip straight to the first frame that actually shows the result.
+    """
+    lum = luma(rel)
+    a = max(1, int(start * FPS))
+    for i in range(a, min(int(end * FPS), len(lum))):
+        if abs(lum[i] - lum[i - 1]) > 1.5:
+            return i / FPS if i / FPS - start > 0.25 else None
+    return None
+
+
+def trim_loading(rel, start, dur, threshold=45000):
+    """Drop the skeleton/spinner stretch at the head of a piece, if any.
+
+    A page navigation inside a shot paints a layout skeleton, then an empty content area, then the
+    real table.  That middle state reads as a white flash in the video.  Keep only the first frames
+    of it (so the motion still reads as a load) and resume where the content arrives.
+    """
+    var = variance(rel)
+    a, b = int(start * FPS), min(int((start + dur) * FPS), len(var))
+    if a >= b:
+        return start, dur
+    i = a
+    while i < b and var[i] >= threshold:
+        i += 1
+    if i >= b or i - a > int(1.2 * FPS):  # no blank head, or the whole piece is blank: leave it alone
+        return start, dur
+    j = i
+    while j < b and var[j] < threshold:
+        j += 1
+    if j >= b:  # 整段到尾都是空白, 没有可接回的画面: 原样保留
+        return start, dur
+    head = 0.12  # a sliver of the skeleton keeps the cut from looking like a jump
+    new_start = start + min(i - a, int(head * FPS)) / FPS
+    return new_start, start + dur - new_start
+
+
 def pieces_for(clip):
-    """Split a clip at its caption cues; each piece plays at one speed (1.0 for short intervals)."""
+    """Turn each caption cue into one piece of the clip (cut at the cue, each with its own speed).
+
+    rec.cut 已在导航处把同一句话切成多段 (每个 cue 就是一段), 不需要再合并: 合并会把导航后
+    才开始的画面并回导航前的时刻, 播放出来的正是加载中的白屏. 这里只按 cue 顺序取源区间.
+
+    一段停留超过 HOLD 且画面几乎不动时, 只保留到第一次出现结果画面为止, 剩余部分按 FF_RATE 快进,
+    否则"发布后等网络空闲"这类等待会把整段录像拖成十几到几十秒的静止画面.
+    """
     cues = clip['cues']
-    out = []
+    # 每个像素区间: 真实播放 keep 秒, 剩下的按 FF_RATE 快进 (或整段跳过).
+    spans = []
     for i, cue in enumerate(cues):
         src_start = clip['start'] if i == 0 else cue['t']
         src_end = cues[i + 1]['t'] if i + 1 < len(cues) else clip['end']
-        src_dur = max(0.04, src_end - src_start)
+        spans.append([src_start, max(0.04, src_end - src_start)])
+    out = []
+    for i, cue in enumerate(cues):
+        src_start, src_dur = spans[i]
+        # 导航后先出现骨架屏再空一片再出表格, 这段白色闪烁不进正片 (见 trim_loading).
+        src_start, src_dur = trim_loading(clip['video'], src_start, src_dur)
         keep = max(HOLD, reading_time(cue['text']) + 2.0)
+        if src_dur > keep:
+            # 先按 keep 实时播放; 之后若画面一直不动, 从第一个变化帧起才继续 (变化帧留在下一段, 不吞掉结果页).
+            moved = visual_change(clip['video'], src_start + keep, src_start + src_dur)
+            if moved:
+                src_dur = moved - src_start
         shown = src_dur if src_dur <= keep else keep + (src_dur - keep) / FF_RATE
+        # cue 可能在被裁掉的开头里: 已过去的时刻按 0 处理, 保证字幕不会跑到镜头之外.
+        lead_src = max(0.0, cue['t'] - src_start)
         out.append({'src': round(src_start - clip['start'], 3), 'src_dur': round(src_dur, 3),
-                    'speed': round(src_dur / shown, 4), 'text': cue['text'], 'lead': max(0.0, cue['t'] - src_start)})
+                    'speed': round(src_dur / shown, 4), 'text': cue['text'], 'lead': min(lead_src, shown)})
     return out
 
 
 CLOCK_Y, CLOCK_H, CLOCK_BITS, CLOCK_BLOCK, CLOCK_MOD = 892, 8, 27, 56, 1 << 24
+# Playwright 录像在视口底部补的灰色底带 (1600x900 的录像里页面只画到第 813 行, 其余 87 行是灰块).
+# 合成时裁掉并竖向放大回原高度, 否则每帧画面底部压着一条灰边. 可用 DEMO_CLOCK_BAND 覆盖.
+BAND_FILL = 128
 
 
-def frame_clock(rel):
+def seek_args(seek):
+    return ['-ss', f'{seek:.3f}'] if seek else []
+
+
+def frame_clock(rel, seek=0.0, length=None):
     """Read the time-code strip (see installClock in the spec) from every frame of a recording.
 
     Returns a list of (video_seconds, epoch_ms_mod_2^24) for the frames whose code decodes cleanly
     (start bits 1,0 and even parity); frames caught mid-update or before the page loaded are skipped.
+    seek/length restrict the read to one recording segment (see segments()); video_seconds stay
+    relative to the whole recording, i.e. seek is added back.
     """
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', os.path.join(OUT, rel), '-vf',
+    raw = subprocess.run(['ffmpeg', '-v', 'error'] + seek_args(seek) + ['-i', os.path.join(OUT, rel)]
+                         + (['-t', f'{length:.3f}'] if length else []) + ['-vf',
                           f'fps={FPS},crop=1600:{CLOCK_H}:0:{CLOCK_Y},format=gray', '-f', 'rawvideo', '-'],
                          capture_output=True).stdout
     size = 1600 * CLOCK_H
@@ -228,7 +390,7 @@ def frame_clock(rel):
         value = 0
         for bit in bits[2:26]:
             value = value * 2 + bit
-        out.append((i / FPS, value))
+        out.append((seek + i / FPS, value))
     return out
 
 
@@ -239,7 +401,9 @@ def clock_mapper(rel, t0):
     the app for most of the take), fall back to an identity mapping so composition still proceeds
     using the recorder's own per-chapter timestamps; the caller reports which recordings fell back.
     """
-    frames = frame_clock(rel)
+    frames = []
+    for seek, length in segments(rel):
+        frames.extend(frame_clock(rel, seek, length))
     if not frames:
         ident = lambda seconds: seconds  # noqa: E731 - 无时间码时按录像时钟近似对齐
         return (ident, ident), 0
@@ -268,22 +432,51 @@ def clock_mapper(rel, t0):
     return (to_video, to_video_end), len(frames)
 
 
+LAG_TOLERANCE = 0.5  # 时间码把镜头起点挪动超过该秒数即视为对齐不可信 (见 align)
+
+
 def align(timeline):
-    """Move clip and cue times from the timeline clock onto each recording's frames via the time code."""
-    mappers, report = {}, {}
+    """Move clip and cue times from the timeline clock onto each recording's frames via the time code.
+
+    to_video() 在时间码解码稀疏时只能落到"解码序列里第一个不早于目标时刻的帧": 若这段录屏
+    只在很早的画面解出过时间码, 后面所有镜头都会被钉到那一帧, 先到的镜头之间会重叠, 后面的
+    镜头被挤成 0 长又撑成 1 秒 (曾经的 25 秒 lag). 因此按录像逐个确认: 若该录像多数镜头迁移
+    量都在容差内, 只放弃离群镜头 (回落到录制端自己的相对时间); 若整体离群, 整段录像都回落,
+    并记入 report 供 main() 打印. 缺时间码的录像仍按 identity 处理 (与改动前一致).
+"""
+    mappers, skipped = {}, []
+    groups = {}
+    for c in timeline['clips']:
+        if 't0' in c:
+            groups.setdefault(clip_video(timeline, c), []).append(c)
+    decoded = {}
+    for rel, clips in groups.items():
+        # decoded 是"该录像解出时间码的帧数": 0 表示整段录像回落 identity, 打印时据此提示.
+        mappers[rel], decoded[rel] = clock_mapper(rel, clips[0]['t0'])
+        if decoded[rel]:
+            # 可信度按"起点没被时间码挪动过"的镜头数判定 (结束帧会落在导航处的解码空洞里, 不参与判定).
+            # 页面导航后的解码空洞已由 segments() 标出, 但正好跨在空洞之前的镜头起点贴不住目标时刻:
+            # 这类镜头在容差内即视为正确, 离群镜头单独回落到录制端时间.
+            to_video = mappers[rel][0]
+            moved = sum(1 for c in clips
+                        if to_video(c['start']) - LAG_TOLERANCE * 2 <= c['start'] <= to_video(c['start']) + LAG_TOLERANCE)
+            if moved * 2 <= len(clips):
+                mappers[rel] = (lambda seconds: seconds, lambda seconds: seconds)
+                skipped.append(rel)
     for clip in timeline['clips']:
         if 't0' not in clip:
             continue  # older recordings without a time code: assume the clocks match
-        rel = clip_video(timeline, clip)
-        if rel not in mappers:
-            mappers[rel], report[rel] = clock_mapper(rel, clip['t0'])
-        to_video, to_video_end = mappers[rel]
+        to_video, to_video_end = mappers[clip_video(timeline, clip)]
         start, end = to_video(clip['start']), to_video_end(clip['end'])
         clip['lag'] = round(start - clip['start'], 2)
-        for cue in clip['cues']:
-            cue['t'] = max(start, to_video(cue['t']))
-        clip['start'], clip['end'] = start, max(end, start + 1.0)
-    return report
+        if abs(clip['lag']) > LAG_TOLERANCE:
+            start, end = clip['start'], clip['end']
+            skipped.append(f"{clip['shot']}@{clip_video(timeline, clip)}")
+        else:
+            for cue in clip['cues']:
+                cue['t'] = max(start, to_video(cue['t']))
+        clip['start'], clip['end'] = start, max(end, start + 0.2)
+    return decoded, skipped
 
 
 def build_edl(timeline, board, narr_durs=None):
@@ -393,8 +586,10 @@ def render_clip(it, screen, dest):
     fr = it['frames']
     dur = fr / FPS
     pieces = it.get('pieces') or [{'src': 0.0, 'src_dur': it['duration'], 'speed': 1.0}]
-    # The bottom CLOCK_H rows carry the time code; crop them (the background frame shows through).
-    graph = [f'[1:v]crop=1600:{CLOCK_Y}:0:0,setpts=PTS-STARTPTS' + (f',split={len(pieces)}' + ''.join(f'[i{i}]' for i in range(len(pieces))) if len(pieces) > 1 else '[i0]')]
+    # Playwright 录像在视口底部补了一条灰带 (见 BAND_FILL): 先裁掉, 再把画面竖向放大回原高度,
+    # 否则每帧屏幕底部都压着一条灰边. 灰带高度按录像实测, 不写死 (不同通道/窗口高度会不同).
+    band = band_rows(it['video'])
+    graph = [f'[1:v]crop=1600:{screen["h"] - band}:0:0,scale=1600:{screen["h"]}:flags=lanczos,setpts=PTS-STARTPTS' + (f',split={len(pieces)}' + ''.join(f'[i{i}]' for i in range(len(pieces))) if len(pieces) > 1 else '[i0]')]
     for i, pc in enumerate(pieces):
         graph.append(f"[i{i}]trim=start={pc['src']:.3f}:duration={pc['src_dur']:.3f},setpts=(PTS-STARTPTS)/{pc['speed']}[p{i}]")
     joined = ''.join(f'[p{i}]' for i in range(len(pieces)))
@@ -407,7 +602,12 @@ def render_clip(it, screen, dest):
     graph.append(f"[0:v][fg]overlay={screen['x']}:{screen['y']}:eof_action=repeat,format=yuv420p[v]")
     fg = ';'.join(graph)
     source = sum(pc['src_dur'] for pc in pieces)
-    run(['ffmpeg', '-y', '-v', 'error', '-loop', '1', '-framerate', str(FPS), '-i', os.path.join(OUT, it['background']),
+    # 背景必须用 -f lavfi 的 loop 滤镜生成: 若用 `-loop 1 -framerate 25 -i bg.png` 作输入 0,
+    # ffmpeg 会把输入 1 也按输出帧率 25fps 重新打时间戳; 而录像实际比 25fps 时长多出几帧
+    # (如 62.96s 却存了 1574 帧), 尾帧被挤到末尾后整段相对 -ss/trim 偏移数秒, 画面串成别的片段/白屏.
+    # lavfi 循环图不参与"按帧率补齐", 录像保持原始时间戳, seek 与 timeline 记录的时刻一致.
+    bg = f"loop=loop=-1:size=1:start=0,trim=duration={source + 1.0:.3f},setpts=PTS-STARTPTS,format=rgba"
+    run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', f'movie={os.path.join(OUT, it["background"])},{bg}',
          '-ss', f"{it['start']:.3f}", '-t', f'{source + 0.5:.3f}', '-i', os.path.join(OUT, it['video']),
          '-filter_complex', fg, '-map', '[v]', '-frames:v', str(fr),
          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-pix_fmt', 'yuv420p', dest])
@@ -425,7 +625,7 @@ def main():
     board = json.load(open(os.path.join(OUT, 'storyboard.json'), encoding='utf-8'))
     # 分镜可声明各录像账号的画面标签 (accounts: {who: 标签}); 未声明时沿用 项目经理/独立审核人.
     ACCOUNTS.update(board.get('accounts') or {})
-    decoded = align(timeline)
+    decoded, skipped = align(timeline)
     if decoded:
         fallback = [rel for rel, n in decoded.items() if n == 0]
         lags = [c['lag'] for c in timeline['clips'] if 'lag' in c]
@@ -436,6 +636,12 @@ def main():
             print(f'WARNING: {len(fallback)}/{len(decoded)} recording(s) had no decodable time code; '
                   f'used recorder timestamps (approximate caption sync) for: '
                   + ', '.join(sorted(os.path.basename(r) for r in fallback)))
+        if skipped:
+            print(f'WARNING: {len(skipped)} clip(s) moved more than {LAG_TOLERANCE}s or sat on an '
+                  f'unreliable recording; used recorder timestamps instead: ' + ', '.join(skipped))
+        short = [f"{c['shot']}={c['end'] - c['start']:.1f}s" for c in timeline['clips'] if c['end'] - c['start'] < 2.0]
+        if short:
+            print('WARNING: clips shorter than 2s after alignment: ' + ', '.join(short))
     for rel in sorted({clip_video(timeline, c) for c in timeline['clips']}):
         length = probe_duration(os.path.join(OUT, rel))
         last = max(c['end'] for c in timeline['clips'] if clip_video(timeline, c) == rel)
