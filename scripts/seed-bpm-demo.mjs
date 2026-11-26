@@ -59,18 +59,16 @@ async function existingReimburseKeys() {
 
 // ── 审批推进 ──────────────────────────────────────────────────────────────
 
-// 请假 BPMN 的 HR 节点候选人硬编码为 hr, 种子必须先确保该账号存在.
+// 请假 BPMN 的 HR 节点候选人硬编码为 hr. 该账号由迁移 202611260001-ensure-hr-user 补齐,
+// 这里只做体检: 缺失说明迁移没跑, 直接报告而不代建, 免得出现两套密码来源.
 const HR_PASSWORD = 'Hr@seed2026';
 
-async function ensureHrUser() {
+async function checkHrUser() {
   const users = await get('/api/system/user?page=1&size=200');
   const rows = users.rows || users || [];
-  if (rows.some(u => u.user_name === 'hr')) { log('[prep] hr 用户已存在'); return; }
-  await post('/api/system/user', {
-    user_name: 'hr', nick_name: 'HR专员', password: HR_PASSWORD,
-    dept_id: 4, roles: [2], posts: [], status: '0', remark: 'BPM 演示数据: 请假审批 HR 确认节点候选人',
-  });
-  log('[prep] 已创建 hr 用户');
+  if (rows.some(u => u.user_name === 'hr')) { log('[prep] hr 用户已存在'); return true; }
+  log('[warn] 缺少 hr 用户, 迁移 202611260001-ensure-hr-user 未生效, HR 节点将无法自动审批');
+  return false;
 }
 
 // 任务与业务单按 process-instance-id 关联, instance-name 只含用户名与天数.
@@ -135,7 +133,7 @@ async function main() {
   T.admin = await login('admin', ADMIN_PASSWORD);
   log(`[login] ok base=${BASE}`);
 
-  await ensureHrUser();
+  await checkHrUser();
   try { T.hr = await login('hr', HR_PASSWORD); } catch (e) {
     log(`[prep] hr 登录失败(${e.message}), HR 节点将无法自动审批`);
   }
