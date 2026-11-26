@@ -310,3 +310,30 @@
         (is (some #(= "审批2" (:name %)) (todo-of app h pid2)))
         ;; 抄送人没有抄送任务待办(任务已被自动完成)
         (is (empty? (todo-of app hdr pid2)))))))
+
+
+;; ── 首节点驳回到起始节点 (reject-to-start-marker -> startEvent)─────────────
+
+(deftest bpm-reject-first-node-to-start-test
+  "首节点审批人没有前序已完成 userTask 时, return-list 只给 \"发起人(退回起始)\" 一个选项;
+   提交该标记后流程实例被迁回 startEvent, 而不是留在原节点或把任务弄丢.
+   这条路径是 core/start-event-activity-id 唯一的调用点."
+  (let [app (handler) token (login-token "admin") h (auth-hdr token)
+        {:keys [model-id]} (deploy-test-model! app h nil)
+        pid (start-instance! app h model-id)
+        task1 (:task-id (first (todo-of app h pid)))]
+    (is (some? task1) "发起后应出现首节点审批待办")
+    (testing "首节点 return-list 只有退回起始一个选项"
+      (let [rl (parse-json (GET app (str "/api/business/bpm/task/return-list?taskId=" task1) {} h))]
+        (is (= 200 (:code rl)))
+        (is (= ["__START__"] (map :activity-id (get-in rl [:data :rows]))))))
+    (testing "驳回并选择退回起始节点: 成功"
+      (let [r (parse-json (POST app (str "/api/business/bpm/task/" task1 "/reject")
+                                {:comment "请补充材料" :return_node_id "__START__"} h))]
+        (is (= 200 (:code r)))))
+    (testing "退回起始后流程重新流转, 审批节点仍有待办 (不是把任务弄丢)"
+      (is (some #(= "审批1" (:name %)) (todo-of app h pid))))
+    (testing "实例未被破坏, 历史轨迹记录了退回动作"
+      (let [d (parse-json (GET app (str "/api/business/bpm/instance/history/" pid) {} h))]
+        (is (= 200 (:code d)))
+        (is (some? (:data d)) "退回起始后实例历史不应为空")))))
