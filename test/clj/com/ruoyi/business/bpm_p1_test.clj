@@ -367,3 +367,69 @@
             (is (wait-for #(= "vip" (instance-var pid "level"))))
             (is (= "vip" (instance-var pid "level"))))))
       (finally (stop-receiver! receiver)))))
+
+
+;; ── parse-elements 直接解析分支 (private, 经 var 调用) ──────────────
+
+(def ^:private parse-elements* @#'bpm-flow/parse-elements)
+
+(deftest parse-elements-branches-test
+  (testing "属性齐全的 userTask: 节点名/办理人/候选用户/候选组/节点配置"
+    (let [xml (str "<definitions><userTask id=\"t1\" name=\"审批\" "
+                   "flowable:assignee=\"alice\" flowable:candidateUsers=\"bob, carol\" "
+                   "flowable:candidateGroups=\"g1,g2\">"
+                   "<extensionElements><flowable:property name=\"nodeConfig\" "
+                   "value=\"{&quot;nodeType&quot;:&quot;USER_TASK&quot;}\"/></extensionElements>"
+                   "</userTask></definitions>")
+          {:keys [nodes]} (parse-elements* xml)]
+      (is (= 1 (count nodes)))
+      (let [n (get nodes "t1")]
+        (is (= "userTask" (:type n)))
+        (is (= "审批" (:name n)))
+        (is (= "alice" (:assignee n)))
+        (is (= ["bob" "carol"] (:candidate-users n)))
+        (is (= ["g1" "g2"] (:candidate-groups n)))
+        (is (= "USER_TASK" (get-in n [:config :nodeType]))))))
+  (testing "无 id 的元素被忽略, 空 XML 返回空结构"
+    (let [{:keys [nodes flows]} (parse-elements* "<definitions><userTask name=\"x\"/></definitions>")]
+      (is (empty? nodes))
+      (is (empty? flows)))
+    (is (= {:nodes {} :flows []} (parse-elements* ""))))
+  (testing "自闭合 sequenceFlow 与带条件体的 sequenceFlow 都能解析"
+    (let [xml (str "<definitions>"
+                   "<sequenceFlow id=\"f1\" sourceRef=\"a\" targetRef=\"b\"/>"
+                   "<sequenceFlow id=\"f2\" sourceRef=\"b\" targetRef=\"c\">"
+                   "<conditionExpression xsi:type=\"tFormalExpression\">${approved == true}</conditionExpression>"
+                   "</sequenceFlow>"
+                   "<sequenceFlow id=\"f3\" targetRef=\"d\"/>"
+                   "</definitions>")
+          {:keys [flows]} (parse-elements* xml)
+          by-id (into {} (map (juxt :id identity)) flows)]
+      (is (= 2 (count flows)) "缺 sourceRef 的 f3 被丢弃")
+      (is (nil? (by-id "f3")))
+      (is (false? (:cond? (by-id "f1"))))
+      (is (nil? (:expr (by-id "f1"))))
+      (is (true? (:cond? (by-id "f2"))))
+      (is (= "${approved == true}" (:expr (by-id "f2"))))
+      (is (= "b" (:src (by-id "f2"))))
+      (is (= "c" (:tgt (by-id "f2"))))))
+  (testing "callActivity 多实例: 串行标记与完成比例换算"
+    (let [xml (str "<definitions><callActivity id=\"ca\" name=\"子流程\">"
+                   "<extensionElements><flowable:property name=\"nodeConfig\" "
+                   "value=\"{&quot;child-process-key&quot;:&quot;sub&quot;}\"/></extensionElements>"
+                   "<multiInstanceLoopCharacteristics isSequential=\"true\">"
+                   "<completionCondition>${nrOfCompletedInstances / nrOfInstances >= 0.75}</completionCondition>"
+                   "</multiInstanceLoopCharacteristics></callActivity></definitions>")
+          {:keys [nodes]} (parse-elements* xml)
+          cfg (get-in nodes ["ca" :config])]
+      (is (true? (:mi-enable cfg)))
+      (is (true? (:mi-sequential cfg)))
+      (is (= 75 (:mi-ratio cfg)))
+      (is (= "sub" (:child-process-key cfg)))))
+  (testing "nodeConfig 非法 JSON 时静默丢弃, 不影响节点解析"
+    (let [xml (str "<definitions><userTask id=\"t2\" name=\"x\">"
+                   "<extensionElements><flowable:property name=\"nodeConfig\" value=\"not-json\"/>"
+                   "</extensionElements></userTask></definitions>")
+          {:keys [nodes]} (parse-elements* xml)]
+      (is (= "x" (get-in nodes ["t2" :name])))
+      (is (nil? (get-in nodes ["t2" :config]))))))

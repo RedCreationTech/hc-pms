@@ -32,54 +32,80 @@
       (str/replace "&amp;" "&")))
 
 
+(defn- parse-mi-config
+  "从 callActivity 块回读多实例配置:isSequential 标志与完成比例(百分比整数).
+   非 callActivity 或没有多实例节点时返回 nil."
+  [tag block]
+  (when (= "callActivity" tag)
+    (when-let [mb (re-find #"(?s)<multiInstanceLoopCharacteristics([^>]*)>(.*?)</multiInstanceLoopCharacteristics>" block)]
+      (let [attrs (second mb)
+            mi-body (nth mb 2)
+            seq? (= "true" (attr #"isSequential=\"([^\"]*)\"" attrs))
+            ratio (some-> (re-find #"nrOfCompletedInstances / nrOfInstances >= ([0-9.]+)" mi-body)
+                          second Double/parseDouble)]
+        {:mi-enable true
+         :mi-sequential seq?
+         :mi-ratio (when ratio (int (Math/round (* 100 ratio))))}))))
+
+
+(defn- parse-node-config
+  "元素块里的节点配置:先读 extensionElements 的 nodeConfig JSON,再叠加多实例回读值.
+   JSON 非法时静默丢弃该部分, 不中断整个解析."
+  [tag block body]
+  (let [cfg (when-let [m (re-find #"name=\"nodeConfig\" value=\"([^\"]*)\"" body)]
+              (try (json/parse-string (unescape-xml (second m)) true) (catch Exception _ nil)))]
+    (merge cfg (parse-mi-config tag block))))
+
+
+(defn- parse-element
+  "单个 BPMN 元素块 -> 节点 map. 无 id 时返回 nil, 调用方据此跳过."
+  [tag block]
+  (when-let [id (attr #"id=\"([^\"]+)\"" block)]
+    (let [body (or (attr (re-pattern (str "(?s)<" tag "\\b[^>]*?>(.*?)</" tag ">")) block) "")
+          cfg (parse-node-config tag block body)]
+      [id (cond-> {:type tag :name (or (attr #"name=\"([^\"]*)\"" block) "")}
+            (attr #"flowable:assignee=\"([^\"]*)\"" block)
+            (assoc :assignee (attr #"flowable:assignee=\"([^\"]*)\"" block))
+            (attr #"flowable:candidateUsers=\"([^\"]*)\"" block)
+            (assoc :candidate-users (str/split (attr #"flowable:candidateUsers=\"([^\"]*)\"" block) #",\s*"))
+            (attr #"flowable:candidateGroups=\"([^\"]*)\"" block)
+            (assoc :candidate-groups (str/split (attr #"flowable:candidateGroups=\"([^\"]*)\"" block) #",\s*"))
+            cfg (assoc :config cfg))])))
+
+
+(defn- parse-flow
+  "单个 sequenceFlow 条目 -> 边 map. 缺 id 或 sourceRef 时返回 nil."
+  [b]
+  (let [el (if (string? b) b (first b))
+        body (if (string? b) "" (second b))
+        id (attr #"id=\"([^\"]+)\"" el)
+        src (attr #"sourceRef=\"([^\"]+)\"" el)
+        expr (some-> (attr #"(?s)conditionExpression[^>]*>(.*?)</conditionExpression>" body) unescape-xml)]
+    (when (and id src)
+      {:id id
+       :src src
+       :tgt (attr #"targetRef=\"([^\"]+)\"" el)
+       :cond? (boolean expr)
+       :expr expr})))
+
+
 (defn- parse-elements
   "解析 BPMN XML:
    {:nodes {id {:type :name :assignee :candidate-users :candidate-groups :config}}
     :flows [{:id :src :tgt :cond? :expr}]}
    P1:callActivity 的 multiInstanceLoopCharacteristics 回读为子流程多实例配置(mi-*)."
   [x]
-  (let [nodes (atom {}) flows (atom [])]
-    (doseq [tag element-tags
-            block (re-seq (re-pattern (str "(?s)<" tag "\\b[^>]*?(?:/>|>.*?</" tag ">)")) x)
-            :let [id (attr #"id=\"([^\"]+)\"" block)]]
-      (when id
-        (let [body (or (attr (re-pattern (str "(?s)<" tag "\\b[^>]*?>(.*?)</" tag ">")) block) "")
-              cfg (when-let [m (re-find #"name=\"nodeConfig\" value=\"([^\"]*)\"" body)]
-                    (try (json/parse-string (unescape-xml (second m)) true) (catch Exception _ nil)))
-              ;; 子流程多实例回读:miList_<id> collection + isSequential + completionCondition 比例
-              mi (when (= "callActivity" tag)
-                   (when-let [mb (re-find #"(?s)<multiInstanceLoopCharacteristics([^>]*)>(.*?)</multiInstanceLoopCharacteristics>" block)]
-                     (let [attrs (second mb)
-                           mi-body (nth mb 2)
-                           seq? (= "true" (attr #"isSequential=\"([^\"]*)\"" attrs))
-                           ratio (some-> (re-find #"nrOfCompletedInstances / nrOfInstances >= ([0-9.]+)" mi-body)
-                                         second Double/parseDouble)]
-                       {:mi-enable true
-                        :mi-sequential seq?
-                        :mi-ratio (when ratio (int (Math/round (* 100 ratio))))})))
-              cfg (merge cfg mi)
-              el (cond-> {:type tag :name (or (attr #"name=\"([^\"]*)\"" block) "")}
-                   (attr #"flowable:assignee=\"([^\"]*)\"" block)
-                   (assoc :assignee (attr #"flowable:assignee=\"([^\"]*)\"" block))
-                   (attr #"flowable:candidateUsers=\"([^\"]*)\"" block)
-                   (assoc :candidate-users (str/split (attr #"flowable:candidateUsers=\"([^\"]*)\"" block) #",\s*"))
-                   (attr #"flowable:candidateGroups=\"([^\"]*)\"" block)
-                   (assoc :candidate-groups (str/split (attr #"flowable:candidateGroups=\"([^\"]*)\"" block) #",\s*"))
-                   cfg (assoc :config cfg))]
-          (swap! nodes assoc id el))))
-    (doseq [b (concat (re-seq #"<sequenceFlow[^>]*?/>" x)
-                      (re-seq #"(?s)<sequenceFlow\b[^>]*?(?<!/)>(.*?)</sequenceFlow>" x))]
-      (let [el (if (string? b) b (first b))
-            body (if (string? b) "" (second b))
-            id (attr #"id=\"([^\"]+)\"" el)
-            expr (some-> (attr #"(?s)conditionExpression[^>]*>(.*?)</conditionExpression>" body) unescape-xml)]
-        (when (and id (attr #"sourceRef=\"([^\"]+)\"" el))
-          (swap! flows conj {:id id
-                             :src (attr #"sourceRef=\"([^\"]+)\"" el)
-                             :tgt (attr #"targetRef=\"([^\"]+)\"" el)
-                             :cond? (boolean expr)
-                             :expr expr}))))
-    {:nodes @nodes :flows @flows}))
+  (let [nodes (into {}
+                    (keep identity
+                          (for [tag element-tags
+                                block (re-seq (re-pattern (str "(?s)<" tag "\\b[^>]*?(?:/>|>.*?</" tag ">)")) x)]
+                            (parse-element tag block))))
+        flows (into []
+                    (keep identity
+                          (for [b (concat (re-seq #"<sequenceFlow[^>]*?/>" x)
+                                          (re-seq #"(?s)<sequenceFlow\b[^>]*?(?<!/)>(.*?)</sequenceFlow>" x))]
+                            (parse-flow b))))]
+    {:nodes nodes :flows flows}))
 
 
 (defn- type-map

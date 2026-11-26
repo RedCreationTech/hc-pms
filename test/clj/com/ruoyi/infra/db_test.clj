@@ -3,6 +3,7 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
+    [com.ruoyi.infra.datasource :as ds]
     [com.ruoyi.infra.db :as db]
     [next.jdbc :as jdbc]
     [next.jdbc.result-set :as rs]))
@@ -160,3 +161,41 @@
           (is (str/includes? sql "table_type = 'BASE TABLE'")))))
     (testing "未知数据库类型返回空列表"
       (is (= [] (db/get-tables (fake-db "PostgreSQL")))))))
+
+
+(deftest test-swap-db!
+  (testing "不可热切换的 DataSource 直接抛错, 不做任何副作用"
+    (let [migrated (atom nil)
+          swapped (atom nil)]
+      (with-redefs [ds/swappable? (constantly false)
+                    db/make-hikari-datasource (fn [& _] (do (reset! swapped :created) nil))
+                    db/run-migrations! (fn [& args] (reset! migrated args))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"可热切换"
+                              (db/swap-db! {:db.sql/connection :plain-ds} "jdbc:sqlite:x.db")))
+        (is (nil? @migrated) "不应运行迁移")
+        (is (nil? @swapped) "不应创建连接池"))))
+  (testing "可切换路径: 建池 -> 迁移 -> 换代理 -> 关旧池 -> 重绑 query-fn"
+    (let [conn {:proxy true}
+          closed? (atom false)
+          old-ds (reify java.io.Closeable (close [_] (reset! closed? true)))
+          new-ds :new-pool
+          migrated (atom nil)
+          set-dyn (atom nil)]
+      (with-redefs [ds/swappable? (constantly true)
+                    db/make-hikari-datasource (fn [url opts] (reset! migrated {:url url :opts opts}) new-ds)
+                    db/run-migrations! (fn [d dir] (swap! migrated assoc :ds d :dir dir))
+                    ds/swap-delegate! (fn [_conn nds] (is (= new-ds nds)) old-ds)
+                    db/detect-db-type (constantly "SQLite")
+                    resolve (fn [sym] (case sym
+                                        com.ruoyi.integrant.trace/set-dynamic! (fn [k f] (reset! set-dyn [k f]))
+                                        conman.core/bind-connection-map (fn [_conn _opts & _files] {:fns {}})
+                                        nil))]
+        (let [r (db/swap-db! {:db.sql/connection conn} "jdbc:sqlite:new.db" {:pool-size 3})]
+          (is (= {:db-type "SQLite" :jdbc-url "jdbc:sqlite:new.db" :migration-dir "migrations-sqlite"} r))
+          (is (= "jdbc:sqlite:new.db" (:url @migrated)))
+          (is (= {:pool-size 3} (:opts @migrated)))
+          (is (= new-ds (:ds @migrated)))
+          (is (= "migrations-sqlite" (:dir @migrated)))
+          (is (true? @closed?) "旧连接池应被关闭")
+          (is (= :db.sql/query-fn (first @set-dyn)) "应重绑 query-fn")
+          (is (fn? (second @set-dyn))))))))
