@@ -513,6 +513,20 @@
        vec))
 
 
+(defn- element-xml
+  "节点自身的元素 XML(自闭合或带 body)与可选超时边界事件 XML.
+   返回 nil 或 {:element xml :timeout xml}."
+  [tag el-id node cand multi-el router? default-cid]
+  (let [attrs (node-attrs el-id node multi-el router? default-cid)
+        body (node-body node el-id router? multi-el)
+        element (if body
+                  (str "<" tag attrs cand ">" body "</" tag ">")
+                  (str "<" tag attrs cand "/>"))
+        timeout-el (when (contains? user-task-types (:type node))
+                     (timeout-boundary-el el-id (:config node)))]
+    {:element element :timeout timeout-el}))
+
+
 (defn tree->bpmn
   "流程节点树 → BPMN XML 字符串.
    model-key 作为 BPMN process id,保证部署后流程定义 key 与模型 key 一致.
@@ -542,14 +556,9 @@ gw-counter (atom 0)
                        default-cid (when (and branch? child-node)
                                      (emit child-node nil))
                        multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
-                       attrs (node-attrs el-id node multi-el router? default-cid)
-                       timeout-el (when (contains? user-task-types type) (timeout-boundary-el el-id config))
-                       body (node-body node el-id router? multi-el)]
-                   (swap! parts conj
-                          (if body
-                            (str "<" tag attrs cand ">" body "</" tag ">")
-                            (str "<" tag attrs cand "/>")))
-                   (when timeout-el (swap! parts conj timeout-el))
+                       {:keys [element timeout]} (element-xml tag el-id node cand multi-el router? default-cid)]
+                   (swap! parts conj element)
+                   (when timeout (swap! parts conj timeout))
                    (when parent-id
                      (swap! flows conj {:src parent-id :tgt el-id :cond? false}))
                    (if branch?
