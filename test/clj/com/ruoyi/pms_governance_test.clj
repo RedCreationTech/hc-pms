@@ -7547,6 +7547,65 @@
         (is (nil? (:variance r)))))))
 
 
+(deftest charter-budget-baseline-branch-table
+  ;; 对账状态表: 未批准/未声明/无基线/币种不符/平/超/欠, 以及百分比与差额符号
+  (let [c (fn [budget cur & {:keys [status]}]
+            {:status (or status "approved") :revision 1 :code "charter"
+             :initial_budget budget :budget_currency cur})
+        b (fn [minor cur] {:id "v" :kind "budget" :version_no 1 :status "approved"
+                           :currency cur :entries [{:amount_minor minor}]})
+        r charter-baseline/reconciliation]
+    (testing "没有已批准章程: not_declared, 即使有财务基线"
+      (let [x (r [(c "100.00" "CNY" :status "draft")] (b 10000 "CNY"))]
+        (is (= "not_declared" (:state x)))
+        (is (false? (:available x)))
+        (is (true? (get-in x [:baseline :present])))))
+    (testing "章程未填初始预算: not_declared"
+      (is (= "not_declared" (:state (r [(c nil "CNY")] (b 10000 "CNY"))))))
+    (testing "无财务预算版本: no_baseline, 差额与百分比都为空"
+      (let [x (r [(c "100.00" "CNY")] nil)]
+        (is (= "no_baseline" (:state x)))
+        (is (false? (:available x)))
+        (is (nil? (:variance x)))
+        (is (nil? (:variance_pct x)))
+        (is (false? (get-in x [:baseline :present])))))
+    (testing "超额: 差额与百分比为正, over_budget 为真"
+      (let [x (r [(c "100.00" "CNY")] (b 12550 "CNY"))]
+        (is (= "over" (:state x)))
+        (is (= 2550 (:variance_minor x)))
+        (is (= "25.50" (:variance x)))
+        (is (= 26 (:variance_pct x)) "25.5% 四舍五入到整数")
+        (is (true? (:over_budget x)))
+        (is (false? (:within_budget x)))))
+    (testing "欠额: 差额与百分比为负, within_budget 为真"
+      (let [x (r [(c "100.00" "CNY")] (b 5040 "CNY"))]
+        (is (= "under" (:state x)))
+        (is (= -4960 (:variance_minor x)))
+        (is (= -50 (:variance_pct x)))
+        (is (true? (:within_budget x)))
+        (is (false? (:over_budget x)))))
+    (testing "币种不符: 不比较金额, 百分比为空"
+      (let [x (r [(c "100.00" "CNY")] (b 10000 "USD"))]
+        (is (= "currency_mismatch" (:state x)))
+        (is (false? (:currency_match x)))
+        (is (nil? (:variance_minor x)))
+        (is (nil? (:variance_pct x)))))
+    (testing "章程预算为 0: 有差额也算不出百分比, 不抛除零"
+      (let [x (r [(c "0" "CNY")] (b 100 "CNY"))]
+        (is (= "over" (:state x)))
+        (is (nil? (:variance_pct x)))))
+    (testing "多版本章程取最新已批准的一版"
+      (let [x (r [(c "100.00" "CNY") (c "200.00" "CNY")] (b 20000 "CNY"))]
+        (is (= "aligned" (:state x)))
+        (is (= "200.00" (get-in x [:charter :amount])))))
+    (testing "基线版本未批准: approved 为 false, 状态照常计算"
+      (let [x (r [(c "100.00" "CNY")]
+                 {:id "v" :version_no 3 :status "draft" :currency "CNY"
+                  :entries [{:amount_minor 10000}]})]
+        (is (false? (get-in x [:baseline :approved])))
+        (is (= "aligned" (:state x)))))))
+
+
 (deftest charter-scope-exclusions-and-acceptance-criteria-map-to-wbs-leaves
   (testing "纯函数口径: 排除项命中汇总或叶节点编号/名称即已声明, 验收准则命中叶节点或覆盖需求正文即已映射"
     (let [tasks [{:task_id "s" :task_type "summary" :wbs_code "1" :name "整机集成"}
