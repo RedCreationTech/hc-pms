@@ -354,6 +354,80 @@
           action)))))
 
 
+(defn- empty-action
+  "候选为空时的兜底动作: 按 assign-empty-handler 自动通过/自动驳回/指派成员/转交管理员."
+  [node-config users]
+  (let [eh (:assign-empty-handler node-config)
+        etype (or (:type eh) "TO_ADMIN")]
+    (case etype
+      "AUTO_PASS" [:complete true]
+      "AUTO_REJECT" [:complete false]
+      "ASSIGN_USER" (let [names (user-names-of users (:user-ids eh))]
+                      (if (seq names) [:assign names] [:assign ["admin"]]))
+      [:assign ["admin"]])))
+
+
+(defn- pick-action
+  "候选非空时: RANDOM 随机一人指派, 否则整体作为候选人."
+  [random? candidates]
+  (if random? [:assign [(rand-nth candidates)]] [:candidates candidates]))
+
+
+(defn- adjust-start-user
+  "按 assign-start-user-handler-type 调整候选: SKIP 排除发起人,
+   ASSIGN_DEPT_LEADER 把发起人换成其部门负责人."
+  [candidates users depts start-user start-handler]
+  (let [leaders-of (fn [dept-id]
+                     (when-let [d (first (filter #(= (str dept-id) (str (:dept_id %))) depts))]
+                       (when-let [leader (or (:leader_id d) (:leader d))]
+                         (user-names-of users [leader]))))
+        dept-of-start (fn []
+                        (when start-user
+                          (:dept_id (first (filter #(= start-user (str (:user_name %))) users)))))]
+    (cond
+      (= start-handler "SKIP") (remove #(= start-user %) candidates)
+      (= start-handler "ASSIGN_DEPT_LEADER")
+      (if (some #(= start-user %) candidates)
+        (concat (remove #(= start-user %) candidates) (leaders-of (dept-of-start)))
+        candidates)
+      :else candidates)))
+
+
+(defn- dynamic-action
+  "动态策略: create 时解析候选人, 按发起人策略调整后给出动作; 无人时走空策略."
+  [engine query-fn task node-config users depts random?]
+  (let [strategy (:candidate-strategy node-config)
+        param (or (:candidate-param node-config) {})
+        start-user (some-> (.getVariable task "startUserId") str)
+        start-handler (:assign-start-user-handler-type node-config)
+        base (resolve-candidate-users engine query-fn task strategy param node-config users depts)
+        candidates (distinct (vec (keep identity base)))
+        candidates (adjust-start-user candidates users depts start-user start-handler)]
+    (cond
+      (seq candidates) (pick-action random? candidates)
+      (= start-handler "SKIP") [:complete nil]
+      :else (empty-action node-config users))))
+
+
+(defn- static-action
+  "静态策略: 候选由引擎烘焙, 监听器只做 RANDOM 与为空兜底."
+  [task node-config random? users-thunk depts-thunk query-fn]
+  (let [links (seq (.getCandidates task))
+        user-links (vec (keep (fn [^org.flowable.identitylink.api.IdentityLink l]
+                                (.getUserId l))
+                              links))]
+    (cond
+      (seq user-links) (when random? [:assign [(rand-nth user-links)]])
+      (seq links)
+      (let [users (users-thunk)
+            cands (candidates-from-links task users (depts-thunk)
+                                         (query-fn :list-user-roles {})
+                                         (query-fn :list-user-posts {}))]
+        (when (seq cands)
+          (when random? [:assign [(rand-nth cands)]])))
+      :else (empty-action node-config (users-thunk)))))
+
+
 (defn- make-node-create-handler
   "构建节点 create 事件处理器(Phase 2 节点配置补全的核心):
    按 candidate-strategy 解析候选人(含 5 种新策略),随后依次应用:
@@ -363,71 +437,18 @@
         AUTO_PASS 自动通过 / AUTO_REJECT 自动驳回 / ASSIGN_USER 指定成员 / TO_ADMIN(默认) 转交管理员
    数据库查询按需延迟执行:静态策略且候选已烘焙时零查询."
   [engine query-fn]
-  (let [user-names-of (fn [users ids]
-                        (distinct (vec (keep (fn [id]
-                                               (:user_name (first (filter #(= (str id) (str (:user_id %))) users))))
-                                             ids))))
-        empty-action (fn [node-config users]
-                       (let [eh (:assign-empty-handler node-config)
-                             etype (or (:type eh) "TO_ADMIN")]
-                         (case etype
-                           "AUTO_PASS" [:complete true]
-                           "AUTO_REJECT" [:complete false]
-                           "ASSIGN_USER" (let [names (user-names-of users (:user-ids eh))]
-                                           (if (seq names) [:assign names] [:assign ["admin"]]))
-                           [:assign ["admin"]])))]
+  (let [users-thunk #(list-all-users query-fn)
+        depts-thunk #(query-fn :list-all-depts {})]
     (fn [^org.flowable.task.service.delegate.DelegateTask task node-config]
       (let [strategy (:candidate-strategy node-config)
-            param (or (:candidate-param node-config) {})
             method (:approve-method node-config)
             random? (= "RANDOM" method)
-            users* (delay (list-all-users query-fn))
-            depts* (delay (query-fn :list-all-depts {}))]
-        (apply-auto-approval
-          engine query-fn task
-          (when-not (contains? multi-instance-methods method)
-            (if (contains? dynamic-strategies strategy)
-              ;; ── 动态解析策略(含 5 种新策略):create 时解析候选人 ──
-              (let [users @users*
-                    depts @depts*
-                    start-user (some-> (.getVariable task "startUserId") str)
-                    leaders-of (fn [dept-id]
-                                 (when-let [d (first (filter #(= (str dept-id) (str (:dept_id %))) depts))]
-                                   (when-let [leader (or (:leader_id d) (:leader d))]
-                                     (user-names-of users [leader]))))
-                    base (resolve-candidate-users engine query-fn task strategy param node-config users depts)
-                    start-handler (:assign-start-user-handler-type node-config)
-                    candidates (distinct (vec (keep identity base)))
-                    candidates (cond
-                                 (= start-handler "SKIP") (remove #(= start-user %) candidates)
-                                 (= start-handler "ASSIGN_DEPT_LEADER")
-                                 (if (some #(= start-user %) candidates)
-                                   (concat (remove #(= start-user %) candidates)
-                                           (when start-user
-                                             (leaders-of (:dept_id (first (filter #(= start-user (str (:user_name %))) users))))))
-                                   candidates)
-                                 :else candidates)]
-                (cond
-                  (seq candidates) (if random? [:assign [(rand-nth candidates)]] [:candidates candidates])
-                  (= start-handler "SKIP") [:complete nil]
-                  :else (empty-action node-config users)))
-              ;; ── 静态策略:候选由引擎从 BPMN 属性烘焙,监听器只做 RANDOM/为空兜底 ──
-              (let [links (seq (.getCandidates task))
-                    user-links (vec (keep (fn [^org.flowable.identitylink.api.IdentityLink l]
-                                            (.getUserId l))
-                                          links))]
-                (cond
-                  (seq user-links)
-                  (if random? [:assign [(rand-nth user-links)]] nil)
-                  (seq links)
-                  (let [users @users*
-                        cands (candidates-from-links task users @depts*
-                                                     (query-fn :list-user-roles {})
-                                                     (query-fn :list-user-posts {}))]
-                    (if (seq cands)
-                      (if random? [:assign [(rand-nth cands)]] nil)
-                      (empty-action node-config users)))
-                  :else (empty-action node-config @users*))))))))))
+            action (when-not (contains? multi-instance-methods method)
+                     (if (contains? dynamic-strategies strategy)
+                       (dynamic-action engine query-fn task node-config
+                                       (users-thunk) (depts-thunk) random?)
+                       (static-action task node-config random? users-thunk depts-thunk query-fn)))]
+        (apply-auto-approval engine query-fn task action)))))
 
 
 (declare fire-webhooks! fire-node-listener!)

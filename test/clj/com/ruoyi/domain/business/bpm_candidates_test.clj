@@ -105,3 +105,51 @@
       (is (nil? (expr-users nil))))
     (testing "其他标量转字符串"
       (is (= ["42"] (expr-users 42))))))
+
+
+(deftest adjust-start-user-test
+  (let [adjust #'biz/adjust-start-user
+        run (fn [cands start-user handler]
+              (vec (adjust cands users depts start-user handler)))]
+    (testing "默认策略原样返回候选人"
+      (is (= ["alice" "bob"] (run ["alice" "bob"] "alice" nil)))
+      (is (= ["alice"] (run ["alice"] "alice" "UNKNOWN"))))
+    (testing "SKIP 排除发起人"
+      (is (= ["bob"] (run ["alice" "bob"] "alice" "SKIP")))
+      (is (= ["bob"] (run ["bob"] "alice" "SKIP"))))
+    (testing "ASSIGN_DEPT_LEADER 在发起人入选时换成其部门负责人"
+      (is (= ["bob" "carol"] (run ["alice" "bob"] "alice" "ASSIGN_DEPT_LEADER")))
+      (is (= ["carol"] (run ["alice"] "alice" "ASSIGN_DEPT_LEADER"))))
+    (testing "ASSIGN_DEPT_LEADER 发起人不在候选里时不变"
+      (is (= ["bob"] (run ["bob"] "alice" "ASSIGN_DEPT_LEADER"))))
+    (testing "ASSIGN_DEPT_LEADER 部门无负责人时只剩其他候选人"
+      (is (= ["bob"] (run ["bob"] "alice" "ASSIGN_DEPT_LEADER"))
+          ) )))
+
+
+(deftest static-action-test
+  ;; 直接测 static-action: make-node-create-handler 会再过模型级自动去重, 需要引擎.
+  (let [action #'biz/static-action
+        q (fn [k _]
+            (case k
+              :list-user-roles user-roles
+              :list-user-posts user-posts
+              nil))
+        run (fn [links cfg random?]
+              (action (fake-task links) cfg random? (constantly users) (constantly depts) q))]
+    (testing "静态 userId 候选 + RANDOM 指派其中一人"
+      (is (contains? #{[:assign ["alice"]] [:assign ["bob"]]}
+                     (run [(link "alice" nil) (link "bob" nil)] {} true))))
+    (testing "静态 userId 候选 + 非 RANDOM 不干预"
+      (is (nil? (run [(link "alice" nil)] {} false))))
+    (testing "分组候选展开后非 RANDOM 不干预"
+      (is (nil? (run [(link nil "role:5")] {} false))))
+    (testing "分组候选 + RANDOM 从展开结果里随机指派"
+      (is (contains? #{[:assign ["alice"]] [:assign ["bob"]]}
+                     (run [(link nil "role:5")] {} true))))
+    (testing "无任何候选时走空审批人策略"
+      (is (= [:assign ["admin"]] (run [] {} false)))
+      (is (= [:complete true] (run [] {:assign-empty-handler {:type "AUTO_PASS"}} false)))
+      (is (= [:complete false] (run [] {:assign-empty-handler {:type "AUTO_REJECT"}} false))))
+    (testing "分组候选展开后无人时不干预(候选由引擎烘焙, 空策略交给引擎)"
+      (is (nil? (run [(link nil "role:99")] {} false))))))
