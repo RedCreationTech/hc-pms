@@ -125,28 +125,47 @@
     "USER_TASK_NODE"))
 
 
+(defn- tree-model-type
+  "BPMN 节点 type + nodeConfig → 回读的树节点 m-type(还原抄送/办理人/路由节点)."
+  [type config]
+  (cond
+    (= "COPY" (:node-kind config)) "COPY_TASK_NODE"
+    (= "TRANSACTOR" (:nodeType config)) "TRANSACTOR_NODE"
+    (and (= "exclusiveGateway" type) (seq (:groups config))) "ROUTER_BRANCH_NODE"
+    :else (type-map type)))
+
+
+(defn- tree-base-node
+  "回读节点的基础字段(id/type/name)并带上 nodeConfig 与 flowable 原始审批人标识."
+  [node-id m-type name config {:keys [assignee candidate-users candidate-groups]}]
+  (cond-> {:id node-id :type m-type :name (if (str/blank? name) node-id name)}
+    config (assoc :config config)
+    ;; 直接以 BPMN 建模(无 nodeConfig)的模型仍携带 flowable 审批人原始标识, 供前端解析显示
+    (seq candidate-users) (assoc :candidate-users candidate-users)
+    (seq assignee) (assoc :assignee assignee)
+    (seq candidate-groups) (assoc :candidate-groups candidate-groups)))
+
+
+(defn- condition-node
+  "条件分支里第 i 条条件出线 → 树节点(条件名的 child-node 递归展开)."
+  [nodes i node-id c recurse]
+  (when-let [ct (get nodes (:tgt c))]
+    {:id (str "cond-" node-id "-" i)
+     :name (str "条件" (inc i))
+     :expression (:expr c)
+     :child-node (recurse (:tgt c))}))
+
+
 (defn- build-tree
   "BPMN 图 → 树.条件分支的默认出线目标若已被条件覆盖则不重复展开."
   [nodes flows node-id seen]
   (when (and node-id (not (contains? seen node-id)))
-    (let [{:keys [type name config assignee candidate-users candidate-groups]} (get nodes node-id)
+    (let [{:keys [type name config] :as node} (get nodes node-id)
           outs (filter #(= node-id (:src %)) flows)
           conds (filter :cond? outs)
           dflt (first (remove :cond? outs))
-          m-type (cond
-                   ;; 抄送节点生成时标 node-kind=COPY, 回读还原
-                   (= "COPY" (:node-kind config)) "COPY_TASK_NODE"
-                   ;; 办理人节点(生成时 nodeConfig 标 nodeType=TRANSACTOR)回读还原
-                   (= "TRANSACTOR" (:nodeType config)) "TRANSACTOR_NODE"
-                   ;; 路由分支节点展开生成的排他网关(带 :groups 配置)回读时还原为路由节点
-                   (and (= "exclusiveGateway" type) (seq (:groups config))) "ROUTER_BRANCH_NODE"
-                   :else (type-map type))
-          base (cond-> {:id node-id :type m-type :name (if (str/blank? name) node-id name)}
-                 config (assoc :config config)
-                 ;; 直接以 BPMN 建模(无 nodeConfig)的模型仍携带 flowable 审批人原始标识, 供前端解析显示
-                 (seq candidate-users) (assoc :candidate-users candidate-users)
-                 (seq assignee) (assoc :assignee assignee)
-                 (seq candidate-groups) (assoc :candidate-groups candidate-groups))
+          m-type (tree-model-type type config)
+          base (tree-base-node node-id m-type name config node)
           recurse (fn [id] (build-tree nodes flows id (conj seen node-id)))]
       (cond
         (and (str/includes? m-type "BRANCH") (seq conds))
@@ -155,14 +174,7 @@
                       (recurse (:tgt dflt)))]
           (assoc base
                  :condition-nodes
-                 (vec (keep-indexed
-                        (fn [i c]
-                          (when-let [ct (get nodes (:tgt c))]
-                            {:id (str "cond-" node-id "-" i)
-                             :name (str "条件" (inc i))
-                             :expression (:expr c)
-                             :child-node (recurse (:tgt c))}))
-                        conds))
+                 (vec (keep-indexed #(condition-node nodes %1 node-id %2 recurse) conds))
                  :child-node child))
         dflt (assoc base :child-node (recurse (:tgt dflt)))
         :else base))))
