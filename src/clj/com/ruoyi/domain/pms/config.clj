@@ -357,19 +357,38 @@
      :effective_from effective-from :effective_to effective-to}))
 
 
+(defn- assert-currency!
+  "表的本位币种必须在支持范围(表编码由它派生)."
+  [currency]
+  (when-not (money/currencies currency) (r/fail! 400 "暂仅支持CNY/USD/EUR/GBP/HKD")))
+
+
+(defn- assert-rows-shape!
+  "表行必须是 1 到 200 条的向量."
+  [kind-label rows]
+  (when-not (and (vector? rows) (<= 1 (count rows) 200))
+    (r/fail! 400 (str kind-label "需要1到200条"))))
+
+
+(defn- assert-no-overlap!
+  "同一分组内相邻两行有效期不得重叠: 后一行起日必须晚于前一行的止日(无止日视为无穷).
+   重叠会让同一日期出现两条有效记录, 派生结果不确定."
+  [group-keys rows message]
+  (doseq [[_ group] (group-by (apply juxt group-keys) rows)]
+    (doseq [[a b] (partition 2 1 (sort-by :effective_from group))]
+      (when-not (pos? (compare (:effective_from b) (or (:effective_to a) "9999-12-31")))
+        (r/fail! 400 message)))))
+
+
 (defn- exchange-rate!
   "有效期汇率表: 同一币种对的生效区间互不重叠 (重叠会导致同一日期有两个汇率, 折算结果不确定)."
   [body]
   (r/object! body [:base_currency :rates :reason])
   (let [currency (or (:base_currency body) "CNY")]
-    (when-not (money/currencies currency) (r/fail! 400 "暂仅支持CNY/USD/EUR/GBP/HKD"))
-    (when-not (and (vector? (:rates body)) (<= 1 (count (:rates body)) 200))
-      (r/fail! 400 "汇率行需要1到200条"))
+    (assert-currency! currency)
+    (assert-rows-shape! "汇率行" (:rates body))
     (let [rates (mapv exchange-rate-entry! (:rates body))]
-      (doseq [[_ rows] (group-by (juxt :from_currency :to_currency) rates)]
-        (doseq [[a b] (partition 2 1 (sort-by :effective_from rows))]
-          (when-not (pos? (compare (:effective_from b) (or (:effective_to a) "9999-12-31")))
-            (r/fail! 400 "同一币种对的汇率有效期重叠"))))
+      (assert-no-overlap! [:from_currency :to_currency] rates "同一币种对的汇率有效期重叠")
       {:code (str "FX-" currency) :base_currency currency :rates rates})))
 
 
@@ -378,14 +397,10 @@
   [body]
   (r/object! body [:base_currency :rates :reason])
   (let [currency (or (:base_currency body) "CNY")]
-    (when-not (money/currencies currency) (r/fail! 400 "暂仅支持CNY/USD/EUR/GBP/HKD"))
-    (when-not (and (vector? (:rates body)) (<= 1 (count (:rates body)) 200))
-      (r/fail! 400 "费率行需要1到200条"))
+    (assert-currency! currency)
+    (assert-rows-shape! "费率行" (:rates body))
     (let [rates (mapv rate-entry! (:rates body))]
-      (doseq [[_ rows] (group-by (juxt :scope :role :user_id) rates)]
-        (doseq [[a b] (partition 2 1 (sort-by :effective_from rows))]
-          (when-not (pos? (compare (:effective_from b) (or (:effective_to a) "9999-12-31")))
-            (r/fail! 400 "同一对象的费率有效期重叠"))))
+      (assert-no-overlap! [:scope :role :user_id] rates "同一对象的费率有效期重叠")
       {:code (str "RATE-" currency) :base_currency currency :rates rates})))
 
 

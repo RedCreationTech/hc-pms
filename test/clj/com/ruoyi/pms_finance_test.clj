@@ -1057,6 +1057,55 @@
                                           :effective_from "2026-05-01" :effective_to "2026-04-01"}]))))))))
 
 
+(deftest rate-and-fx-table-window-edges
+  ;; 有效期相邻/开放区间/行数上限/本位币校验: 这些边界决定"同一日期是否有唯一有效记录".
+  ;; 走 content! 纯校验, 不落库 (同一编码只能建一次, 落库会把状态串到别的用例).
+  (let [valid! (fn [kind body] (config/content! kind body))
+        reject (fn [kind body]
+                 (try (config/content! kind body) nil
+                      (catch clojure.lang.ExceptionInfo e [(:status (ex-data e)) (ex-message e)])))
+        row (fn [code from & {:keys [to amount role]}]
+              {:code code :scope "role" :role (or role "manager")
+               :amount_per_hour (or amount "100.00")
+               :effective_from from :effective_to to})
+        rate-body (fn [base rates] {:base_currency base :rates rates})
+        fx-row (fn [from & {:keys [to]}]
+                 {:from_currency "USD" :to_currency "CNY" :rate "7.1"
+                  :effective_from from :effective_to to})]
+    (testing "前一段开放止日(无 effective_to): 与之交叠的新段被拒"
+      (is (= [400 "同一对象的费率有效期重叠"]
+             (reject "rate-table" (rate-body "CNY" [(row "A" "2026-01-01")
+                                                    (row "B" "2027-01-01")])))))
+    (testing "止日与下一段起日首尾相接不算重叠"
+      (let [rec (valid! "rate-table" (rate-body "CNY" [(row "A" "2026-01-01" :to "2026-06-30")
+                                                       (row "B" "2026-07-01" :to "2026-12-31")]))]
+        (is (= ["A" "B"] (mapv :code (:rates rec))))))
+    (testing "中间留白区间允许 (该区间未覆盖)"
+      (is (= 2 (count (:rates (valid! "rate-table"
+                                      (rate-body "CNY" [(row "A" "2026-01-01" :to "2026-03-31")
+                                                        (row "B" "2026-09-01")])))))))
+    (testing "同一人员在前一段未停时再开一段: 重叠被拒"
+      (is (= [400 "同一对象的费率有效期重叠"]
+             (reject "rate-table" (rate-body "CNY" [(assoc (row "P1" "2026-01-01") :scope "person" :user_id 9401)
+                                                    (assoc (row "P2" "2026-02-01") :scope "person" :user_id 9401)])))))
+    (testing "不同对象各自区间独立"
+      (is (= 2 (count (:rates (valid! "rate-table"
+                                      (rate-body "CNY" [(row "A" "2026-01-01" :role "manager")
+                                                        (row "B" "2026-01-01" :role "viewer")])))))))
+    (testing "行数上限: 0 行与 201 行都被拒"
+      (is (= 400 (first (reject "rate-table" (rate-body "CNY" [])))))
+      (is (= 400 (first (reject "rate-table" (rate-body "CNY" (vec (repeat 201 (row "X" "2026-01-01")))))))))
+    (testing "不支持的本位币被拒"
+      (is (= 400 (first (reject "rate-table" (rate-body "JPY" [(row "A" "2026-01-01")])))))
+      (is (= 400 (first (reject "exchange-rate"
+                                (rate-body "JPY" [(fx-row "2026-01-01")]))))))
+    (testing "汇率表: 同一币种对相邻区间可接受"
+      (let [rec (valid! "exchange-rate" (rate-body "CNY" [(fx-row "2026-01-01" :to "2026-06-30")
+                                                          (fx-row "2026-07-01")]))]
+        (is (= "FX-CNY" (:code rec)))
+        (is (= 2 (count (:rates rec))))))))
+
+
 (deftest exchange-rate-resolves-and-converts-without-floating-point
   (let [rates [{:from_currency "USD" :to_currency "CNY" :rate "7.25"
                 :effective_from "2026-01-01" :effective_to "2026-06-30"}
