@@ -186,6 +186,16 @@
   (attempt! #(publish! (config))))
 
 
+(defn- ensure-enabled!
+  "服务必须开机自启:重启后不自动拉起等于没有部署. 未启用则报错退出,
+   不静默通过(--exit-code 让 is-enabled 的可疑状态在输出里可见)."
+  [{:keys [host service]}]
+  (let [state (ssh! host (str "systemctl is-enabled " service " 2>&1 || true"))]
+    (when-not (= "enabled" (str/trim state))
+      (fail! (str service " 未设为开机自启(is-enabled=" (str/trim state)
+                  "), 请执行 systemctl enable " service)))))
+
+
 (defn- report!
   [{:keys [host service dir port] :as cfg}]
   (println (ssh! host (str "systemctl is-enabled " service " 2>&1"
@@ -195,6 +205,7 @@
                            " && ss -ltnp 2>/dev/null | grep ':" port "' | head -1"
                            " && df -h /mnt | tail -1"
                            " && ls -1 " dir "/backups 2>/dev/null | tail -3")))
+  (ensure-enabled! cfg)
   (verify! cfg))
 
 
