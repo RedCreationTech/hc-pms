@@ -678,11 +678,9 @@
        "</process></definitions>"))
 
 
-(defn model-create
-  "新建流程模型:校验 key 格式(字母/下划线开头,可含字母数字与 _ - . $)与重名,
-   缺省字段补默认值(默认 BPMN 骨架,allow_cancel/allow_withdraw 默认 '1').
-   P1:icon/order_num/start_user_ids/start_dept_ids/manager_user_ids 一并入库."
-  [{:keys [query-fn]} params user]
+(defn- validate-model-key!
+  "流程 key 不能为空, 且须以字母或下划线开头, 只含字母数字与 _ - . $; 已存在则冲突."
+  [query-fn params]
   (let [key (some-> (:model_key params) str str/trim)]
     (when (str/blank? key)
       (throw (invalid-input "流程key不能为空" {:model_key (:model_key params)})))
@@ -690,30 +688,44 @@
       (throw (invalid-input "流程key格式不正确：须以字母或下划线开头，只能包含字母、数字、_ - . $" {})))
     (when (query-fn :bpm/find-model-by-key {:model_key key})
       (throw (conflict (str "流程key已存在：" key) {:model_key key})))
-    (query-fn :bpm/insert-model
-              {:model_key key :model_name (or (:model_name params) key)
-               :category_id (or (:category_id params) 0) :version 1
-               :form_type (or (:form_type params) "0")
-               :form_id (or (:form_id params) 0)
-               :form_custom_create_path (or (:form_custom_create_path params) "")
-               :form_custom_view_path (or (:form_custom_view_path params) "")
-               :form_json (:form_json params) :fields_permission (:fields_permission params)
-               :bpmn_xml (or (:bpmn_xml params) (default-model-bpmn key))
-               :deployment_id (:deployment_id params) :status (or (:status params) "1")
-               :icon (or (:icon params) "")
-               :order_num (or (:order_num params) 0)
-               :start_user_ids (:start_user_ids params)
-               :start_dept_ids (:start_dept_ids params)
-               :manager_user_ids (:manager_user_ids params)
-               :process_id_rule (:process_id_rule params)
-               :auto_approval_type (or (:auto_approval_type params) "NONE")
-               :name_rule (:name_rule params) :summary_fields (:summary_fields params)
-               :print_template_enable (or (:print_template_enable params) "0")
-               :webhooks (:webhooks params)
-               :print_template_html (:print_template_html params)
-               :allow_cancel (or (:allow_cancel params) "1")
-               :allow_withdraw (or (:allow_withdraw params) "1")
-               :create_by (or user "") :remark (or (:remark params) "")})))
+    key))
+
+
+(defn- model-row
+  "新模型入库行: 未传字段补默认值, BPMN 缺省用骨架, 版本从 1 起."
+  [params key user]
+  {:model_key key :model_name (or (:model_name params) key)
+   :category_id (or (:category_id params) 0) :version 1
+   :form_type (or (:form_type params) "0")
+   :form_id (or (:form_id params) 0)
+   :form_custom_create_path (or (:form_custom_create_path params) "")
+   :form_custom_view_path (or (:form_custom_view_path params) "")
+   :form_json (:form_json params) :fields_permission (:fields_permission params)
+   :bpmn_xml (or (:bpmn_xml params) (default-model-bpmn key))
+   :deployment_id (:deployment_id params) :status (or (:status params) "1")
+   :icon (or (:icon params) "")
+   :order_num (or (:order_num params) 0)
+   :start_user_ids (:start_user_ids params)
+   :start_dept_ids (:start_dept_ids params)
+   :manager_user_ids (:manager_user_ids params)
+   :process_id_rule (:process_id_rule params)
+   :auto_approval_type (or (:auto_approval_type params) "NONE")
+   :name_rule (:name_rule params) :summary_fields (:summary_fields params)
+   :print_template_enable (or (:print_template_enable params) "0")
+   :webhooks (:webhooks params)
+   :print_template_html (:print_template_html params)
+   :allow_cancel (or (:allow_cancel params) "1")
+   :allow_withdraw (or (:allow_withdraw params) "1")
+   :create_by (or user "") :remark (or (:remark params) "")})
+
+
+(defn model-create
+  "新建流程模型:校验 key 格式(字母/下划线开头,可含字母数字与 _ - . $)与重名,
+   缺省字段补默认值(默认 BPMN 骨架,allow_cancel/allow_withdraw 默认 '1').
+   P1:icon/order_num/start_user_ids/start_dept_ids/manager_user_ids 一并入库."
+  [{:keys [query-fn]} params user]
+  (let [key (validate-model-key! query-fn params)]
+    (query-fn :bpm/insert-model (model-row params key user))))
 
 
 (defn model-update
