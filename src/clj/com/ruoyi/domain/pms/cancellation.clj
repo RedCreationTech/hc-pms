@@ -88,18 +88,27 @@
            record))))
 
 
+(defn- assert-impacted-shape!
+  "单条受影响对象的形状: 类型枚举 + 编号为非空字符串."
+  [item]
+  (let [kind (:kind item) id (:id item)]
+    (when-not (contains? external-kinds kind) (r/fail! 400 "受影响对象类型必须为 node, task 或 delivery"))
+    (when-not (string? id) (r/fail! 400 "受影响对象必须填写编号"))
+    id))
+
+
 (defn- impacted!
   "调用方显式声明的受影响对象必须真实属于取消范围, 不得跨项目或越范围引用."
   [q project node-ids items]
   (when-not (vector? items) (r/fail! 400 "受影响对象必须是数组"))
   (let [nodes (set (map :node_id node-ids))
         task-ids (set (map :task_id (affected-tasks q project node-ids)))
-        deliveries (set (map :id (outbound-records q project node-ids)))]
+        deliveries (set (map :id (outbound-records q project node-ids)))
+        in-scope? (fn [{:keys [kind id]}]
+                    (case kind "node" (nodes id) "task" (task-ids id) "delivery" (deliveries id)))]
     (doseq [item items]
-      (let [kind (:kind item) id (:id item)]
-        (when-not (contains? external-kinds kind) (r/fail! 400 "受影响对象类型必须为 node, task 或 delivery"))
-        (when-not (string? id) (r/fail! 400 "受影响对象必须填写编号"))
-        (when-not (case kind "node" (nodes id) "task" (task-ids id) "delivery" (deliveries id))
+      (let [id (assert-impacted-shape! item)]
+        (when-not (in-scope? item)
           (r/fail! 409 (str "受影响对象 " id " 不属于本次取消范围或不存在")))))
     (vec (distinct items))))
 

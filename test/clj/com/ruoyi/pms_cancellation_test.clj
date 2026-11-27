@@ -207,6 +207,31 @@
                                                :items [{:kind "task" :id "not-a-task"}]})))))))))
 
 
+(deftest impacted-items-shape-validation
+  ;; 受影响对象清单的形状校验: 这些错误必须给出明确的 400 而不是落库后才发现
+  (let [{:keys [id machine change]} (context!)
+        base {:version (version id) :target "node" :node_id (:node_id machine)
+              :basis_change_id (:id change) :reason "形状校验"}]
+    (testing "items 不是数组 400"
+      (is (= 400 (:status (create-cancel! owner id (assoc base :items {:kind "node"}))))))
+    (testing "未知对象类型 400"
+      (is (= 400 (:status (create-cancel! owner id
+                                          (assoc base :items [{:kind "invoice" :id "X"}]))))))
+    (testing "缺少编号或编号不是字符串 400"
+      (is (= 400 (:status (create-cancel! owner id
+                                          (assoc base :items [{:kind "node"}])))))
+      (is (= 400 (:status (create-cancel! owner id
+                                          (assoc base :items [{:kind "node" :id 42}]))))))
+    (testing "范围内的重复对象被去重"
+      (let [record (result! (create-cancel! owner id
+                                            (assoc base :items [{:kind "node" :id (:node_id machine)}
+                                                                {:kind "node" :id (:node_id machine)}])))]
+        (is (= [{:kind "node" :id (:node_id machine)}] (:items record)))))
+    (testing "范围外的交付记录 409"
+      (is (= 409 (:status (create-cancel! owner id
+                                          (assoc base :items [{:kind "delivery" :id "no-such-delivery"}]))))))))
+
+
 (deftest scope-excludes-unrelated-machine
   (let [{:keys [id machine other change]} (context!)]
     (let [record (result! (request :post (str "/api/pms/projects/" id "/cancellations") owner
