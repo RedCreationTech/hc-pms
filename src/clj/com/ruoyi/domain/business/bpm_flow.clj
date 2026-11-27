@@ -236,6 +236,16 @@
   (str/join "," (map #(str prefix ":" %) ids)))
 
 
+(defn- users-attr
+  [names]
+  (str " flowable:candidateUsers=\"" (escape-xml names) "\""))
+
+
+(defn- groups-attr
+  [prefix ids]
+  (str " flowable:candidateGroups=\"" (escape-xml (group-ids prefix ids)) "\""))
+
+
 (defn- config->candidate-attrs
   "节点 config → Flowable 候选人属性(审批人设置落地为运行时可用).
    候选策略映射:
@@ -256,19 +266,17 @@
                                            (distinct (mapcat #(get groups (str %) [])
                                                              (map str (:user-group-ids param)))))))]
     (cond
-      (seq copy-user-ids)
-      (str " flowable:candidateUsers=\"" (escape-xml (str/join "," (keep #(get users (str %)) copy-user-ids))) "\"")
-      (seq copy-role-ids)
-      (str " flowable:candidateGroups=\"" (escape-xml (group-ids "role" copy-role-ids)) "\"")
+      (seq copy-user-ids) (users-attr (str/join "," (keep #(get users (str %)) copy-user-ids)))
+      (seq copy-role-ids) (groups-attr "role" copy-role-ids)
       :else
       (case candidate-strategy
-        "USER" (str " flowable:candidateUsers=\"" (escape-xml (unames :user-ids)) "\"")
-        "USER_GROUP" (str " flowable:candidateUsers=\"" (escape-xml (group-unames)) "\"")
-        "ROLE" (str " flowable:candidateGroups=\"" (escape-xml (group-ids "role" (ids :role-ids))) "\"")
-        "DEPT_MEMBER" (str " flowable:candidateGroups=\"" (escape-xml (group-ids "dept" (ids :dept-ids))) "\"")
-        "DEPT_LEADER" (str " flowable:candidateGroups=\"" (escape-xml (group-ids "dept-leader" (ids :dept-ids))) "\"")
-        "MULTI_LEVEL_DEPT_LEADER" (str " flowable:candidateGroups=\"" (escape-xml (group-ids "dept-leader" (ids :dept-ids))) "\"")
-        "POST" (str " flowable:candidateGroups=\"" (escape-xml (group-ids "post" (ids :post-ids))) "\"")
+        "USER" (users-attr (unames :user-ids))
+        "USER_GROUP" (users-attr (group-unames))
+        "ROLE" (groups-attr "role" (ids :role-ids))
+        "DEPT_MEMBER" (groups-attr "dept" (ids :dept-ids))
+        "DEPT_LEADER" (groups-attr "dept-leader" (ids :dept-ids))
+        "MULTI_LEVEL_DEPT_LEADER" (groups-attr "dept-leader" (ids :dept-ids))
+        "POST" (groups-attr "post" (ids :post-ids))
         ""))))
 
 
