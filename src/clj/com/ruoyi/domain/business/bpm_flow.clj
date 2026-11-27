@@ -133,15 +133,14 @@
           outs (filter #(= node-id (:src %)) flows)
           conds (filter :cond? outs)
           dflt (first (remove :cond? outs))
-          m-type (if (= "COPY" (:node-kind config))
-                   "COPY_TASK_NODE"
-                   (if (= "TRANSACTOR" (:nodeType config))
-                     ;; 办理人节点(生成时 nodeConfig 标 nodeType=TRANSACTOR)回读还原
-                     "TRANSACTOR_NODE"
-                     (if (and (= "exclusiveGateway" type) (seq (:groups config)))
-                       ;; 路由分支节点展开生成的排他网关(带 :groups 配置)回读时还原为路由节点
-                       "ROUTER_BRANCH_NODE"
-                       (type-map type))))
+          m-type (cond
+                   ;; 抄送节点生成时标 node-kind=COPY, 回读还原
+                   (= "COPY" (:node-kind config)) "COPY_TASK_NODE"
+                   ;; 办理人节点(生成时 nodeConfig 标 nodeType=TRANSACTOR)回读还原
+                   (= "TRANSACTOR" (:nodeType config)) "TRANSACTOR_NODE"
+                   ;; 路由分支节点展开生成的排他网关(带 :groups 配置)回读时还原为路由节点
+                   (and (= "exclusiveGateway" type) (seq (:groups config))) "ROUTER_BRANCH_NODE"
+                   :else (type-map type))
           base (cond-> {:id node-id :type m-type :name (if (str/blank? name) node-id name)}
                  config (assoc :config config)
                  ;; 直接以 BPMN 建模(无 nodeConfig)的模型仍携带 flowable 审批人原始标识, 供前端解析显示
