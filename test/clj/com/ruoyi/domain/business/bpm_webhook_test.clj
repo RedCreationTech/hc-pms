@@ -1,7 +1,8 @@
 (ns com.ruoyi.domain.business.bpm-webhook-test
   "模型级 Webhook 响应回写: 纯函数级验证, 用内存引擎实例变量作为观测点."
   (:require
-    [clojure.test :refer [deftest is testing]]
+[clojure.test :refer [deftest is testing]]
+    [clj-http.client :as clj-http-client]
     [com.ruoyi.domain.business.webhook :as webhook]
     [com.ruoyi.bpm.core :as bpm])
   (:import
@@ -79,3 +80,66 @@
           (wb engine pid {:responseMappings [{:key "id" :value "ext-id"}]}
               {:status 200 :body "{\"id\":\"A1\"}"})
           (is (= "A1" (.getVariable (.getRuntimeService engine) pid "ext-id"))))))))
+
+
+;; ── fire-webhooks!: 模型级钩子的触发与守卫 ─────────────────────────────
+
+(defn- qf
+  "假 query-fn: pid 命中返回实例(带 model_id), 模型按 webhooks 配置返回;
+   throw-model? 让模型查询抛异常; no-inst? 让实例查询恒空."
+  [{:keys [model-id webhooks throw-model? no-inst?]}]
+  (fn [k _]
+    (case k
+      :bpm/find-instance-by-pid (when-not no-inst? {:model_id model-id})
+      :bpm/find-model-by-id (if throw-model? (throw (ex-info "boom" {})) {:webhooks webhooks})
+      nil)))
+
+(deftest fire-webhooks-posts-and-writes-back-test
+  (with-engine
+    (fn [engine]
+      (deploy-minimal! engine)
+      (let [pid (pid-of engine)
+            posted (atom nil)
+            request {:url "http://hook.test/a"
+                     :headers [{:key "X-Id" :value "${processInstanceId}"}]
+                     :bodyParams [{:key "ev" :value "${event}"}]
+                     :response-mappings [{:key "id" :value "ext-id"}]}]
+        (with-redefs [clj-http.client/post (fn [url opts] (reset! posted [url opts]) {:status 200 :body "{\"id\":\"R9\"}"})]
+          (webhook/fire-webhooks! "task_end"
+                                  {:engine engine :query-fn (qf {:model-id 1 :webhooks {"task_end" request}})}
+                                  {:task-id "t1" :process-instance-id pid :task-name "审批"}))
+        (testing "按钩子配置 POST 到 url, headers/body 做占位符替换"
+          (is (some? @posted))
+          (is (= "http://hook.test/a" (first @posted)))
+          (is (= pid (get-in @posted [1 :headers "X-Id"])))
+          (is (= "task_end" (get-in @posted [1 :form-params :ev]))))
+        (testing "2xx 响应按 response-mappings 回写流程变量"
+          (is (= "R9" (.getVariable (.getRuntimeService engine) pid "ext-id"))))))))
+
+(deftest fire-webhooks-guards-test
+  (with-engine
+    (fn [engine]
+      (deploy-minimal! engine)
+      (let [pid (pid-of engine)
+            posted (atom 0)]
+        (with-redefs [clj-http.client/post (fn [_ _] (swap! posted inc) {:status 200 :body "{}"})]
+          (testing "无 query-fn / 空 pid: 不触发"
+            (webhook/fire-webhooks! "task_end" {:engine engine :query-fn nil} {:process-instance-id pid})
+            (webhook/fire-webhooks! "task_end" {:engine engine :query-fn (qf {:model-id 1 :webhooks {}})} {:process-instance-id ""}))
+          (testing "实例不存在: 不触发"
+            (webhook/fire-webhooks! "task_end"
+                                    {:engine engine :query-fn (qf {:model-id 1 :webhooks {"task_end" {:url "http://x"}} :no-inst? true})}
+                                    {:process-instance-id pid}))
+          (testing "模型查询抛异常: 不触发"
+            (webhook/fire-webhooks! "task_end"
+                                    {:engine engine :query-fn (qf {:model-id 1 :throw-model? true})}
+                                    {:process-instance-id pid}))
+          (testing "无对应事件钩子: 不触发"
+            (webhook/fire-webhooks! "task_end"
+                                    {:engine engine :query-fn (qf {:model-id 1 :webhooks {"process_start" {:url "http://x"}}})}
+                                    {:process-instance-id pid}))
+          (testing "钩子缺 url: 不触发"
+            (webhook/fire-webhooks! "task_end"
+                                    {:engine engine :query-fn (qf {:model-id 1 :webhooks {"task_end" {:headers []}}})}
+                                    {:process-instance-id pid})))
+        (is (= 0 @posted))))))
