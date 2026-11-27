@@ -151,3 +151,25 @@
                    :remote-addr "127.0.0.1"
                    :components {:query-fn (fn [_ _] (throw (Exception. "db down")))}}]
       (is (= 200 (:status (handler request)))))))
+
+
+(deftest test-infer-business-type-table
+  ;; 业务类型取值对齐 RuoYi BusinessType: 0 其他/1 新增/2 修改/3 删除/4 授权/5 导出/6 导入/7 强退/9 清空
+  (let [infer #'operlog/infer-business-type
+        table [[:post "/api/auth/logout" 7]
+               [:post "/api/system/user/importData" 6]
+               [:post "/api/system/user" 1]
+               [:put "/api/business/bpm/definition/1/run" 0]
+               [:put "/api/system/user/changeStatus" 2]
+               [:put "/api/system/user/resetPwd" 2]
+               [:put "/api/system/role/dataScope" 4]
+               [:put "/api/system/role/authUser/selectAll" 4]
+               [:put "/api/system/user" 2]
+               [:delete "/api/system/oper-log/clear" 9]
+               [:delete "/api/system/oper-log" 9]
+               [:delete "/api/system/login-log" 9]
+               [:delete "/api/system/user/5" 3]
+               [:get "/api/system/user" 0]
+               [:patch "/api/system/user" 0]]]
+    (doseq [[method uri expected] table]
+      (is (= expected (infer method uri)) (str method " " uri)))))

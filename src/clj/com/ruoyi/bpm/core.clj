@@ -1204,17 +1204,27 @@
           .list first (.getActivityId)))
 
 
+(defn- running-definition-id
+  [^ProcessEngine engine process-instance-id]
+  (some-> (.createProcessInstanceQuery (.getRuntimeService engine))
+          (.processInstanceId process-instance-id)
+          .singleResult
+          (.getProcessDefinitionId)))
+
+
+(defn- historic-definition-id
+  [^ProcessEngine engine process-instance-id]
+  (some-> (.createHistoricProcessInstanceQuery (.getHistoryService engine))
+          (.processInstanceId process-instance-id)
+          .singleResult
+          (.getProcessDefinitionId)))
+
+
 (defn- instance-definition-id
   "实例的流程定义 id: 优先运行中实例, 实例已结束时退回历史实例. 都没有返回 nil."
   [^ProcessEngine engine process-instance-id]
-  (or (some-> (.createProcessInstanceQuery (.getRuntimeService engine))
-              (.processInstanceId process-instance-id)
-              .singleResult
-              (.getProcessDefinitionId))
-      (some-> (.createHistoricProcessInstanceQuery (.getHistoryService engine))
-              (.processInstanceId process-instance-id)
-              .singleResult
-              (.getProcessDefinitionId))))
+  (or (running-definition-id engine process-instance-id)
+      (historic-definition-id engine process-instance-id)))
 
 
 (defn- find-activity

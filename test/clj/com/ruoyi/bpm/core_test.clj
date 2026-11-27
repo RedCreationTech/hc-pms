@@ -315,3 +315,44 @@
 (deftest timeout-handler-unknown-action-test
   (testing "未知动作不完成任何任务"
     (is (= [] (fire-timeout! "FOO" [(proxy [org.flowable.task.api.Task] [] (getId [] "task-1"))])))))
+
+
+(deftest move-to-activity-paths
+  ;; 流程实例迁移: 目标节点有效性检查 + 目标节点查找的两条定义来源
+  (with-leave-engine
+    (fn [engine]
+      (let [started (bpm/start! engine "leaveT" "mv-1" {:days 2})
+            t1 (first (bpm/todo-list engine "admin"))]
+        (testing "目标节点不存在: 抛可读业务错误而非 Flowable 的 NPE"
+          (let [e (try (bpm/reject! engine (:task-id t1) "admin" "退回" "no-such-node")
+                       nil
+                       (catch clojure.lang.ExceptionInfo ex ex))]
+            (is (some? e))
+            (is (= 400 (:status (ex-data e))))
+            (is (re-find #"no-such-node" (ex-message e)))))
+        (testing "驳回自身节点: 运行中实例仍能从定义里找到目标节点, 任务重新激活"
+          (is (true? (bpm/reject! engine (:task-id t1) "admin" "重新审批" "approve")))
+          (is (some #(= "部门经理审批" (:name %)) (bpm/todo-list engine "admin"))))))))
+
+
+(deftest move-to-activity-ended-instance
+  ;; 实例结束后运行态记录已删除, 目标节点查找必须退回历史实例,
+  ;; 否则撤回会把"实例已结束"误报成"没找到定义"
+  (with-leave-engine
+    (fn [engine]
+      (let [started (bpm/start! engine "leaveT" "mv-2" {:days 2})
+            pid (:process-instance-id started)
+            _ (bpm/approve! engine (:task-id (first (bpm/todo-list engine "admin"))) "admin" "同意")
+            hr-id (:task-id (first (bpm/todo-list engine "hr")))]
+        (is (some? hr-id))
+        (bpm/complete! engine hr-id "hr" {:approved false})
+        (is (= 0 (bpm/instance-count engine)) "实例已结束")
+        (testing "已结束实例: 目标节点查找退回历史实例, 报的是实例已结束"
+          (is (some? ((deref (resolve 'com.ruoyi.bpm.core/instance-definition-id))
+                      engine pid))
+              "实例已结束, 定义 id 只能从历史实例查到"))
+        (let [e (try (bpm/withdraw! engine hr-id "hr") nil
+                       (catch clojure.lang.ExceptionInfo ex ex))]
+            (is (some? e))
+            (is (= 409 (:status (ex-data e))) "应是流程已结束的冲突, 而不是节点不存在")
+            (is (re-find #"已结束" (ex-message e))))))))

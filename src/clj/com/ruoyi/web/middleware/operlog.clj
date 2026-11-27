@@ -29,23 +29,24 @@
   "根据 HTTP 方法和 URI 推测业务类型."
   [method uri]
   (case method
-    :post (cond
-            (re-find #"/auth/logout" uri)      7   ; 强退
-            (re-find #"/import" uri)           6   ; 导入
-            :else                              1)  ; 新增
-    :put  (cond
-            (re-find #"/run" uri)              0   ; 执行一次
-            (re-find #"/changeStatus" uri)     2   ; 修改
-            (re-find #"/resetPwd" uri)         2   ; 修改
-            (re-find #"/dataScope" uri)        4   ; 授权
-            (re-find #"/authUser" uri)         4   ; 授权
-            :else                              2)  ; 修改
-    :delete (cond
-              (re-find #"/clear" uri)          9   ; 清空
-              (= uri "/api/system/oper-log")   9   ; 清空(根路径 DELETE = clear)
-              (= uri "/api/system/login-log")  9   ; 清空(根路径 DELETE = clear)
-              :else                            3)  ; 删除
+    :post (or (some (fn [[re t]] (when (re-find re uri) t))
+                    [[#"\/auth\/logout" 7]
+                     [#"\/import" 6]])
+              1)                                    ; 新增
+    :put  (or (some (fn [[re t]] (when (re-find re uri) t))
+                    [[#"\/run" 0]
+                     [#"\/changeStatus" 2]
+                     [#"\/resetPwd" 2]
+                     [#"\/dataScope" 4]
+                     [#"\/authUser" 4]])
+              2)                                    ; 修改
+    :delete (or (some (fn [re] (when (re-find re uri) 9))
+                      [#"\/clear"
+                       #"\/api\/system\/oper-log$"
+                       #"\/api\/system\/login-log$"])
+                3)                                  ; 删除
     0)) ; 默认其他
+
 
 (defn- infer-title
   "根据 URI 提取中文模块标题."
