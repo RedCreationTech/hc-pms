@@ -133,3 +133,42 @@
                                                          :time-unit "HOUR" :type "AUTO_PASS"}}}))]
       (is (str/includes? xml "id=\"timeout_t1\" attachedToRef=\"t1\""))
       (is (str/includes? xml "cancelActivity=\"false\"")))))
+
+(deftest candidate-attrs-strategy-test
+  (let [attrs #'bpm-flow/config->candidate-attrs
+        users {"1" "alice" "2" "bob" "3" "carol"}
+        groups {"9" ["1" "2"] "8" ["3"]}
+        run (fn [cfg] (attrs cfg users groups))]
+    (testing "USER 策略把 user_id 展开为用户名"
+      (is (= " flowable:candidateUsers=\"alice,bob\""
+             (run {:candidate-strategy "USER" :candidate-param {:user-ids ["1" "2"]}})))
+      (testing "查不到的 user_id 被丢弃"
+        (is (= " flowable:candidateUsers=\"alice\""
+               (run {:candidate-strategy "USER" :candidate-param {:user-ids ["1" "99"]}})))))
+    (testing "USER_GROUP 策略展开分组成员并去重"
+      (is (= " flowable:candidateUsers=\"alice,bob,carol\""
+             (run {:candidate-strategy "USER_GROUP"
+                   :candidate-param {:user-group-ids ["9" "8"]}}))))
+    (testing "分组类策略生成 prefix:id 形式的 candidateGroups"
+      (is (= " flowable:candidateGroups=\"role:5,role:6\""
+             (run {:candidate-strategy "ROLE" :candidate-param {:role-ids [5 6]}})))
+      (is (= " flowable:candidateGroups=\"dept:10\""
+             (run {:candidate-strategy "DEPT_MEMBER" :candidate-param {:dept-ids [10]}})))
+      (is (= " flowable:candidateGroups=\"post:100,post:101\""
+             (run {:candidate-strategy "POST" :candidate-param {:post-ids [100 101]}}))))
+    (testing "部门负责人策略两种都落到 dept-leader"
+      (doseq [s ["DEPT_LEADER" "MULTI_LEVEL_DEPT_LEADER"]]
+        (is (= " flowable:candidateGroups=\"dept-leader:10\""
+               (run {:candidate-strategy s :candidate-param {:dept-ids [10]}}))
+            s)))
+    (testing "抄送节点的用户与角色优先于候选策略"
+      (is (= " flowable:candidateUsers=\"alice\""
+             (run {:candidate-strategy "USER" :copy-user-ids [1]
+                   :candidate-param {:user-ids [2]}})))
+      (is (= " flowable:candidateGroups=\"role:5\""
+             (run {:candidate-strategy "USER" :copy-role-ids [5]}))))
+    (testing "运行时策略不生成静态候选"
+      (doseq [s ["INITIATOR_SELF" "FORM_USER" "FORM_DEPT_LEADER" "EXPRESSION"]]
+        (is (= "" (run {:candidate-strategy s})) s)))
+    (testing "无策略返回空串"
+      (is (= "" (run {}))))))
