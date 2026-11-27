@@ -21,7 +21,8 @@
     (java.util
       Date)
     (org.flowable.engine
-      ProcessEngine)
+      ProcessEngine
+      TaskService)
     (org.flowable.engine.history
       HistoricActivityInstance)
     (org.flowable.engine.repository
@@ -939,6 +940,40 @@
 
 ;; ── 超时处理(boundary timer → TimeoutHandler)───────────────────────────
 
+(defn- timeout-action
+  "边界事件的超时动作: REMINDER(默认) / AUTO_PASS / AUTO_REJECT.
+   兼容两种配置形状: {:timeout {:action ...}} 与节点配置里直接的 :timeout-handler."
+  [cfg]
+  (let [timeout (or (:timeout cfg) (:timeout-handler cfg) {})]
+    (str (or (:action timeout) (:type timeout) "REMINDER"))))
+
+
+(defn- attached-tasks
+  "边界事件挂靠节点上的当前任务. 无挂靠节点时返回空."
+  [^TaskService ts pid attached-id]
+  (if attached-id
+    (.list (-> (.createTaskQuery ts)
+               (.processInstanceId pid)
+               (.taskDefinitionKey attached-id)))
+    '()))
+
+
+(defn- complete-timeout-task!
+  "按超时动作完成单个任务: 写任务局部变量(时间轴/流转记录展示)与流程变量 approved
+   (驱动排他网关分流), 实例已结束则触发实例结束回调."
+  [^ProcessEngine engine ^TaskService ts pid ^Task t approved? action-text]
+  (try
+    (.setVariableLocal ts (.getId t) "approved" approved?)
+    (.setVariableLocal ts (.getId t) "comment" action-text)
+    (.complete ts (.getId t) (doto (java.util.HashMap.) (.put "approved" approved?)))
+    (when-not (process-running? engine pid)
+      (fire-instance-end! {:process-instance-id pid
+                           :task-name action-text
+                           :result (if approved? :approve :reject)}))
+    (catch Exception e
+      (log/error "[bpm-timeout] 自动处理失败:" (.getMessage e)))))
+
+
 (defn make-timeout-handler
   "构建超时执行监听器:挂在 userTask 的非中断边界定时事件上,触发时按 nodeConfig 里的
    timeout 配置执行:REMINDER 记录提醒日志 / AUTO_PASS 自动通过 / AUTO_REJECT 自动驳回
@@ -949,44 +984,22 @@
       [^org.flowable.engine.delegate.DelegateExecution execution]
       (try
         (when-let [^ProcessEngine engine @engine-ref]
-          (let [repo (.getRepositoryService engine)
-                bpmn (.getBpmnModel repo (.getProcessDefinitionId execution))
+          (let [bpmn (.getBpmnModel (.getRepositoryService engine) (.getProcessDefinitionId execution))
                 el (some-> bpmn (.getFlowElement (.getCurrentActivityId execution)))
-                ^org.flowable.bpmn.model.BoundaryEvent be
-                (when (instance? org.flowable.bpmn.model.BoundaryEvent el) el)
-                cfg (when be (element-node-config be))
-                timeout (or (:timeout cfg) (:timeout-handler cfg) {})
-                action (str (or (:action timeout) (:type timeout) "REMINDER"))
+                be (when (instance? org.flowable.bpmn.model.BoundaryEvent el) el)
+                action (timeout-action (when be (element-node-config be)))
                 pid (.getProcessInstanceId execution)
-                attached-id (some-> be .getAttachedToRef .getId)
-                ts (.getTaskService engine)
-                tasks (if attached-id
-                        (.list (-> (.createTaskQuery ts)
-                                   (.processInstanceId pid)
-                                   (.taskDefinitionKey attached-id)))
-                        '())]
+                attached-id (some-> be .getAttachedToRef .getId)]
             (case action
               "REMINDER"
               (log/info "[bpm-timeout] 流程" pid "节点" attached-id "超时未处理，提醒相关办理人")
               ("AUTO_PASS" "AUTO_REJECT")
               (let [approved? (= action "AUTO_PASS")
-                    vars (doto (java.util.HashMap.) (.put "approved" approved?))]
-                (doseq [^Task t tasks]
-                  (try
-                    ;; 任务局部变量(时间轴/流转记录展示),与 complete* 行为一致
-                    (.setVariableLocal ts (.getId t) "approved" approved?)
-                    (.setVariableLocal ts (.getId t) "comment"
-                                       (str "超时自动" (if approved? "通过" "驳回")))
-                    ;; 流程变量驱动排他网关 approved 分流
-                    (.complete ts (.getId t) vars)
-                    (when-not (process-running? engine pid)
-                      (fire-instance-end! {:process-instance-id pid
-                                           :task-name (str "超时自动" (if approved? "通过" "驳回"))
-                                           :result (if approved? :approve :reject)}))
-                    (log/info "[bpm-timeout] 流程" pid "节点" attached-id
-                              (if approved? "超时自动通过" "超时自动驳回"))
-                    (catch Exception e
-                      (log/error "[bpm-timeout] 自动处理失败:" (.getMessage e))))))
+                    action-text (str "超时自动" (if approved? "通过" "驳回"))
+                    ts (.getTaskService engine)]
+                (doseq [^Task t (attached-tasks ts pid attached-id)]
+                  (complete-timeout-task! engine ts pid t approved? action-text))
+                (log/info "[bpm-timeout] 流程" pid "节点" attached-id action-text))
               (log/warn "[bpm-timeout] 未知超时动作:" action))))
         (catch Exception e
           (log/error "[bpm-timeout] 超时处理失败:" (.getMessage e)))))))

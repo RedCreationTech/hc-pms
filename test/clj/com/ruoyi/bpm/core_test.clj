@@ -1,6 +1,7 @@
 (ns com.ruoyi.bpm.core-test
   "BPM 核心 API 单元测试:在独立的内存 H2 引擎上验证,无需 Integrant 系统."
   (:require
+    [cheshire.core]
     [clojure.test :refer [deftest is testing]]
     [com.ruoyi.bpm.core :as bpm])
   (:import
@@ -195,3 +196,122 @@
   (testing "空 deployment-id 直接 false, 不查引擎"
     (is (false? (bpm/deployment-exists? nil nil)))
     (is (false? (bpm/deployment-exists? nil "")))))
+
+
+;; ── 超时处理: 配置解读与任务挑选(纯函数, 无需引擎)─────────────────────
+
+(deftest timeout-action-test
+  (let [action #'bpm/timeout-action]
+    (testing "新形状 {:timeout {:action ...}}"
+      (is (= "AUTO_PASS" (action {:timeout {:action "AUTO_PASS"}})))
+      (is (= "AUTO_REJECT" (action {:timeout {:action "AUTO_REJECT"}}))))
+    (testing "旧形状 {:timeout-handler {:type ...}}"
+      (is (= "AUTO_PASS" (action {:timeout-handler {:type "AUTO_PASS"}}))))
+    (testing "action 优先于 type"
+      (is (= "REMINDER" (action {:timeout {:action "REMINDER" :type "AUTO_PASS"}}))))
+    (testing "未配置时默认 REMINDER"
+      (is (= "REMINDER" (action {})))
+      (is (= "REMINDER" (action nil)))
+      (is (= "REMINDER" (action {:timeout {}}))))))
+
+
+;; ── 超时处理: 监听器分支(假引擎, 验证 REMINDER/AUTO_REJECT/未知动作)─────
+
+(defn- timeout-boundary
+  "构造带 nodeConfig 超时配置的边界事件, 挂靠 t1."
+  [action]
+  (let [props (doto (org.flowable.bpmn.model.ExtensionElement.) (.setName "properties"))
+        p (doto (org.flowable.bpmn.model.ExtensionElement.)
+            (.setName "property")
+            (.addAttribute (doto (org.flowable.bpmn.model.ExtensionAttribute.)
+                             (.setName "name") (.setValue "nodeConfig")))
+            (.addAttribute (doto (org.flowable.bpmn.model.ExtensionAttribute.)
+                             (.setName "value")
+                             (.setValue (cheshire.core/generate-string {:timeout {:action action}})))))
+        be (doto (org.flowable.bpmn.model.BoundaryEvent.)
+             (.setId "timeout_t1")
+             (.setAttachedToRef (doto (org.flowable.bpmn.model.UserTask.) (.setId "t1"))))]
+    (.addChildElement props p)
+    (.addExtensionElement be props)
+    be))
+
+
+(defn- task-query-of
+  "三层链式 TaskQuery 代理: processInstanceId → taskDefinitionKey → list, 返回 tasks."
+  [tasks]
+  (let [q-list (proxy [org.flowable.task.api.TaskQuery] [] (list [] tasks))
+        q-key (proxy [org.flowable.task.api.TaskQuery] [] (taskDefinitionKey [_] q-list))]
+    (proxy [org.flowable.task.api.TaskQuery] [] (processInstanceId [_] q-key))))
+
+
+(defn- instance-query-of
+  "ProcessInstanceQuery 代理: 恒返回一个运行中实例."
+  []
+  (let [q-count (proxy [org.flowable.engine.runtime.ProcessInstanceQuery] [] (count [] 1))]
+    (proxy [org.flowable.engine.runtime.ProcessInstanceQuery] [] (processInstanceId [_] q-count))))
+
+
+(defn- fake-engine
+  "假引擎: 固定 BpmnModel, 任务查询返回 tasks, 并记录 complete/setVariableLocal 调用."
+  [be tasks calls]
+  (let [model (doto (org.flowable.bpmn.model.BpmnModel.)
+                (.addProcess (doto (org.flowable.bpmn.model.Process.)
+                               (.setId "p") (.addFlowElement be))))
+        repo (proxy [org.flowable.engine.RepositoryService] [] (getBpmnModel [_] model))
+        runtime (proxy [org.flowable.engine.RuntimeService] []
+                  (createProcessInstanceQuery [] (instance-query-of)))
+        ts (proxy [org.flowable.engine.TaskService] []
+             (createTaskQuery [] (task-query-of tasks))
+             (setVariableLocal [id k v] (swap! calls conj [:local id k v]) nil)
+             (complete [id vars] (swap! calls conj [:complete id (into {} vars)]) nil))]
+    (proxy [org.flowable.engine.ProcessEngine] []
+      (getRepositoryService [] repo)
+      (getRuntimeService [] runtime)
+      (getTaskService [] ts))))
+
+
+(defn- fake-execution
+  []
+  (proxy [org.flowable.engine.delegate.DelegateExecution] []
+    (getProcessDefinitionId [] "d1")
+    (getCurrentActivityId [] "timeout_t1")
+    (getProcessInstanceId [] "p1")))
+
+
+(defn- fire-timeout!
+  "在假引擎上触发一次超时监听器, 返回调用记录."
+  [action tasks]
+  (let [calls (atom [])]
+    (bpm/register-engine! (fake-engine (timeout-boundary action) tasks calls))
+    (try
+      (.notify (bpm/make-timeout-handler) (fake-execution))
+      @calls
+      (finally (bpm/register-engine! nil)))))
+
+
+(deftest timeout-boundary-config-test
+  (testing "nodeConfig 从边界事件读回"
+    (is (= "REMINDER" (#'bpm/timeout-action (#'bpm/element-node-config (timeout-boundary "REMINDER")))))
+    (is (= "AUTO_PASS" (#'bpm/timeout-action (#'bpm/element-node-config (timeout-boundary "AUTO_PASS")))))))
+
+
+(deftest timeout-handler-reminder-test
+  (testing "REMINDER 只记日志, 不碰任务"
+    (is (= [] (fire-timeout! "REMINDER" [(proxy [org.flowable.task.api.Task] [] (getId [] "task-1"))])))))
+
+
+(deftest timeout-handler-auto-reject-test
+  (let [calls (fire-timeout! "AUTO_REJECT" [(proxy [org.flowable.task.api.Task] [] (getId [] "task-1"))])
+        locals (filter #(= :local (first %)) calls)
+        completed (filter #(= :complete (first %)) calls)]
+    (testing "写任务局部变量 approved=false 与驳回备注"
+      (is (some #(= [:local "task-1" "approved" false] %) locals))
+      (is (some #(= [:local "task-1" "comment" "超时自动驳回"] %) locals)))
+    (testing "完成任务并带流程变量 approved=false"
+      (is (= 1 (count completed)))
+      (is (= false (get (nth (first completed) 2) "approved"))))))
+
+
+(deftest timeout-handler-unknown-action-test
+  (testing "未知动作不完成任何任务"
+    (is (= [] (fire-timeout! "FOO" [(proxy [org.flowable.task.api.Task] [] (getId [] "task-1"))])))))
