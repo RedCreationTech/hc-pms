@@ -1106,6 +1106,48 @@
           (or rules [])))
 
 
+(defn- header-pairs
+  "触发器请求头: 丢弃空 key, 值里的 ${field} 按流程变量解析."
+  [headers vars]
+  (into {}
+        (keep (fn [{:keys [key value]}]
+                (when (seq (str key))
+                  [(str key) (str (resolve-placeholders value vars))])))
+        headers))
+
+
+(defn- body-pairs
+  "触发器表单参数: 丢弃空 key, 值里的 ${field} 按流程变量解析."
+  [body-params vars]
+  (into {}
+        (keep (fn [{:keys [key value]}]
+                (when (seq (str key))
+                  [(keyword (str key)) (resolve-placeholders value vars)])))
+        body-params))
+
+
+(defn- trigger-request
+  "按 method(默认 POST) 发请求, 非 2xx 与网络异常由调用方统一处理."
+  [url method headers body]
+  (let [req (cond-> {:headers headers
+                     :socket-timeout 10000
+                     :conn-timeout 5000
+                     :throw-exceptions false}
+              (seq body) (assoc :form-params body :content-type :json))]
+    (if (= "get" method)
+      (http/get (str url) req)
+      (http/post (str url) req))))
+
+
+(defn- writeback-mappings!
+  "把响应的 JSON 字段按 response-mappings 写成流程变量; 双方任一为空则跳过该条."
+  [^org.flowable.engine.delegate.DelegateExecution execution mappings parsed]
+  (doseq [{:keys [source target]} mappings]
+    (when (and (seq (str source)) (seq (str target)))
+      (.setVariable execution (str target) (jf/get-path parsed (str source)))))
+  (count (filter #(and (seq (str (:source %))) (seq (str (:target %)))) mappings)))
+
+
 (defn- trigger-http!
   "HTTP_REQUEST 触发器:发请求(失败只记日志),2xx 时按 response-mappings
    把响应 JSON 的字段回写为流程变量(供后续条件/表单使用)."
@@ -1114,35 +1156,16 @@
     (if (str/blank? (str url))
       (log/warn "[bpm-trigger] HTTP_REQUEST 缺少 url，跳过")
       (let [vars (execution-vars execution)
-            headers (into {}
-                          (keep (fn [{:keys [key value]}]
-                                  (when (seq (str key))
-                                    [(str key) (str (resolve-placeholders value vars))])))
-                          (:headers cfg))
-            body (into {}
-                       (keep (fn [{:keys [key value]}]
-                               (when (seq (str key))
-                                 [(keyword (str key)) (resolve-placeholders value vars)])))
-                       (:body-params cfg))
             method (str/lower-case (str (or (:method cfg) "POST")))
-            req (cond-> {:headers headers
-                         :socket-timeout 10000
-                         :conn-timeout 5000
-                         :throw-exceptions false}
-                  (seq body) (assoc :form-params body :content-type :json))
-            resp (case method
-                   "get" (http/get (str url) req)
-                   (http/post (str url) req))
+            req-headers (header-pairs (:headers cfg) vars)
+            req-body (body-pairs (:body-params cfg) vars)
+            resp (trigger-request url method req-headers req-body)
             status (long (or (:status resp) 0))]
         (if (<= 200 status 299)
           (let [parsed (try (json/parse-string (str (:body resp)) true)
-                            (catch Exception _ nil))]
-            (doseq [{:keys [source target]} (:response-mappings cfg)]
-              (when (and (seq (str source)) (seq (str target)))
-                (.setVariable execution (str target)
-                              (jf/get-path parsed (str source)))))
-            (log/info "[bpm-trigger] HTTP_REQUEST" url "->" status
-                      "回写" (count (:response-mappings cfg)) "个变量"))
+                            (catch Exception _ nil))
+                n (writeback-mappings! execution (:response-mappings cfg) parsed)]
+            (log/info "[bpm-trigger] HTTP_REQUEST" url "->" status "回写" n "个变量"))
           (log/error "[bpm-trigger] HTTP_REQUEST" url "返回非 2xx:" status))))))
 
 

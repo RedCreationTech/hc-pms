@@ -394,3 +394,76 @@
           (finally
             (bpm/set-webhook-dispatcher! nil)
             (bpm/set-instance-end-handler! nil)))))))
+
+
+(defn- with-mock-http
+  "把 clj-http 的 get/post 换成记录请求并返回固定响应的桩."
+  [response calls f]
+  (with-redefs [clj-http.client/get (fn [url req] (swap! calls conj [:get url req]) response)
+                clj-http.client/post (fn [url req] (swap! calls conj [:post url req]) response)]
+    (f)))
+
+
+(deftest trigger-http-test
+  (let [trigger #'bpm/trigger-http!
+        exec (fn [] (proxy [org.flowable.engine.delegate.DelegateExecution] []
+                      (getVariables [] {"who" "admin"})
+                      (setVariable [_ _] nil)))]
+    (testing "缺少 url: 不发请求"
+      (let [calls (atom [])]
+        (with-mock-http {:status 200} calls #(trigger (exec) {}))
+        (is (empty? @calls))))
+    (testing "GET: 用 get 且 method 大小写不敏感"
+      (let [calls (atom [])]
+        (with-mock-http {:status 200 :body "{}"} calls
+                        #(trigger (exec) {:url "http://x.test/a" :method "Get"}))
+        (is (= :get (ffirst @calls)))
+        (is (= "http://x.test/a" (second (first @calls))))))
+    (testing "POST 默认: 无 body-params 时不带 form-params; 头里 ${who} 被解析"
+      (let [calls (atom [])]
+        (with-mock-http {:status 201 :body "{}"} calls
+                        #(trigger (exec) {:url "http://x.test/b"
+                                          :headers [{:key "X-Who" :value "hi ${who}"}
+                                                    {:key "" :value "drop"}]}))
+        (let [[[_ _ req]] @calls]
+          (is (= {"X-Who" "hi admin"} (:headers req)))
+          (is (nil? (:form-params req)))
+          (is (false? (:throw-exceptions req))))))
+    (testing "有 body-params: 作为 JSON 表单参数发送且值解析占位符"
+      (let [calls (atom [])]
+        (with-mock-http {:status 200 :body "{}"} calls
+                        #(trigger (exec) {:url "http://x.test/c"
+                                          :body-params [{:key "actor" :value "${who}"}]}))
+        (let [[[_ _ req]] @calls]
+          (is (= {:actor "admin"} (:form-params req)))
+          (is (= :json (:content-type req))))))
+    (testing "2xx: 按 response-mappings 回写, 空 source/target 的映射跳过"
+      (let [calls (atom []) sink (atom {})]
+        (let [exec (proxy [org.flowable.engine.delegate.DelegateExecution] []
+                     (getVariables [] {})
+                     (setVariable [k v] (swap! sink assoc k v)))]
+          (with-mock-http {:status 200 :body "{\"data\":{\"id\":42}}"} calls
+                          #(trigger exec {:url "http://x.test/e"
+                                          :response-mappings [{:source "data.id" :target "rid"}
+                                                              {:source "" :target "ignored"}
+                                                              {:source "data.id" :target ""}]})))
+        (is (= {"rid" 42} @sink))))
+    (testing "2xx 但响应体不是 JSON: 解析为 nil, 不抛异常"
+      (let [calls (atom []) sink (atom {})]
+        (let [exec (proxy [org.flowable.engine.delegate.DelegateExecution] []
+                     (getVariables [] {})
+                     (setVariable [k v] (swap! sink assoc k v)))]
+          (with-mock-http {:status 200 :body "not json"} calls
+                          #(trigger exec {:url "http://x.test/f"
+                                          :response-mappings [{:source "data.id" :target "rid"}]})))
+        (is (contains? @sink "rid"))
+        (is (nil? (get @sink "rid")))))
+    (testing "非 2xx: 不回写变量"
+      (let [calls (atom []) sink (atom {})]
+        (let [exec (proxy [org.flowable.engine.delegate.DelegateExecution] []
+                     (getVariables [] {"who" "admin"})
+                     (setVariable [k v] (swap! sink assoc k v)))]
+          (with-mock-http {:status 500 :body "{}"} calls
+                          #(trigger exec {:url "http://x.test/d"
+                                          :response-mappings [{:source "data.id" :target "rid"}]})))
+        (is (empty? @sink))))))
