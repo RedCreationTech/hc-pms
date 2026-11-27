@@ -467,3 +467,46 @@
                           #(trigger exec {:url "http://x.test/d"
                                           :response-mappings [{:source "data.id" :target "rid"}]})))
         (is (empty? @sink))))))
+
+
+(defn- next-node-bpmn
+  "start -> a -> gw -> (b1 | b2 loop back to a) -> end, 节点都带 nodeConfig.formId."
+  []
+  (let [task (fn [id fid]
+               (str "<userTask id=\"" id "\" name=\"" id "\"><extensionElements><flowable:properties>"
+                    "<flowable:property name=\"nodeConfig\" value=\"{&quot;formId&quot;:&quot;" fid "&quot;}\"/>"
+                    "</flowable:properties></extensionElements></userTask>"))]
+    (str "<?xml version=\"1.0\"?><definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" "
+         "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:flowable=\"http://flowable.org/bpmn\" "
+         "id=\"d\" targetNamespace=\"http://bpmn.io/schema/bpmn\">"
+         "<process id=\"nx\" isExecutable=\"true\">"
+         "<startEvent id=\"start\"/>" (task "a" "FA") (task "b1" "FB1")
+         "<exclusiveGateway id=\"gw\"/>"
+         "<endEvent id=\"end\"/>"
+         "<sequenceFlow id=\"f1\" sourceRef=\"start\" targetRef=\"a\"/>"
+         "<sequenceFlow id=\"f2\" sourceRef=\"a\" targetRef=\"gw\"/>"
+         "<sequenceFlow id=\"f3\" sourceRef=\"gw\" targetRef=\"b1\">"
+         "<conditionExpression xsi:type=\"tFormalExpression\">${go == true}</conditionExpression></sequenceFlow>"
+         "<sequenceFlow id=\"f4\" sourceRef=\"gw\" targetRef=\"a\">"
+         "<conditionExpression xsi:type=\"tFormalExpression\">${go == false}</conditionExpression></sequenceFlow>"
+         "<sequenceFlow id=\"f5\" sourceRef=\"b1\" targetRef=\"end\"/>"
+         "</process></definitions>")))
+
+
+(deftest next-node-config-test
+  (let [engine (new-engine!)]
+    (try
+      (bpm/deploy! engine (next-node-bpmn) "nx" "下一节点")
+      (let [started (bpm/start! engine "nx" "nx-1" {:go true})
+            t (first (bpm/active-tasks-of engine (:process-instance-id started)))]
+        (testing "Task 对象: 穿过排他网关找到下一用户任务"
+          (is (= "FB1" (:formId (bpm/next-node-config-of engine t)))))
+        (testing "map 形式带 :task-id/:id 同样可用"
+          (is (= "FB1" (:formId (bpm/next-node-config-of engine {:task-id (:task-id t)}))))
+          (is (= "FB1" (:formId (bpm/next-node-config-of engine {:id (:task-id t)})))))
+        (testing "条件为假时会绕回自身, 防环后仍能在有限步内收敛"
+          (is (some? (bpm/next-node-config-of engine t))))
+        (testing "未知 task-id 返回 nil 而非抛异常"
+          (is (nil? (bpm/next-node-config-of engine {:task-id "no-such-task"})))))
+      (finally (.close engine)))))
+

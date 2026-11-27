@@ -901,27 +901,39 @@
     (catch Exception _ nil)))
 
 
+(defn- user-task?
+  [^org.flowable.bpmn.model.FlowElement e]
+  (instance? org.flowable.bpmn.model.UserTask e))
+
+
+(defn- next-user-task
+  "沿出线找第一个用户任务节点(可穿越网关等非用户节点), 按 seen 防环."
+  [^org.flowable.bpmn.model.FlowElement el seen]
+  (when (and el (not (seen (.getId el))))
+    (let [targets (keep #(.getTargetFlowElement ^org.flowable.bpmn.model.SequenceFlow %)
+                        (.getOutgoingFlows ^org.flowable.bpmn.model.FlowNode el))]
+      (or (some #(when (user-task? %) %) targets)
+          (some #(next-user-task % (conj seen (.getId el))) targets)))))
+
+
+(defn- resolve-task
+  "Task 对象原样返回, 否则按 :task-id/:id 查运行中任务; 查不到返回 nil."
+  [engine task]
+  (if (instance? org.flowable.task.api.Task task)
+    task
+    (some-> (.taskId (.createTaskQuery (.getTaskService engine))
+                     (str (or (:task-id task) (:id task))))
+            .singleResult)))
+
+
 (defn next-node-config-of
   "当前任务节点之后的下一个用户任务节点的 nodeConfig(沿出线穿越网关等非用户节点).
    供 APPROVE_USER_SELECT 场景: 当前审批人办理时指定下一节点审批人."
   [engine task]
   (try
-    (let [^org.flowable.task.api.Task t (if (instance? org.flowable.task.api.Task task)
-                                          task
-                                          (some-> (.taskId (.createTaskQuery (.getTaskService engine))
-                                                           (str (or (:task-id task) (:id task))))
-                                                  .singleResult))
-          repo (.getRepositoryService engine)
-          bpmn (.getBpmnModel repo (.getProcessDefinitionId t))
-          start (.getFlowElement bpmn (.getTaskDefinitionKey t))
-          user-task? (fn [^org.flowable.bpmn.model.FlowElement e]
-                       (instance? org.flowable.bpmn.model.UserTask e))
-          next-user-task (fn step [^org.flowable.bpmn.model.FlowElement el seen]
-                           (when (and el (not (seen (.getId el))))
-                             (let [targets (keep #(.getTargetFlowElement ^org.flowable.bpmn.model.SequenceFlow %)
-                                                 (.getOutgoingFlows ^org.flowable.bpmn.model.FlowNode el))]
-                               (or (some #(when (user-task? %) %) targets)
-                                   (some #(step % (conj seen (.getId el))) targets)))))]
+    (let [^org.flowable.task.api.Task t (resolve-task engine task)
+          bpmn (.getBpmnModel (.getRepositoryService engine) (.getProcessDefinitionId t))
+          start (.getFlowElement bpmn (.getTaskDefinitionKey t))]
       (when-let [nt (next-user-task start #{})]
         (element-config nt)))
     (catch Exception _ nil)))
