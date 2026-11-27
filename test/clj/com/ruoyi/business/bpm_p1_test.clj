@@ -433,3 +433,39 @@
           {:keys [nodes]} (parse-elements* xml)]
       (is (= "x" (get-in nodes ["t2" :name])))
       (is (nil? (get-in nodes ["t2" :config]))))))
+
+
+;; ── 多实例完成条件 / 超时边界事件 (private, 经 var 调用) ──────────────
+
+(def ^:private multi-completion-condition* @#'bpm-flow/multi-completion-condition)
+(def ^:private timeout-boundary-el* @#'bpm-flow/timeout-boundary-el)
+
+
+(deftest multi-completion-condition-test
+  (testing "ANY 或签: 任一完成即可"
+    (is (= "${nrOfCompletedInstances >= 1}" (multi-completion-condition* "ANY" 0.6))))
+  (testing "RATIO 按比例, 缺省 0.6"
+    (is (= "${nrOfCompletedInstances / nrOfInstances >= 0.6}"
+           (multi-completion-condition* "RATIO" nil)))
+    (is (= "${nrOfCompletedInstances / nrOfInstances >= 0.8}"
+           (multi-completion-condition* "RATIO" 0.8))))
+  (testing "ALL 会签及其它方法: 全部完成"
+    (is (= "${nrOfCompletedInstances >= nrOfInstances}" (multi-completion-condition* "ALL" nil)))
+    (is (= "${nrOfCompletedInstances >= nrOfInstances}" (multi-completion-condition* "OTHER" nil)))))
+
+
+(deftest timeout-boundary-el-test
+  (testing "未启用无超时配置时不生成边界事件"
+    (is (nil? (timeout-boundary-el* "t1" {})))
+    (is (nil? (timeout-boundary-el* "t1" {:timeout-handler {:enable false :time-duration 5 :type "REMINDER"}}))))
+  (testing "启用但时长为 0 不生成"
+    (is (nil? (timeout-boundary-el* "t1" {:timeout-handler {:enable true :time-duration 0 :type "REMINDER"}}))))
+  (testing "类型未知不生成"
+    (is (nil? (timeout-boundary-el* "t1" {:timeout-handler {:enable true :time-duration 5 :type "FOO"}}))))
+  (testing "启用且合法时生成非中断边界定时事件"
+    (let [xml (timeout-boundary-el* "t1" {:timeout-handler {:enable true :time-duration 5 :type "AUTO_PASS"}})]
+      (is (string? xml))
+      (is (re-find #"boundaryEvent id=\"timeout_t1\"" xml))
+      (is (re-find #"cancelActivity=\"false\"" xml))
+      (is (re-find #"bpmTimeoutHandler" xml))
+      (is (re-find #"AUTO_PASS" xml)))))
