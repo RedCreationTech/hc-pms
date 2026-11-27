@@ -7,6 +7,7 @@
     [clojure.data.json :as json]
     [clojure.test :refer [deftest testing is use-fixtures]]
     [com.ruoyi.domain.business.bpm-flow :as bpm-flow]
+    [com.ruoyi.domain.business.bpm :as bpm]
     [com.ruoyi.test-utils :refer [system-state system-fixture GET]]
     [peridot.core :as p])
   (:import
@@ -367,6 +368,44 @@
             (is (wait-for #(= "vip" (instance-var pid "level"))))
             (is (= "vip" (instance-var pid "level"))))))
       (finally (stop-receiver! receiver)))))
+
+
+(deftest bpm-p1-task-copy-validation-test
+  ;; 手动抄送的三道门: 参与人身份 / 收件人非空 / 收件人必须真实存在.
+  ;; 抄给不存在的用户名会写出一条永远没人看见的记录, 属于静默丢失.
+  (let [svc (bpm-service)
+        h (auth-hdr (login-token "admin"))
+        app (handler)
+        {:keys [model-id model-key]} (create-model! app h)
+        _ (update-model! app h model-id model-key {})
+        _ (deploy-model! app h model-id)
+        r (start-instance app h model-id)
+        pid (get-in r [:data :process-instance-id])
+        copy! (fn [user users] (bpm/task-copy! svc pid users "说明" "t1" "审批" user))]
+    (is (= 200 (:code r)))
+    (testing "参与人抄送给真实用户: 落库, 收件人在抄送列表看得到"
+      (let [{target :username thdr :hdr} (ensure-user! app h)
+            _ (copy! "admin" [target])
+            rows (get-in (parse-json (GET app "/api/business/bpm/task/copy/page?page=1&size=50"
+                                             {} thdr))
+                         [:data :rows])]
+        (is (some #(= pid (:process_instance_id %)) rows) "收件人应能看到这条抄送")
+        (is (some #(= "审批" (:activity_name %)) rows))))
+    (testing "收件人为空: 参数错误"
+      (is (thrown? Exception (copy! "admin" []))))
+    (testing "收件人不存在: 报出具体用户名, 不落库"
+      (let [ghost (str "ghost-" (System/nanoTime))
+            e (try (copy! "admin" [ghost]) nil
+                   (catch clojure.lang.ExceptionInfo ex ex))]
+        (is (some? e))
+        (is (= 400 (:status (ex-data e))))
+        (is (re-find #"抄送用户不存在" (ex-message e)))))
+    (testing "非参与人不能抄送"
+      (let [outsider (:username (ensure-user! app h))
+            e (try (copy! outsider ["admin"]) nil
+                   (catch clojure.lang.ExceptionInfo ex ex))]
+        (is (some? e))
+        (is (re-find #"只有流程参与人" (ex-message e)))))))
 
 
 ;; ── parse-elements 直接解析分支 (private, 经 var 调用) ──────────────
