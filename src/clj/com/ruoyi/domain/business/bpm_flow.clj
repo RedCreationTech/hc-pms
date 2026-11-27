@@ -467,8 +467,38 @@
            (escape-xml (json/generate-string (out-config node)))
            "\"/></flowable:properties></extensionElements>"
            (when multi-el multi-el))
-      (= type "DELAY_TIMER_NODE") (delay-timer-body config)
-      :else nil)))
+(= type "DELAY_TIMER_NODE") (delay-timer-body config)
+       :else nil)))
+
+
+(defn- sequence-flow-xml
+  "单条顺序流 → XML. cond? 为真时带 conditionExpression(缺省 approved==true)."
+  [{:keys [src tgt cond? expr]}]
+  (if cond?
+    (str "<sequenceFlow id=\"" src "_" tgt "\" sourceRef=\"" src "\" targetRef=\"" tgt "\">"
+         "<conditionExpression xsi:type=\"tFormalExpression\">"
+         (escape-xml (or expr "${approved == true}"))
+         "</conditionExpression></sequenceFlow>")
+    (str "<sequenceFlow id=\"" src "_" tgt "\" sourceRef=\"" src "\" targetRef=\"" tgt "\"/>")))
+
+
+(defn- branch-flow-specs
+  "条件分支节点: 各条件出线 + 默认出线(如有). 返回顺序流描述列表."
+  [el-id cond-flows default-cid]
+  (cond-> (vec cond-flows)
+    default-cid (conj {:src el-id :tgt default-cid :cond? false})))
+
+
+(defn- router-flow-specs
+  "路由分支节点: 每组 目标节点+规则 生成一条条件出线; 空目标跳过."
+  [el-id config]
+  (->> (:groups config)
+       (keep (fn [{:keys [target-node-id rules]}]
+               (when (seq (str target-node-id))
+                 {:src el-id :tgt (str target-node-id)
+                  :cond? true
+                  :expr (or (rules->expression rules) "${approved == true}")})))
+       vec))
 
 
 (defn tree->bpmn
@@ -481,71 +511,59 @@
   ([root model-key users groups]
    (let [parts (atom [])
          flows (atom [])
-         gw-counter (atom 0)
-         emit (fn emit
-                [node parent-id]
-                (let [{:keys [id type name child-node condition-nodes config]} node
-                      ;; 路由分支节点:展开为排他网关(条件出线指向树中已有节点,默认走 child-node)
-                      router? (= type "ROUTER_BRANCH_NODE")
-                      tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
-                      el-id (element-id id type gw-counter)
-                      branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
-                      cand (config->candidate-attrs config users groups)
-                      ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
-                      cond-flows (when branch?
-                                   (mapv (fn [cn]
-                                           (let [cid (emit (:child-node cn) nil)]
-                                             {:src el-id :tgt cid :cond? true
-                                              :expr (or (:expression cn) "${approved == true}")}))
-                                         condition-nodes))
-                      default-cid (when (and branch? child-node)
-                                    (emit child-node nil))
-                      multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
-                      attrs (node-attrs el-id node multi-el router? default-cid)
-                      timeout-el (when (contains? user-task-types type) (timeout-boundary-el el-id config))
-                      body (node-body node el-id router? multi-el)]
-                  (swap! parts conj
-                         (if body
-                           (str "<" tag attrs cand ">" body "</" tag ">")
-                           (str "<" tag attrs cand "/>")))
-                  (when timeout-el (swap! parts conj timeout-el))
-                  (when parent-id
-                    (swap! flows conj {:src parent-id :tgt el-id :cond? false}))
-                  (if branch?
-                    (do
-                      (doseq [f cond-flows] (swap! flows conj f))
-                      (when default-cid
-                        (swap! flows conj {:src el-id :tgt default-cid :cond? false})))
-                    (do
-                      ;; 路由分支:每组 目标节点+条件规则 → 一条条件出线(目标是树中已有节点,
-                      ;; 不再重复生成元素);默认走 child-node 的无线条件出线
-                      (when router?
-                        (doseq [{:keys [target-node-id rules]} (:groups config)]
-                          (when (seq (str target-node-id))
-                            (swap! flows conj {:src el-id :tgt (str target-node-id)
-                                               :cond? true
-                                               :expr (or (rules->expression rules)
-                                                         "${approved == true}")}))))
-                      (when child-node
-                        (emit child-node el-id))))
-                  el-id))]
-     (emit root nil)
-     (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-          "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
-          " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
-          " xmlns:flowable=\"http://flowable.org/bpmn\""
-          " xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\""
-          " xmlns:dc=\"http://www.omg.org/spec/DD/20100524/DC\""
-          " xmlns:di=\"http://www.omg.org/spec/DD/20100524/DI\""
-          " id=\"def\" targetNamespace=\"http://bpmn.io/schema/bpmn\">"
-          "<process id=\"" (escape-xml (or model-key "p")) "\" isExecutable=\"true\">"
-          (apply str @parts)
-          (apply str (map (fn [{:keys [src tgt cond? expr]}]
-                            (if cond?
-                              (str "<sequenceFlow id=\"" src "_" tgt "\" sourceRef=\"" src "\" targetRef=\"" tgt "\">"
-                                   "<conditionExpression xsi:type=\"tFormalExpression\">"
-                                   (escape-xml (or expr "${approved == true}"))
-                                   "</conditionExpression></sequenceFlow>")
-                              (str "<sequenceFlow id=\"" src "_" tgt "\" sourceRef=\"" src "\" targetRef=\"" tgt "\"/>")))
-                          @flows))
-          "</process></definitions>"))))
+gw-counter (atom 0)
+          emit (fn emit
+                 [node parent-id]
+                 (let [{:keys [id type child-node condition-nodes config]} node
+                       router? (= type "ROUTER_BRANCH_NODE")
+                       tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
+                       el-id (element-id id type gw-counter)
+                       branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
+                       cand (config->candidate-attrs config users groups)
+                       ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
+                       cond-flows (when branch?
+                                    (mapv (fn [cn]
+                                            (let [cid (emit (:child-node cn) nil)]
+                                              {:src el-id :tgt cid :cond? true
+                                               :expr (or (:expression cn) "${approved == true}")}))
+                                          condition-nodes))
+                       default-cid (when (and branch? child-node)
+                                     (emit child-node nil))
+                       multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
+                       attrs (node-attrs el-id node multi-el router? default-cid)
+                       timeout-el (when (contains? user-task-types type) (timeout-boundary-el el-id config))
+                       body (node-body node el-id router? multi-el)]
+                   (swap! parts conj
+                          (if body
+                            (str "<" tag attrs cand ">" body "</" tag ">")
+                            (str "<" tag attrs cand "/>")))
+                   (when timeout-el (swap! parts conj timeout-el))
+                   (when parent-id
+                     (swap! flows conj {:src parent-id :tgt el-id :cond? false}))
+                   (if branch?
+                     (doseq [f (branch-flow-specs el-id cond-flows default-cid)]
+                       (swap! flows conj f))
+                     (do
+                       ;; 路由分支:每组 目标节点+条件规则 → 一条条件出线(目标是树中已有节点,
+                       ;; 不再重复生成元素);默认走 child-node 的无线条件出线
+                       (when router?
+                         (doseq [f (router-flow-specs el-id config)]
+                           (swap! flows conj f)))
+                       (when child-node
+                         (emit child-node el-id))))
+                   el-id))
+          envelope (fn []
+                     (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                          "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
+                          " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+                          " xmlns:flowable=\"http://flowable.org/bpmn\""
+                          " xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\""
+                          " xmlns:dc=\"http://www.omg.org/spec/DD/20100524/DC\""
+                          " xmlns:di=\"http://www.omg.org/spec/DD/20100524/DI\""
+                          " id=\"def\" targetNamespace=\"http://bpmn.io/schema/bpmn\">"
+                          "<process id=\"" (escape-xml (or model-key "p")) "\" isExecutable=\"true\">"
+                          (apply str @parts)
+                          (apply str (map sequence-flow-xml @flows))
+                          "</process></definitions>"))]
+      (emit root nil)
+      (envelope))))
