@@ -273,6 +273,81 @@
   true)
 
 
+(def ^:private managed-group-prefixes
+  ["role:" "dept:" "dept-leader:" "post:"])
+
+
+(defn- managed-group?
+  "是否本系统同步出来的组(只对这些组做成员关系对账, 不碰引擎自带的组)."
+  [gid]
+  (boolean (some #(str/starts-with? (str gid) %) managed-group-prefixes)))
+
+
+(defn- user-key
+  "Flowable identity 里用户的主键: 用户名优先, 其次昵称, 最后 user_id."
+  [u]
+  (str (or (:user_name u) (:nick_name u) (:user_id u))))
+
+
+(defn- desired-memberships
+  "按系统当前数据算出应有的 [用户名 组id] 集合.
+   只统计启用用户(status 为空或 0), 停用用户的角色/部门/岗位成员关系都应被移除."
+  [data]
+  (let [{:keys [users depts user-roles user-posts]} data
+        str-id (fn [x] (str (or x "")))
+        active (filter #(contains? #{nil "0"} (some-> (:status %) str)) users)
+        by-id (into {} (map (juxt (comp str-id :user_id) identity)) active)]
+    (set (concat
+           (for [ur user-roles
+                 :let [u (by-id (str-id (:user_id ur)))]
+                 :when (and u (:role_id ur))]
+             [(user-key u) (str "role:" (str-id (:role_id ur)))])
+           (for [u active :when (:dept_id u)]
+             [(user-key u) (str "dept:" (str-id (:dept_id u)))])
+           (for [d depts
+                 :let [u (by-id (str-id (or (:leader_id d) (:leader d))))]
+                 :when u]
+             [(user-key u) (str "dept-leader:" (str-id (:dept_id d)))])
+           (for [up user-posts
+                 :let [u (by-id (str-id (:user_id up)))]
+                 :when (and u (:post_id up))]
+             [(user-key u) (str "post:" (str-id (:post_id up)))])))))
+
+
+(defn- ensure-group!
+  "组不存在才创建, 已存在保持不动."
+  [id-svc existing-group gid group-name]
+  (when-not (existing-group gid)
+    (let [g (.newGroup id-svc gid)]
+      (.setName g (str group-name))
+      (.saveGroup id-svc g))))
+
+
+(defn- ensure-user!
+  "用户不存在才创建, 昵称优先, 其次用户名与 id."
+  [id-svc existing-user u]
+  (let [uid (user-key u)]
+    (when-not (existing-user uid)
+      (let [user (.newUser id-svc uid)]
+        (.setFirstName user (str (or (:nick_name u) (:user_name u) (:user_id u))))
+        (.saveUser id-svc user)))))
+
+
+(defn- reconcile-memberships!
+  "删除失效成员关系, 补齐缺失的. 单条失败忽略: 并发或脏数据不应中断整个同步."
+  [id-svc desired]
+  (let [current (set (for [^org.flowable.idm.api.Group g (.list (.createGroupQuery id-svc))
+                           :let [gid (.getId g)]
+                           :when (managed-group? gid)
+                           ^org.flowable.idm.api.User u
+                           (.list (.memberOfGroup (.createUserQuery id-svc) gid))]
+                       [(.getId u) gid]))]
+    (doseq [[uid gid] (remove desired current)]
+      (try (.deleteMembership id-svc uid gid) (catch Exception _ nil)))
+    (doseq [[uid gid] (remove current desired)]
+      (try (.createMembership id-svc uid gid) (catch Exception _ nil)))))
+
+
 (defn sync-identity!
   "把系统用户/角色/部门/岗位同步到 Flowable identity 表,
    使 candidateGroups(role:id / dept:id / post:id / dept-leader:id) 运行时能被正确匹配.
@@ -280,68 +355,22 @@
                    :user-roles [{:user_id :role_id}] :user-posts [{:user_id :post_id}]}"
   [^ProcessEngine engine data]
   (let [id-svc (.getIdentityService engine)
-        users (:users data)
-        roles (:roles data)
-        depts (:depts data)
-        posts (:posts data)
-        user-roles (:user-roles data)
-        user-posts (:user-posts data)
+        {:keys [users roles depts posts]} data
         str-id (fn [x] (str (or x "")))
-        uname (fn [u] (str (or (:user_name u) (:nick_name u) (:user_id u))))
         existing-group (fn [id] (some-> (.createGroupQuery id-svc) (.groupId id) .singleResult))
         existing-user (fn [id] (some-> (.createUserQuery id-svc) (.userId id) .singleResult))]
-    ;; 1) groups
     (doseq [r roles]
-      (let [gid (str "role:" (str-id (:role_id r)))]
-        (when-not (existing-group gid)
-          (let [g (.newGroup id-svc gid)]
-            (.setName g (str (:role_name r)))
-            (.saveGroup id-svc g)))))
+      (ensure-group! id-svc existing-group (str "role:" (str-id (:role_id r))) (:role_name r)))
     (doseq [d depts]
-      (let [gid (str "dept:" (str-id (:dept_id d)))]
-        (when-not (existing-group gid)
-          (let [g (.newGroup id-svc gid)]
-            (.setName g (str (:dept_name d)))
-            (.saveGroup id-svc g))))
-      (let [gid (str "dept-leader:" (str-id (:dept_id d)))]
-        (when-not (existing-group gid)
-          (let [g (.newGroup id-svc gid)]
-            (.setName g (str (:dept_name d) "-负责人"))
-            (.saveGroup id-svc g)))))
+      (ensure-group! id-svc existing-group (str "dept:" (str-id (:dept_id d))) (:dept_name d))
+      (ensure-group! id-svc existing-group (str "dept-leader:" (str-id (:dept_id d)))
+                     (str (:dept_name d) "-负责人")))
     (doseq [p posts]
-      (let [gid (str "post:" (str-id (:post_id p)))]
-        (when-not (existing-group gid)
-          (let [g (.newGroup id-svc gid)]
-            (.setName g (str (:post_name p)))
-            (.saveGroup id-svc g)))))
-    ;; 2) users
+      (ensure-group! id-svc existing-group (str "post:" (str-id (:post_id p))) (:post_name p)))
     (doseq [u users]
-      (let [uid (uname u)]
-        (when-not (existing-user uid)
-          (let [user (.newUser id-svc uid)]
-            (.setFirstName user (str (or (:nick_name u) (:user_name u) (:user_id u))))
-            (.saveUser id-svc user)))))
-    ;; 3) memberships: 按系统当前数据计算应有成员关系, 删除失效的 (换部门/换岗/撤角色/停用/更换负责人), 补齐缺失的
-    (let [active (filter #(contains? #{nil "0"} (some-> (:status %) str)) users)
-          by-id (into {} (map (juxt (comp str-id :user_id) identity)) active)
-          desired (set (concat
-                         (for [ur user-roles :let [u (by-id (str-id (:user_id ur)))] :when (and u (:role_id ur))]
-                           [(uname u) (str "role:" (str-id (:role_id ur)))])
-                         (for [u active :when (:dept_id u)]
-                           [(uname u) (str "dept:" (str-id (:dept_id u)))])
-                         (for [d depts :let [u (by-id (str-id (or (:leader_id d) (:leader d))))] :when u]
-                           [(uname u) (str "dept-leader:" (str-id (:dept_id d)))])
-                         (for [up user-posts :let [u (by-id (str-id (:user_id up)))] :when (and u (:post_id up))]
-                           [(uname u) (str "post:" (str-id (:post_id up)))])))
-          managed? (fn [gid] (some #(str/starts-with? gid %) ["role:" "dept:" "dept-leader:" "post:"]))
-          current (set (for [^org.flowable.idm.api.Group g (.list (.createGroupQuery id-svc))
-                             :let [gid (.getId g)] :when (managed? gid)
-                             ^org.flowable.idm.api.User u (.list (.memberOfGroup (.createUserQuery id-svc) gid))]
-                         [(.getId u) gid]))]
-      (doseq [[uid gid] (remove desired current)]
-        (try (.deleteMembership id-svc uid gid) (catch Exception _ nil)))
-      (doseq [[uid gid] (remove current desired)]
-        (try (.createMembership id-svc uid gid) (catch Exception _ nil))))
+      (ensure-user! id-svc existing-user u))
+    ;; 成员关系按系统当前数据对账: 换部门/换岗/撤角色/停用/更换负责人都会在这里收敛
+    (reconcile-memberships! id-svc (desired-memberships data))
     true))
 
 

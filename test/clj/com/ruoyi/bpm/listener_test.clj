@@ -110,3 +110,32 @@
     (try
       (is (nil? (#'bpm/dispatch-task! (recording-task (atom [])) {})))
       (finally (bpm/set-node-create-handler! nil)))))
+
+;; ── identity 同步: 应有的成员关系(纯函数)────────────────────────────────
+
+(deftest desired-memberships-test
+  (let [desired #'bpm/desired-memberships
+        data {:users [{:user_id 1 :user_name "alice" :dept_id 10}
+                      {:user_id 2 :user_name "bob" :dept_id 20 :status "0"}
+                      {:user_id 3 :nick_name "carol" :dept_id 10 :status "1"}]
+              :depts [{:dept_id 10 :leader_id 1}
+                      {:dept_id 20 :leader 2}]
+              :user-roles [{:user_id 1 :role_id 5}
+                           {:user_id 2 :role_id 5}
+                           {:user_id 3 :role_id 7}]
+              :user-posts [{:user_id 1 :post_id 100}]}]
+    (testing "启用用户的角色/部门/岗位成员关系都在"
+      (is (contains? (desired data) ["alice" "role:5"]))
+      (is (contains? (desired data) ["alice" "dept:10"]))
+      (is (contains? (desired data) ["alice" "post:100"])))
+    (testing "部门负责人按 leader_id 与 leader 两种字段展开"
+      (is (contains? (desired data) ["alice" "dept-leader:10"]))
+      (is (contains? (desired data) ["bob" "dept-leader:20"])))
+    (testing "停用用户(status=1)不产生任何成员关系"
+      (is (not-any? #(= "carol" (first %)) (desired data))))
+    (testing "status 为空或 0 都算启用"
+      (is (some #(= ["bob" "role:5"] %) (desired data))))
+    (testing "用户不存在的关系被丢弃"
+      (is (= #{} (desired {:user-roles [{:user_id 99 :role_id 5}]}))))
+    (testing "空数据得到空集合"
+      (is (= #{} (desired {}))))))
