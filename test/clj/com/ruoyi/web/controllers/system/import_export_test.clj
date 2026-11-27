@@ -212,3 +212,73 @@
           response (ie/import-users {:user-service mock-user-service} request)]
       (is (= 0 (get-in response [:body :data :success])))
       (is (= 1 (get-in response [:body :data :failed]))))))
+
+
+(defn- csv-request
+  "构造一份只含给定行的用户导入请求."
+  [lines identity actor]
+  {:multipart-params {"file" {:tempfile (temp-csv-file
+                                          (str "user_name,nick_name,email,phonenumber,sex,status,dept_id,remark\n"
+                                               (clojure.string/join "\n" lines) "\n"))
+                              :filename "users.csv"}}
+   :identity identity :actor actor})
+
+
+(defn- imported-details
+  [response]
+  (get-in response [:body :data :details]))
+
+
+(deftest test-import-users-row-level-failures
+  ;; 逐行失败必须带出具体原因, 且一行失败不影响其他行入库
+  (let [admin {:user_name "admin"}
+        run (fn [lines] (imported-details (ie/import-users {:user-service mock-user-service}
+                                                             (csv-request lines admin {:admin? true}))))]
+    (testing "缺少用户名的行失败并给出原因"
+      (let [[row] (run [",无名称,u@example.com,13800000001,0,0,1,"])]
+        (is (= "failed" (:status row)))
+        (is (= "用户名不能为空" (:msg row)))))
+    (testing "缺少昵称的行失败并给出原因"
+      (let [[row] (run ["nonick,,n@example.com,13800000002,0,0,1,"])]
+        (is (= "failed" (:status row)))
+        (is (= "用户昵称不能为空" (:msg row)))))
+    (testing "坏行与好行混在一起时, 好行仍然入库"
+      (let [rows (run [",bad,b@example.com,1,0,0,1,"
+                       "gooduser,好人,g@example.com,13800000003,0,0,1,备注"])]
+        (is (= ["failed" "success"] (mapv :status rows)))
+        (is (= "gooduser" (:user_name (second rows)))))))
+
+
+(deftest test-import-users-update-existing-requires-support
+  ;; 同名账号: 未开启覆盖则整行失败; 开启覆盖但目标不可见则拒绝 (不允许借导入改别人数据)
+  (let [admin {:user_name "admin"}
+        existing {:user_id 20 :user_name "dupuser" :nick_name "老用户" :dept_id 2}
+        svc {:query-fn (fn [q _]
+                         (case q
+                           :find-user-by-name existing
+                           :find-config-by-key nil
+                           :list-depts [{:dept_id 1 :parent_id 0 :ancestors "0"}]))}
+        line "dupuser,新昵称,d@example.com,13800000004,0,0,1,覆盖"
+        run (fn [actor] (imported-details (ie/import-users {:user-service svc}
+                                                            (assoc (csv-request [line] admin actor)
+                                                                   :params {"updateSupport" "true"}))))]
+    (testing "未开启覆盖支持: 同名账号整行失败"
+      (let [req (assoc (csv-request [line] admin {:admin? true}) :params {})
+            [row] (imported-details (ie/import-users {:user-service svc} req))]
+        (is (= "failed" (:status row)))
+        (is (= "登录账号不能重复" (:msg row)))))
+    (testing "开启覆盖但目标用户不在数据范围内: 拒绝覆盖"
+      (let [[row] (run {:user_id 7 :dept_id 4 :roles [{:role_id 3 :data_scope "3"}]})]
+        (is (= "failed" (:status row)))
+        (is (re-find #"没有权限访问该用户数据" (:msg row)))))
+    (testing "覆盖超级管理员: 被拒绝"
+      (let [svc2 {:query-fn (fn [q _]
+                              (case q
+                                :find-user-by-name (assoc existing :user_id 1)
+                                :find-config-by-key nil
+                                :list-depts [{:dept_id 1 :parent_id 0 :ancestors "0"}]))}
+            req (assoc (csv-request [line] admin {:admin? true}) :params {"updateSupport" "true"})
+            [row] (imported-details (ie/import-users {:user-service svc2} req))]
+        (is (= "failed" (:status row)))
+        (is (re-find #"不允许操作超级管理员用户" (:msg row))))))))
+
