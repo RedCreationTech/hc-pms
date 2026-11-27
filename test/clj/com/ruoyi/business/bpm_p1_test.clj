@@ -78,16 +78,19 @@
 ;; ── 准备工具 ──────────────────────────────────────────────────────────
 
 (defn- user-row
-  "按登录名查用户行(含 user_id / dept_id)."
+  "按登录名查用户行(含 user_id / dept_id).
+   用户列表接口按 INSTR 子串匹配且 ORDER BY user_id, 取第一行会被前缀
+   相同的旧用户顶替. 必须按用户名精确命中."
   [app h username]
-  (let [q (parse-json (GET app (str "/api/system/user?user_name=" username "&page=1&size=10") {} h))]
-    (get-in q [:data :rows 0])))
+  (let [q (parse-json (GET app (str "/api/system/user?user_name=" username "&page=1&size=100") {} h))
+        rows (get-in q [:data :rows] [])]
+    (some #(when (= username (:user_name %)) %) rows)))
 
 
 (defn- ensure-user!
   "创建专用测试用户,返回 {:username u :user-id id :hdr h}."
   [app admin-h]
-  (let [u (str "p1u" (rand-int 100000))
+  (let [u (str "p1u" (Long/toString (System/nanoTime) 36))
         r (parse-json (POST app "/api/system/user"
                             {:user_name u :nick_name "P1测试" :password "admin123" :roles [2]}
                             admin-h))]

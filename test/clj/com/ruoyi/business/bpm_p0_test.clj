@@ -73,16 +73,20 @@
 ;; ── 用户与流程准备 ────────────────────────────────────────────────────
 
 (defn- user-id-of
-  "按登录名查用户 ID."
+  "按登录名查用户 ID.
+   用户列表接口按 INSTR 子串匹配且 ORDER BY user_id, 直接取第一行会被
+   前缀相同的旧用户顶替. 必须按用户名精确命中再取 id."
   [app h username]
-  (let [q (parse-json (GET app (str "/api/system/user?user_name=" username "&page=1&size=10") {} h))]
-    (get-in q [:data :rows 0 :user_id])))
+  (let [q (parse-json (GET app (str "/api/system/user?user_name=" username "&page=1&size=100") {} h))
+        rows (get-in q [:data :rows] [])
+        exact (some #(when (= username (:user_name %)) %) rows)]
+    (:user_id exact)))
 
 
 (defn- ensure-user!
   "创建专用测试用户,返回 {:username u :user-id id :token t :hdr h}."
   [app admin-h]
-  (let [u (str "p0u" (rand-int 100000))
+  (let [u (str "p0u" (Long/toString (System/nanoTime) 36))
         r (parse-json (POST app "/api/system/user"
                             {:user_name u :nick_name "P0测试" :password "admin123" :roles [2]}
                             admin-h))
@@ -390,3 +394,29 @@
           (let [r (parse-json (POST app (str "/api/business/bpm/task/" task "/approve") {:comment "已办理"} h))]
             (is (= 200 (:code r))))
           (is (empty? (todo-of app h pid))))))))
+
+
+;; ── 用户名查 ID 的子串歧义回归 ────────────────────────────────────────
+;; /api/system/user?user_name=x 是 INSTR 子串匹配且 ORDER BY user_id,
+;; 取第一行. 若新用户名恰是旧用户名的前缀, 会查到旧用户的 id, 进而让
+;; copy-user-ids 指向错误的人(biz_bpm_copy 记到别人名下). 本测试钉住:
+;; 必须按创建返回的真实 id 取, 不能被子串匹配误导.
+(deftest user-id-resolution-not-shadowed-by-substring
+  (let [app (handler) token (login-token "admin") h (auth-hdr token)
+        suffix (str (System/currentTimeMillis))
+        long-name (str "p0z" suffix "long")
+        short-name (str "p0z" suffix)
+        create! (fn [nm]
+                  (let [r (parse-json (POST app "/api/system/user"
+                                            {:user_name nm :nick_name "回归测试"
+                                             :password "admin123" :roles [2]} h))]
+                    (is (= 200 (:code r)))
+                    (parse-long (re-find #"\d+" (str (:data r))))))]
+    ;; 先建长名(低 id), 再建短名(高 id). 短名是长名的前缀.
+    (let [long-id (create! long-name)
+          short-id (create! short-name)]
+      (is (some? long-id))
+      (is (some? short-id))
+      (is (not= long-id short-id))
+      (testing "短名用户必须解析到自身 id, 不能被子串匹配成低 id 的长名用户"
+        (is (= short-id (user-id-of app h short-name)))))))
