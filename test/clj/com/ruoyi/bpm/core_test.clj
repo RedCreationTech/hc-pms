@@ -595,3 +595,51 @@
     (let [writes (atom {})]
       (.execute (bpm/make-trigger-delegate) (trigger-execution {} writes))
       (is (= {} @writes)))))
+
+
+;; ── apply-action: create 处理器动作落地 ─────────────────────────────────
+
+(defn- id-link
+  "假 IdentityLink: 只带 userId 或 groupId."
+  [uid gid]
+  (proxy [org.flowable.identitylink.api.IdentityLink] []
+    (getUserId [] uid)
+    (getGroupId [] gid)))
+
+(defn- record-task
+  "假 DelegateTask: 记录 addCandidateUsers/setAssignee/delete*, candidates 取自 links."
+  [links log]
+  (proxy [org.flowable.task.service.delegate.DelegateTask] []
+    (getId [] "tk1")
+(getCandidates [] (java.util.HashSet. ^java.util.Collection (vec links)))
+    (addCandidateUsers [users] (swap! log conj [:add-candidates (vec users)]) nil)
+    (deleteCandidateUser [u] (swap! log conj [:del-user u]) nil)
+    (deleteCandidateGroup [g] (swap! log conj [:del-group g]) nil)
+    (setAssignee [u] (swap! log conj [:assignee u]) nil)))
+
+(deftest apply-action-branches-test
+  (let [apply! (fn [action links]
+                 (let [log (atom [])]
+                   (bpm/register-engine! nil)
+                   (#'bpm/apply-action (record-task links log) action)
+                   @log))]
+    (testing ":candidates 添加候选人"
+      (is (= [[:add-candidates ["u1" "u2"]]]
+             (apply! [:candidates ["u1" "u2"]] []))))
+    (testing ":assign 单人: 清空候选人后指派"
+      (is (= [[:del-user "old"] [:assignee "u1"]]
+             (apply! [:assign ["u1"]] [(id-link "old" nil)]))))
+    (testing ":assign 多人: 首人指派, 其余留作候选"
+      (is (= [[:del-user "old"] [:assignee "u1"] [:add-candidates ["u2" "u3"]]]
+             (apply! [:assign ["u1" "u2" "u3"]] [(id-link "old" nil)]))))
+    (testing ":assign 按组删候选人"
+      (is (= [[:del-group "role:1"] [:assignee "u1"]]
+             (apply! [:assign ["u1"]] [(id-link nil "role:1")]))))
+    (testing ":assign 空列表: 只清空, 不指派"
+      (is (= [[:del-user "old"]]
+             (apply! [:assign []] [(id-link "old" nil)]))))
+    (testing "未知 action 只记日志, 不改任务"
+      (is (= [] (apply! [:bogus ["x"]] []))))
+    (testing "nil / 非 vector action 一律忽略"
+      (is (= [] (apply! nil [])))
+      (is (= [] (apply! "not-a-vector" []))))))
