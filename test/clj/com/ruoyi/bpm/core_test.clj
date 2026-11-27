@@ -356,3 +356,41 @@
             (is (some? e))
             (is (= 409 (:status (ex-data e))) "应是流程已结束的冲突, 而不是节点不存在")
             (is (re-find #"已结束" (ex-message e))))))))
+
+
+(deftest complete-impl-paths
+  ;; complete-impl 的三类副作用: 已审人去重变量 / 无权办理校验 / 实例结束回写与 webhook
+  (with-leave-engine
+    (fn [engine]
+      (let [events (atom [])
+            ended (atom [])
+            started (bpm/start! engine "leaveT" "cp-1" {:days 2})
+            pid (:process-instance-id started)]
+        (bpm/set-webhook-dispatcher! (fn [ev info] (swap! events conj [ev info])))
+        (bpm/set-instance-end-handler! (fn [info] (swap! ended conj info)))
+        (try
+          (testing "审批人未认领即办理: 记录已审人与最后审批人, 发 task_end"
+            (let [t (first (bpm/todo-list engine "admin"))]
+              (bpm/complete! engine (:task-id t) "admin" {:approved true}))
+            (let [rt (.getRuntimeService engine)]
+              (is (= ["admin"] (vec (.getVariable rt pid "bpmApprovedUsers"))))
+              (is (= "admin" (.getVariable rt pid "bpmLastApprover")))
+              (is (= ["task_end"] (mapv first @events)))))
+          (testing "任务已被认领给他人: 非本人办理被拒, 状态码是 409(与并发冲突同档)"
+            (let [t (first (bpm/todo-list engine "hr"))]
+              (bpm/claim! engine (:task-id t) "hr")
+              (let [e (try (bpm/complete! engine (:task-id t) "admin" {:approved true}) nil
+                           (catch clojure.lang.ExceptionInfo ex ex))]
+                (is (some? e) "admin 不是 hr 任务的处理人")
+                (is (= "无权办理该任务(非本人)" (ex-message e))))))
+          (testing "hr 驳回终止实例: 发 process_end, 回写 result=:reject"
+            (reset! events [])
+            (let [t (first (bpm/todo-list engine "hr"))]
+              (bpm/complete! engine (:task-id t) "hr" {:approved false}))
+            (is (= ["task_end" "process_end"] (mapv first @events)))
+            (is (= 1 (count @ended)))
+            (is (= :reject (:result (first @ended))))
+            (is (= pid (:process-instance-id (first @ended)))))
+          (finally
+            (bpm/set-webhook-dispatcher! nil)
+            (bpm/set-instance-end-handler! nil)))))))

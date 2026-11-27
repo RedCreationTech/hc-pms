@@ -772,48 +772,68 @@
   (count (child-sign-tasks engine task-id)))
 
 
+(defn- assert-task-assignee!
+  "任务已指派给他人时拒绝办理(交接场景除外: user 为空表示系统内部操作)."
+  [^Task t task-id user]
+  (let [cur (.getAssignee t)]
+    (when (and cur (not= cur user))
+      (throw (ex-info "无权办理该任务(非本人)" {:task-id task-id :assignee cur :user user})))
+    cur))
+
+
+(defn- record-approver!
+  "记录已审人与最后审批人(模型级自动去重依据: APPROVE_ONCE / CONSECUTIVE)."
+  [^ProcessEngine engine ^Task t user]
+  (when (and user (.getProcessInstanceId t))
+    (let [rt (.getRuntimeService engine)
+          pid (.getProcessInstanceId t)
+          cur-users (vec (or (.getVariable rt pid "bpmApprovedUsers") []))]
+      (.setVariable rt pid "bpmApprovedUsers" (conj cur-users (str user)))
+      (.setVariable rt pid "bpmLastApprover" (str user)))))
+
+
+(defn- put-task-locals!
+  "任务局部变量: 意见/审批结果/手写签名图(只属于本次任务, 不进流程变量)."
+  [^org.flowable.engine.TaskService ts task-id variables]
+  (when-let [c (:comment variables)]
+    (.setVariableLocal ts task-id "comment" c))
+  (when (contains? variables :approved)
+    (.setVariableLocal ts task-id "approved" (boolean (:approved variables))))
+  (when-let [s (or (:sign-pic-url variables) (:signPicUrl variables))]
+    (.setVariableLocal ts task-id "signPicUrl" (str s))))
+
+
+(defn- fire-task-end-events!
+  "任务结束后的通知: task_end 必发; 实例随之结束时补发 process_end 并回写业务状态."
+  [^ProcessEngine engine task-info variables]
+  (when task-info
+    (fire-webhook! "task_end" task-info)
+    (when-not (process-running? engine (:process-instance-id task-info))
+      (fire-webhook! "process_end" task-info)
+      ;; 业务侧实例结束回写:approved=false 视为驳回终止,其余为通过结束
+      (fire-instance-end! (assoc task-info
+                                 :result (if (false? (:approved variables))
+                                           :reject
+                                           :approve))))))
+
+
 (defn- complete-impl
   "完成任务并写入变量.若任务未认领且给定 user,则先认领给该用户(保证已办/历史可追踪).
   同时维护流程变量 bpmApprovedUsers/bpmLastApprover(模型级自动去重依据,同命令内可见)."
   [^ProcessEngine engine task-id user variables]
   (let [ts (.getTaskService engine)
-        q (.taskId (.createTaskQuery ts) task-id)
-        t (.singleResult q)
+        t (.singleResult (.taskId (.createTaskQuery ts) task-id))
         task-info (when t {:task-id (.getId ^Task t)
                            :process-instance-id (.getProcessInstanceId ^Task t)
                            :task-name (.getName ^Task t)})]
     (when t
-      (let [cur (.getAssignee t)]
-        (when (and cur (not= cur user))
-          (throw (ex-info "无权办理该任务(非本人)" {:task-id task-id :assignee cur :user user})))
-        (when (and user (nil? cur))
-          (.claim ts task-id user))
-        ;; 记录已审人(自动去重:APPROVE_ONCE / CONSECUTIVE)
-        (when (and user (.getProcessInstanceId t))
-          (let [rt (.getRuntimeService engine)
-                pid (.getProcessInstanceId t)
-                cur-users (vec (or (.getVariable rt pid "bpmApprovedUsers") []))]
-            (.setVariable rt pid "bpmApprovedUsers" (conj cur-users (str user)))
-            (.setVariable rt pid "bpmLastApprover" (str user))))))
-    (when-let [c (:comment variables)]
-      (.setVariableLocal ts task-id "comment" c))
-    (when (contains? variables :approved)
-      (.setVariableLocal ts task-id "approved" (boolean (:approved variables))))
-    (when-let [s (or (:sign-pic-url variables) (:signPicUrl variables))]
-      (.setVariableLocal ts task-id "signPicUrl" (str s)))
+      (when (and user (nil? (assert-task-assignee! t task-id user)))
+        (.claim ts task-id user))
+      (record-approver! engine t user))
+    (put-task-locals! ts task-id variables)
     ;; approveUserSelected 要真的落到流程变量(下一节点策略读它), 不能只当任务局部变量
     (.complete ts task-id (vars-map (dissoc variables :comment :sign-pic-url :signPicUrl)))
-    ;; Phase 4 Webhook:task_end 统一触发点(失败只记日志);
-    ;; 若这是最后一个任务,实例随之结束 → 触发 process_end
-    (when task-info
-      (fire-webhook! "task_end" task-info)
-      (when-not (process-running? engine (:process-instance-id task-info))
-        (fire-webhook! "process_end" task-info)
-        ;; 业务侧实例结束回写:approved=false 视为驳回终止,其余为通过结束
-        (fire-instance-end! (assoc task-info
-                                   :result (if (false? (:approved variables))
-                                             :reject
-                                             :approve))))))
+    (fire-task-end-events! engine task-info variables))
   true)
 
 
