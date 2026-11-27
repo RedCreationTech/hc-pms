@@ -199,3 +199,23 @@
           (is (true? @closed?) "旧连接池应被关闭")
           (is (= :db.sql/query-fn (first @set-dyn)) "应重绑 query-fn")
           (is (fn? (second @set-dyn))))))))
+
+
+(deftest make-hikari-datasource-test
+  (testing "sqlite 连接池固定为 1 连接"
+    (let [ds (db/make-hikari-datasource "jdbc:sqlite::memory:" {:pool-size 10})]
+      (try
+        (is (= 1 (.getMaximumPoolSize ^com.zaxxer.hikari.HikariDataSource ds)))
+        (is (= 1 (.getMinimumIdle ^com.zaxxer.hikari.HikariDataSource ds)))
+        (is (= "SELECT 1" (.getConnectionTestQuery ^com.zaxxer.hikari.HikariDataSource ds)))
+        (finally (.close ^com.zaxxer.hikari.HikariDataSource ds)))))
+  (testing "非 sqlite 连接池使用指定 pool-size"
+    (let [ds (db/make-hikari-datasource "jdbc:h2:mem:x" {:pool-size 7})]
+      (try
+        (is (= 7 (.getMaximumPoolSize ^com.zaxxer.hikari.HikariDataSource ds)))
+        (finally (.close ^com.zaxxer.hikari.HikariDataSource ds)))))
+  (testing "缺省 pool-size 为 5"
+    (let [ds (db/make-hikari-datasource "jdbc:h2:mem:y")]
+      (try
+        (is (= 5 (.getMaximumPoolSize ^com.zaxxer.hikari.HikariDataSource ds)))
+        (finally (.close ^com.zaxxer.hikari.HikariDataSource ds))))))

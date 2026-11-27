@@ -195,3 +195,19 @@
           response (user/update-auth-role {:user-service mock-user-service} request)]
       (is (map? response))
       (is (= 200 (:status response))))))
+
+
+(deftest init-password-test
+  (testing "读取系统配置的初始密码"
+    (is (= "Abc12345"
+           (#'user/init-password
+             {:query-fn (fn [_q _p] {:config_value "Abc12345"})}))))
+  (testing "配置为空回退到 123456"
+    (is (= "123456"
+           (#'user/init-password
+             {:query-fn (fn [_q _p] {:config_value ""})}))))
+  (testing "配置缺失回退到 123456"
+    (is (= "123456"
+           (#'user/init-password
+             {:query-fn (fn [_q _p] nil)}))))
+)
