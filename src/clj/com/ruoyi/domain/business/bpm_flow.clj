@@ -360,6 +360,110 @@
            "</boundaryEvent>"))))
 
 
+(def ^:private task-node-types #{"USER_TASK_NODE" "TRANSACTOR_NODE" "COPY_TASK_NODE"})
+
+(def ^:private user-task-types #{"USER_TASK_NODE" "TRANSACTOR_NODE"})
+
+
+(defn- element-id
+  "树节点 id → BPMN 元素 id. 结束节点保留原 id(
+   路由分支可指向指定 end); 仅驳回类结束节点与旧 cond- 前缀需要改写成唯一 id."
+  [id type counter]
+  (cond
+    (and (= type "END_EVENT_NODE") (str/starts-with? (or id "") "reject"))
+    (str "rejectEnd" (swap! counter inc))
+    (str/starts-with? (or id "") "cond-")
+    (str "gw" (swap! counter inc))
+    :else id))
+
+
+(defn- node-attrs
+  "元素开标签的属性串: id/name 加多实例 assignee, 跳过表达式, 触发器委托, 子流程
+   calledElement 与网关 default 出线."
+  [el-id node multi-el router? default-cid]
+  (let [{:keys [id type name config]} node]
+    (str " id=\"" el-id "\" name=\"" (escape-xml (or name id)) "\""
+         (when multi-el " flowable:assignee=\"${approver}\"")
+         (when (and (contains? user-task-types type) (seq (get-in config [:skip-expression])))
+           (str " flowable:skipExpression=\"" (escape-xml (get-in config [:skip-expression])) "\""))
+         (when (= type "TRIGGER_NODE")
+           " flowable:delegateExpression=\"${bpmTriggerDelegate}\"")
+         (when (and (= type "CHILD_PROCESS_NODE") (seq (:child-process-key config)))
+           (str " flowable:calledElement=\"" (escape-xml (str (:child-process-key config))) "\""))
+         (when default-cid
+           (str " default=\"" el-id "_" default-cid "\"")))))
+
+
+(defn- out-config
+  "办理人/抄送节点写出前的 nodeConfig: 补 nodeType 供 TaskListener 分发."
+  [node]
+  (let [{:keys [type config]} node]
+    (cond-> config
+      (= "COPY_TASK_NODE" type) (assoc :nodeType "COPY_TASK")
+      (= "TRANSACTOR_NODE" type) (assoc :nodeType "TRANSACTOR"))))
+
+
+(defn- listener-el
+  "节点 create/assignment/complete 监听器片段(仅带配置的人工节点)."
+  [node]
+  (let [{:keys [type config]} node]
+    (when (and (contains? task-node-types type) (seq config))
+      (str "<flowable:taskListener event=\"create\" delegateExpression=\"${bpmTaskListener}\"/>"
+           (when (listener-enabled? (:listeners config) "assign")
+             "<flowable:taskListener event=\"assignment\" delegateExpression=\"${bpmTaskListener}\"/>")
+           (when (listener-enabled? (:listeners config) "complete")
+             "<flowable:taskListener event=\"complete\" delegateExpression=\"${bpmTaskListener}\"/>")))))
+
+
+(defn- child-process-body
+  "子流程节点体: in/out 变量映射(发起人策略=START_USER 时自动透传 startUserId),
+   nodeConfig 与多实例元素."
+  [el-id config]
+  (let [cfg (or config {})
+        in-mappings (vec (:in-mappings cfg))
+        in-mappings (if (and (= "START_USER" (:initiator-strategy cfg))
+                             (not (some #(= "startUserId" (str (:source %))) in-mappings)))
+                      (conj in-mappings {:source "startUserId" :target "startUserId"})
+                      in-mappings)
+        out-mappings (vec (:out-mappings cfg))
+        mapping (fn [tag ms]
+                  (apply str
+                         (map (fn [{:keys [source target]}]
+                                (when (and (seq (str source)) (seq (str target)))
+                                  (str "<flowable:" tag " source=\"" (escape-xml (str source))
+                                       "\" target=\"" (escape-xml (str target)) "\"/>")))
+                              ms)))]
+    (str "<extensionElements>"
+         (mapping "in" in-mappings)
+         (mapping "out" out-mappings)
+         "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
+         (escape-xml (json/generate-string (assoc cfg :in-mappings in-mappings)))
+         "\"/></flowable:properties></extensionElements>"
+         (child-multi-instance-el el-id cfg))))
+
+
+(defn- node-body
+  "元素体(无体返回 nil): 路由/触发器/子流程各自结构, 人工节点带 nodeConfig 与多实例元素."
+  [node el-id router? multi-el]
+  (let [{:keys [type config]} node
+        ext (fn [v] (str "<extensionElements><flowable:properties><flowable:property name=\"nodeConfig\" value=\""
+                         (escape-xml (json/generate-string v))
+                         "\"/></flowable:properties></extensionElements>"))]
+    (cond
+      (and router? (seq config)) (ext (select-keys config [:groups]))
+      (and (= type "TRIGGER_NODE") (seq config)) (ext config)
+      (= type "CHILD_PROCESS_NODE") (child-process-body el-id config)
+      (and (contains? task-node-types type) (seq (out-config node)))
+      (str "<extensionElements>"
+           (listener-el node)
+           "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
+           (escape-xml (json/generate-string (out-config node)))
+           "\"/></flowable:properties></extensionElements>"
+           (when multi-el multi-el))
+      (= type "DELAY_TIMER_NODE") (delay-timer-body config)
+      :else nil)))
+
+
 (defn tree->bpmn
   "流程节点树 → BPMN XML 字符串.
    model-key 作为 BPMN process id,保证部署后流程定义 key 与模型 key 一致.
@@ -377,15 +481,7 @@
                       ;; 路由分支节点:展开为排他网关(条件出线指向树中已有节点,默认走 child-node)
                       router? (= type "ROUTER_BRANCH_NODE")
                       tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
-                      is-end (= type "END_EVENT_NODE")
-                      ;; 结束节点保留原 id(设计器 id 天然唯一,路由分支可指向指定 end);
-                      ;; 仅驳回类结束节点(reject 前缀)重命名避免冲突,cond- 前缀(旧条件分支)转网关
-                      el-id (cond
-                              (and is-end (str/starts-with? (or id "") "reject"))
-                              (str "rejectEnd" (swap! gw-counter inc))
-                              (str/starts-with? (or id "") "cond-")
-                              (str "gw" (swap! gw-counter inc))
-                              :else id)
+                      el-id (element-id id type gw-counter)
                       branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
                       cand (config->candidate-attrs config users groups)
                       ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
@@ -397,96 +493,10 @@
                                          condition-nodes))
                       default-cid (when (and branch? child-node)
                                     (emit child-node nil))
-                      ;; 审批/办理人节点支持多实例与跳过表达式(办理人配置同构,仅 nodeType 不同)
-                      user-task-like? (contains? #{"USER_TASK_NODE" "TRANSACTOR_NODE"} type)
-                      multi-el (when user-task-like? (multi-instance-el el-id config))
-                      multi-assignee (when multi-el
-                                       " flowable:assignee=\"${approver}\"")
-                      skip-expr (when (and user-task-like? (seq (get-in config [:skip-expression])))
-                                  (str " flowable:skipExpression=\"" (escape-xml (get-in config [:skip-expression])) "\""))
-                      attrs (str " id=\"" el-id "\" name=\"" (escape-xml (or name id)) "\""
-                                 multi-assignee skip-expr
-                                 ;; 触发器节点:统一 JavaDelegate 入口
-                                 (when (= type "TRIGGER_NODE")
-                                   " flowable:delegateExpression=\"${bpmTriggerDelegate}\"")
-                                 ;; 子流程节点:callActivity 指向已部署的子流程定义 key
-                                 (when (and (= type "CHILD_PROCESS_NODE") (seq (:child-process-key config)))
-                                   (str " flowable:calledElement=\""
-                                        (escape-xml (str (:child-process-key config))) "\""))
-                                 (when default-cid
-                                   (str " default=\"" el-id "_" default-cid "\"")))
-                      ;; 所有带配置的人工节点都挂 create 监听器:
-                      ;; 候选解析/为空策略/随机审批统一在 TaskListener 处理;
-                      ;; 配置了 nodeConfig.listeners 的节点额外挂 assignment/complete 监听器
-                      listener-el (when (and (#{"USER_TASK_NODE" "TRANSACTOR_NODE" "COPY_TASK_NODE"} type)
-                                             (seq config))
-                                    (str "<flowable:taskListener event=\"create\" delegateExpression=\"${bpmTaskListener}\"/>"
-                                         (when (listener-enabled? (:listeners config) "assign")
-                                           "<flowable:taskListener event=\"assignment\" delegateExpression=\"${bpmTaskListener}\"/>")
-                                         (when (listener-enabled? (:listeners config) "complete")
-                                           "<flowable:taskListener event=\"complete\" delegateExpression=\"${bpmTaskListener}\"/>")))
-                      ;; 抄送节点标 nodeType=COPY_TASK,办理人节点标 nodeType=TRANSACTOR,
-                      ;; TaskListener create 时按标记分发(抄送自动完成/办理人默认按钮)
-                      out-config (cond-> config
-                                   (= "COPY_TASK_NODE" type) (assoc :nodeType "COPY_TASK")
-                                   (= "TRANSACTOR_NODE" type) (assoc :nodeType "TRANSACTOR"))
-                      timeout-el (when user-task-like? (timeout-boundary-el el-id config))
-                      ;; 触发器节点:nodeConfig 供 bpmTriggerDelegate 按 trigger-type 分发
-                      trigger-body (when (and (= type "TRIGGER_NODE") (seq config))
-                                     (str "<extensionElements>"
-                                          "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
-                                          (escape-xml (json/generate-string config))
-                                          "\"/></flowable:properties></extensionElements>"))
-                      ;; 子流程节点:主→子 / 子→主 变量映射(发起人策略=START_USER 时自动透传 startUserId)
-                      child-body (when (= type "CHILD_PROCESS_NODE")
-                                   (let [cfg (or config {})
-                                         in-mappings (vec (:in-mappings cfg))
-                                         in-mappings (if (and (= "START_USER" (:initiator-strategy cfg))
-                                                              (not (some #(= "startUserId" (str (:source %))) in-mappings)))
-                                                       (conj in-mappings {:source "startUserId" :target "startUserId"})
-                                                       in-mappings)
-                                         out-mappings (vec (:out-mappings cfg))]
-                                     (str "<extensionElements>"
-                                          (apply str
-                                                 (map (fn [{:keys [source target]}]
-                                                        (when (and (seq (str source)) (seq (str target)))
-                                                          (str "<flowable:in source=\"" (escape-xml (str source))
-                                                               "\" target=\"" (escape-xml (str target)) "\"/>")))
-                                                      in-mappings))
-                                          (apply str
-                                                 (map (fn [{:keys [source target]}]
-                                                        (when (and (seq (str source)) (seq (str target)))
-                                                          (str "<flowable:out source=\"" (escape-xml (str source))
-                                                               "\" target=\"" (escape-xml (str target)) "\"/>")))
-                                                      out-mappings))
-                                          "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
-                                          (escape-xml (json/generate-string (assoc cfg :in-mappings in-mappings)))
-                                          "\"/></flowable:properties></extensionElements>"
-                                          (child-multi-instance-el el-id cfg))))
-                      ;; 路由分支节点::groups 配置写入网关 nodeConfig(保存后可回读还原)
-                      router-body (when (and router? (seq config))
-                                    (str "<extensionElements>"
-                                         "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
-                                         (escape-xml (json/generate-string (select-keys config [:groups])))
-                                         "\"/></flowable:properties></extensionElements>"))
-                      body (cond
-                             router-body
-                             router-body
-                             trigger-body
-                             trigger-body
-                             child-body
-                             child-body
-                             (and (#{"USER_TASK_NODE" "TRANSACTOR_NODE" "COPY_TASK_NODE"} type) (seq out-config))
-                             (str "<extensionElements>"
-                                  (when listener-el listener-el)
-                                  "<flowable:properties>"
-                                  "<flowable:property name=\"nodeConfig\" value=\""
-                                  (escape-xml (json/generate-string out-config))
-                                  "\"/></flowable:properties></extensionElements>"
-                                  (when multi-el multi-el))
-                             (= type "DELAY_TIMER_NODE")
-                             (delay-timer-body config)
-                             :else nil)]
+                      multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
+                      attrs (node-attrs el-id node multi-el router? default-cid)
+                      timeout-el (when (contains? user-task-types type) (timeout-boundary-el el-id config))
+                      body (node-body node el-id router? multi-el)]
                   (swap! parts conj
                          (if body
                            (str "<" tag attrs cand ">" body "</" tag ">")
