@@ -1204,29 +1204,35 @@
           .list first (.getActivityId)))
 
 
+(defn- instance-definition-id
+  "实例的流程定义 id: 优先运行中实例, 实例已结束时退回历史实例. 都没有返回 nil."
+  [^ProcessEngine engine process-instance-id]
+  (or (some-> (.createProcessInstanceQuery (.getRuntimeService engine))
+              (.processInstanceId process-instance-id)
+              .singleResult
+              (.getProcessDefinitionId))
+      (some-> (.createHistoricProcessInstanceQuery (.getHistoryService engine))
+              (.processInstanceId process-instance-id)
+              .singleResult
+              (.getProcessDefinitionId))))
+
+
+(defn- find-activity
+  "在实例对应的 BPMN 模型里找目标节点, 定义或节点缺失返回 nil."
+  [^ProcessEngine engine process-instance-id to-activity-id]
+  (when-let [def-id (instance-definition-id engine process-instance-id)]
+    (when-let [model (.getBpmnModel (.getRepositoryService engine) def-id)]
+      (.getFlowElement ^org.flowable.bpmn.model.BpmnModel model (str to-activity-id)))))
+
+
 (defn- move-to-activity!
   "把流程实例从当前活动迁移到目标活动(驳回/撤回).
    目标活动不存在时 Flowable 直接抛 NullPointerException, 这里先换成可读的业务错误."
   [^ProcessEngine engine process-instance-id from-activity-id to-activity-id]
-  (let [target (some-> (.getRuntimeService engine)
-                       (.createProcessInstanceQuery)
-                       (.processInstanceId process-instance-id)
-                       .singleResult
-                       (.getProcessDefinitionId)
-                       ;; 实例可能已结束: 退回历史实例查定义
-                       (or (some-> (.getHistoryService engine)
-                                   (.createHistoricProcessInstanceQuery)
-                                   (.processInstanceId process-instance-id)
-                                   .singleResult
-                                   (.getProcessDefinitionId)))
-                       (as-> def-id (when def-id
-                                      (.getBpmnModel (.getRepositoryService engine) def-id)))
-                       (as-> model (when model
-                                     (.getFlowElement model (str to-activity-id)))))]
-    (when-not target
-      (throw (ex-info (str "目标节点不存在: " to-activity-id)
-                      {:process-instance-id process-instance-id
-                       :activity-id to-activity-id :status 400}))))
+  (when-not (find-activity engine process-instance-id to-activity-id)
+    (throw (ex-info (str "目标节点不存在: " to-activity-id)
+                    {:process-instance-id process-instance-id
+                     :activity-id to-activity-id :status 400})))
   (-> (.createChangeActivityStateBuilder (.getRuntimeService engine))
       (.processInstanceId process-instance-id)
       (.moveActivityIdTo from-activity-id to-activity-id)
