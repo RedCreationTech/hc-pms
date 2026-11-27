@@ -1615,40 +1615,29 @@
        :deleted-instances (count pids)})))
 
 
+(defn- unique-copy-key
+  "复制模型的新 key: 原 key + _copy, 已存在则继续追加 _copy 直到不重名."
+  [query-fn base-key]
+  (loop [k (str base-key "_copy")]
+    (if (query-fn :bpm/find-model-by-key {:model_key k})
+      (recur (str k "_copy"))
+      k)))
+
+
 (defn model-copy!
-  "复制模型:名称+“副本”,key+_copy(冲突时追加),BPMN/表单/规则配置一并复制."
+  "复制模型:名称+“副本”,key+_copy(冲突时追加),BPMN/表单/规则配置一并复制.
+   deployment_id 不复制(新模型尚未部署),其余字段沿用 model-row 的缺省规则."
   [{:keys [query-fn]} id user]
   (let [m (query-fn :bpm/find-model-by-id {:model_id id})]
     (when-not m
       (throw (missing "流程模型不存在" {:model_id id})))
-    (let [new-key (loop [k (str (:model_key m) "_copy")]
-                    (if (query-fn :bpm/find-model-by-key {:model_key k})
-                      (recur (str k "_copy"))
-                      k))]
+    (let [new-key (unique-copy-key query-fn (:model_key m))]
       (query-fn :bpm/insert-model
-                {:model_key new-key
-                 :model_name (str (:model_name m) "副本")
-                 :category_id (or (:category_id m) 0) :version 1
-                 :form_type (or (:form_type m) "0")
-                 :form_id (or (:form_id m) 0)
-                 :form_custom_create_path (or (:form_custom_create_path m) "")
-                 :form_custom_view_path (or (:form_custom_view_path m) "")
-                 :form_json (:form_json m) :fields_permission (:fields_permission m)
-                 :bpmn_xml (:bpmn_xml m) :deployment_id nil :status "1"
-                 :icon (or (:icon m) "")
-                 :order_num (or (:order_num m) 0)
-                 :start_user_ids (:start_user_ids m)
-                 :start_dept_ids (:start_dept_ids m)
-                 :manager_user_ids (:manager_user_ids m)
-                 :process_id_rule (:process_id_rule m)
-                 :auto_approval_type (or (:auto_approval_type m) "NONE")
-                 :name_rule (:name_rule m) :summary_fields (:summary_fields m)
-                 :print_template_enable (or (:print_template_enable m) "0")
-                 :webhooks (:webhooks m)
-                 :print_template_html (:print_template_html m)
-                 :allow_cancel (or (:allow_cancel m) "1")
-                 :allow_withdraw (or (:allow_withdraw m) "1")
-                 :create_by (or user "") :remark (or (:remark m) "")})
+                (assoc (model-row m new-key user)
+                       :model_name (str (:model_name m) "副本")
+                       :version 1
+                       :deployment_id nil
+                       :status "1"))
       (let [copied (query-fn :bpm/find-model-by-key {:model_key new-key})]
         {:model_id (:model_id copied)
          :model_key new-key

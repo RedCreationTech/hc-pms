@@ -60,3 +60,55 @@
         (is (= "[2]" (:manager_user_ids r)))
         (is (= "[3]" (:summary_fields r)))
         (is (nil? (:start_dept_ids (row {} "leave" nil))))))))
+
+
+(defn- fake-store
+  "极简模型存储: 内存 map + 按 key/按 id 查询, 记录 insert 的整行."
+  [models]
+  (let [state (atom models)]
+    (fn [q p]
+      (case q
+        :bpm/find-model-by-id (get @state (:model_id p))
+        :bpm/find-model-by-key (some #(when (= (:model_key p) (:model_key %)) %) (vals @state))
+        :bpm/insert-model (let [id (str "new-" (:model_key p))]
+                            (swap! state assoc id (assoc p :model_id id))
+                            id)
+        nil))))
+
+
+(deftest model-copy-test
+  (let [copy-fn #'biz/model-copy!
+        src {:model_id "m1" :model_key "leave" :model_name "请假"
+             :bpmn_xml "<proc/>" :form_json "{}" :deployment_id "dep-9"
+             :start_user_ids "[1]" :webhooks "[]" :allow_cancel "0"}]
+    (testing "未找到模型时报错"
+      (is (thrown? Exception (copy-fn {:query-fn (fake-store {})} "nope" "admin"))))
+    (testing "首次复制: key 加 _copy, 名称加副本, 配置照搬"
+      (let [r (copy-fn {:query-fn (fake-store {"m1" src})} "m1" "admin")
+            q (fake-store {"m1" src})]
+        (is (= "leave_copy" (:model_key r)))
+        (is (= "请假副本" (:model_name r)))
+        (is (= "new-leave_copy" (:model_id r)))
+        (is (= "leave" (:model_key (q :bpm/find-model-by-id {:model_id "m1"}))))))
+    (testing "key 冲突时继续追加 _copy 直到不重名"
+      (let [store (fake-store {"m1" src
+                               "x1" {:model_key "leave_copy"}
+                               "x2" {:model_key "leave_copy_copy"}})
+            r (copy-fn {:query-fn store} "m1" "admin")]
+        (is (= "leave_copy_copy_copy" (:model_key r)))))
+    (testing "复制出的行: 版本重置为 1, 不继承部署 id, 状态启用"
+      (let [seen (atom nil)
+            q (fn [query p]
+                (case query
+                  :bpm/find-model-by-id src
+                  :bpm/find-model-by-key (if (= "write" p) nil (when @seen @seen))
+                  :bpm/insert-model (do (reset! seen p) "id")
+                  nil))]
+        (copy-fn {:query-fn q} "m1" "admin")
+        (is (= 1 (:version @seen)))
+        (is (nil? (:deployment_id @seen)))
+        (is (= "1" (:status @seen)))
+        (is (= "<proc/>" (:bpmn_xml @seen)))
+        (is (= "0" (:allow_cancel @seen)) "源模型的非默认值一并保留")
+        (is (= "leave_copy" (:model_key @seen)))))))
+
