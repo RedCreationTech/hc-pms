@@ -698,3 +698,44 @@
       (is (thrown? clojure.lang.ExceptionInfo
                    (bpm/withdraw-to-start! (withdraw-engine nil ["a1"] moves false) "p1")))
       (is (= [] @moves)))))
+
+
+(deftest timeout-handler-auto-pass-test
+  (let [calls (fire-timeout! "AUTO_PASS" [(proxy [org.flowable.task.api.Task] [] (getId [] "task-1"))])
+        locals (filter #(= :local (first %)) calls)
+        completed (filter #(= :complete (first %)) calls)]
+    (testing "写任务局部变量 approved=true 与通过备注"
+      (is (some #(= [:local "task-1" "approved" true] %) locals))
+      (is (some #(= [:local "task-1" "comment" "超时自动通过"] %) locals)))
+    (testing "完成任务并带流程变量 approved=true"
+      (is (= 1 (count completed)))
+      (is (= true (get (nth (first completed) 2) "approved"))))))
+
+(deftest timeout-handler-no-engine-test
+  (testing "无引擎时 notify 直接返回, 不抛异常"
+    (bpm/register-engine! nil)
+    (.notify (bpm/make-timeout-handler) (fake-execution))
+    (is true)))
+
+(deftest timeout-handler-non-boundary-element-test
+  (testing "当前活动不是边界事件: 视为无超时配置, 默认 REMINDER, 不碰任务"
+    (let [calls (atom [])
+          task (proxy [org.flowable.task.api.Task] [] (getId [] "task-1"))
+          ;; 模型里放一个 UserTask(非 BoundaryEvent), 且其 id 与执行活动 id 一致
+          user-task (doto (org.flowable.bpmn.model.UserTask.) (.setId "timeout_t1"))
+          engine (let [model (doto (org.flowable.bpmn.model.BpmnModel.)
+                               (.addProcess (doto (org.flowable.bpmn.model.Process.)
+                                              (.setId "p") (.addFlowElement user-task))))
+                       repo (proxy [org.flowable.engine.RepositoryService] [] (getBpmnModel [_] model))
+                       ts (proxy [org.flowable.engine.TaskService] []
+                            (createTaskQuery [] (task-query-of [task]))
+                            (setVariableLocal [id k v] (swap! calls conj [:local id k v]) nil)
+                            (complete [id vars] (swap! calls conj [:complete id (into {} vars)]) nil))]
+                   (proxy [org.flowable.engine.ProcessEngine] []
+                     (getRepositoryService [] repo)
+                     (getTaskService [] ts)))]
+      (bpm/register-engine! engine)
+      (try
+        (.notify (bpm/make-timeout-handler) (fake-execution))
+        (finally (bpm/register-engine! nil)))
+      (is (= [] @calls)))))
