@@ -256,6 +256,18 @@
       (some-> (expression-value engine task expr) expr-users))))
 
 
+(defn- multi-level-leaders
+  "从某部门向上最多 3 级, 收集各级部门负责人(去重)."
+  [users depts start-did]
+  (distinct
+    (loop [did start-did n 0 acc []]
+      (if (or (nil? did) (>= n 3))
+        acc
+        (recur (dept-parent-id depts did)
+               (inc n)
+               (concat acc (leader-of-dept users depts did)))))))
+
+
 (defn- resolve-candidate-users
   "按候选策略解析用户名列表(审批/办理节点 create 与抄送节点共用的策略解析器).
    返回 nil 表示解析不到候选(调用方决定为空策略/兼容回退)."
@@ -284,13 +296,7 @@
 
       "MULTI_LEVEL_DEPT_LEADER"
       (when-let [did (start-user-dept-id users start-user)]
-        (distinct
-          (loop [did did n 0 acc []]
-            (if (or (nil? did) (>= n 3))
-              acc
-              (recur (dept-parent-id depts did)
-                     (inc n)
-                     (concat acc (leader-of-dept users depts did)))))))
+        (multi-level-leaders users depts did))
 
       "START_USER_SELECT"
       (let [v (some-> (.getVariable task "startUserSelected") seq)]
