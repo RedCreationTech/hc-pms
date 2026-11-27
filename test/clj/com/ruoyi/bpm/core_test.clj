@@ -643,3 +643,58 @@
     (testing "nil / 非 vector action 一律忽略"
       (is (= [] (apply! nil [])))
       (is (= [] (apply! "not-a-vector" []))))))
+
+
+;; ── withdraw-to-start!: 撤回到起始节点 ─────────────────────────────────
+
+(defn- hist-act
+  "假 HistoricActivityInstance: 只带 activity-id."
+  [activity-id]
+  (proxy [org.flowable.engine.history.HistoricActivityInstance] []
+    (getActivityId [] activity-id)))
+
+(defn- withdraw-engine
+  "假引擎: 历史 startEvent 依据 start-act(nil 表示无), 活动节点取自 active,
+   记录 changeState 的 move 调用."
+  [start-act active moves always-throw-active?]
+(let [qref (atom nil)
+        q (proxy [org.flowable.engine.history.HistoricActivityInstanceQuery] []
+            (processInstanceId [_] @qref)
+            (activityType [_] @qref)
+            (orderByHistoricActivityInstanceStartTime [] @qref)
+            (asc [] @qref)
+            (list [] (if start-act [(hist-act start-act)] [])))
+        _ (reset! qref q)
+        hs (proxy [org.flowable.engine.HistoryService] []
+             (createHistoricActivityInstanceQuery [] q))
+        runtime (proxy [org.flowable.engine.RuntimeService] []
+                  (getActiveActivityIds [_]
+                    (if always-throw-active?
+                      (throw (ex-info "boom" {}))
+                      active))
+                  (createChangeActivityStateBuilder []
+                    (proxy [org.flowable.engine.runtime.ChangeActivityStateBuilder] []
+                      (processInstanceId [_] nil)
+                      (moveActivityIdTo [from to] (swap! moves conj [from to]) nil)
+                      (changeState [] nil))))]
+    (proxy [org.flowable.engine.ProcessEngine] []
+      (getHistoryService [] hs)
+      (getRuntimeService [] runtime))))
+
+(deftest withdraw-to-start-branches-test
+  (testing "正常撤回: 每个活动节点迁回 startEvent"
+    (let [moves (atom [])]
+      (is (true? (bpm/withdraw-to-start! (withdraw-engine "start" ["a1" "a2"] moves false) "p1")))
+      (is (= [["a1" "start"] ["a2" "start"]] @moves))))
+  (testing "无活动节点(已结束)抛冲突"
+    (let [moves (atom [])]
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (bpm/withdraw-to-start! (withdraw-engine "start" [] moves false) "p1")))
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (bpm/withdraw-to-start! (withdraw-engine "start" nil moves true) "p1")))
+      (is (= [] @moves))))
+  (testing "有活动但历史无 startEvent 抛未找到"
+    (let [moves (atom [])]
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (bpm/withdraw-to-start! (withdraw-engine nil ["a1"] moves false) "p1")))
+      (is (= [] @moves)))))
