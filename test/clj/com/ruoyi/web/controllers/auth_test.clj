@@ -208,3 +208,17 @@
     (let [request {}
           response (auth/logout request)]
       (is (= 200 (-> response :body :code))))))
+
+
+(deftest test-login-locks-after-max-retries
+  (testing "连续 max-retry-count 次密码错误后最后一次返回账号锁定提示, 之后即使密码正确也拒绝"
+    (let [svc (make-user-service)
+          attempt (fn [pw] (-> (auth/login {:user-service svc}
+                                            {:body-params {:username "admin" :password pw}})
+                               :body :msg))
+          fails (mapv (fn [_] (attempt "wrong")) (range login-guard/max-retry-count))]
+      (is (every? #(= "用户名或密码错误" %) (butlast fails)))
+      (is (= (login-guard/lock-message) (last fails)) "第 5 次失败同时触发锁定提示")
+      (is (login-guard/locked? "admin"))
+      (is (= (login-guard/lock-message) (attempt "admin123")) "锁定期内正确密码同样被拒"))))
+

@@ -72,6 +72,44 @@
   (delay (security/hash-password (str (java.util.UUID/randomUUID)))))
 
 
+(defn- verify-credentials?
+  "校验用户名密码. 账号不存在时也做一次同等代价的哈希比对(防时序侧信道), 结果恒为 false."
+  [password user]
+  (if user
+    (security/verify-password password (:password user))
+    (do (security/verify-password password @dummy-hash) false)))
+
+
+(defn- sign-in!
+  "签发令牌并登记在线会话, 记录成功登录日志, 返回成功响应."
+  [user-service user login-ip]
+  (let [username (:user_name user)
+        roles (user-service/get-user-roles user-service (:user_id user))
+        token (security/generate-token (:user_id user) username (mapv :role_id roles))]
+    (login-guard/clear! username)
+    (online/register! token username login-ip)
+    (login-log! user-service username login-ip "0" "登录成功")
+    (success {:token token})))
+
+
+(defn- reject-bad-password
+  "密码错误: 计一次失败并记日志; 累计到锁定阈值后改为提示账号锁定."
+  [user-service username login-ip]
+  (let [locked? (login-guard/record-failure! username)
+        msg (if locked? (login-guard/lock-message) "用户名或密码错误")]
+    (login-log! user-service username login-ip "1" msg)
+    (error 400 msg)))
+
+
+(defn- authenticate!
+  "账号密码通过后的分支: 停用账号拒绝登录, 正常账号签发令牌."
+  [user-service user login-ip]
+  (if (= "0" (:status user))
+    (sign-in! user-service user login-ip)
+    (do (login-log! user-service (:user_name user) login-ip "1" "用户已被停用")
+        (error 403 "用户已被停用"))))
+
+
 (defn login
   "用户登录: 按参数校验验证码, 失败锁定, 统一的用户名或密码错误提示, 签发带会话编号的令牌并登记在线会话."
   [{:keys [user-service]} request]
@@ -94,21 +132,9 @@
 
       :else
       (let [user (user-service/find-user-by-name user-service username)]
-        (if (if user
-              (security/verify-password password (:password user))
-              (do (security/verify-password password @dummy-hash) false))
-          (if (= "0" (:status user))
-            (let [roles (user-service/get-user-roles user-service (:user_id user))
-                  token (security/generate-token (:user_id user) (:user_name user) (mapv :role_id roles))]
-              (login-guard/clear! username)
-              (online/register! token (:user_name user) login-ip)
-              (login-log! user-service username login-ip "0" "登录成功")
-              (success {:token token}))
-            (do (login-log! user-service username login-ip "1" "用户已被停用")
-                (error 403 "用户已被停用")))
-          (let [locked? (login-guard/record-failure! username)]
-            (login-log! user-service username login-ip "1" (if locked? (login-guard/lock-message) "用户名或密码错误"))
-            (error 400 (if locked? (login-guard/lock-message) "用户名或密码错误"))))))))
+        (if (verify-credentials? password user)
+          (authenticate! user-service user login-ip)
+          (reject-bad-password user-service username login-ip))))))
 
 
 (defn get-info
