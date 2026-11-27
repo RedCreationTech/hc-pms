@@ -476,82 +476,96 @@
   (reset! copy-handler f))
 
 
+(defn- clear-candidates!
+  "清空任务的候选人(用户按 userId 删, 组按 groupId 删)."
+  [^org.flowable.task.service.delegate.DelegateTask task]
+  (doseq [^org.flowable.identitylink.api.IdentityLink l (seq (.getCandidates task))]
+    (if-let [u (.getUserId l)]
+      (.deleteCandidateUser task u)
+      (when-let [g (.getGroupId l)]
+        (.deleteCandidateGroup task g)))))
+
+
+(defn- complete-action!
+  "自动完成节点: 带 approved 布尔变量(为 nil 时不写), 失败只记日志不中断创建."
+  [^org.flowable.task.service.delegate.DelegateTask task approved]
+  (when-let [^ProcessEngine engine @engine-ref]
+    (let [vars (java.util.HashMap.)]
+      (when (boolean? approved)
+        (.put vars "approved" ^boolean approved))
+      (try
+        (.complete (.getTaskService engine) (.getId task) vars)
+        (catch Exception e
+          (log/error "[bpm-tasklistener] 自动完成节点失败:" (.getMessage e)))))))
+
+
+(defn- apply-action
+  "把 create 处理器算出的 action 落到任务上.
+   [:candidates users] 添加候选人; [:assign users] 首人指派其余候选; [:complete approved] 自动完成."
+  [^org.flowable.task.service.delegate.DelegateTask task action]
+  (when (and action (vector? action))
+    (case (first action)
+      :candidates (.addCandidateUsers task
+                                      (java.util.ArrayList. ^java.util.List (vec (second action))))
+      :assign (let [users (mapv str (second action))]
+                (clear-candidates! task)
+                (when (seq users)
+                  (.setAssignee task (first users))
+                  (when (seq (rest users))
+                    (.addCandidateUsers task
+                                        (java.util.ArrayList. ^java.util.List (vec (rest users)))))))
+      :complete (complete-action! task (second action))
+      (log/warn "[bpm-tasklistener] 未知 action:" (pr-str action)))))
+
+
+(defn- dispatch-task!
+  "按节点类型分发 create 事件: 抄送节点交给抄送处理器, 其他交给节点 create 处理器并落地 action.
+   处理器抛错只记日志, 不能让任务创建失败."
+  [^org.flowable.task.service.delegate.DelegateTask task node-config]
+  (try
+    (let [copy? (= "COPY_TASK" (get-in node-config [:nodeType]))]
+      (cond
+        (and copy? @copy-handler) (@copy-handler task node-config)
+        (and (not copy?) @node-create-handler)
+        ;; 无 nodeConfig 的节点传 {}(静态候选由引擎烘焙,
+        ;; 监听器只做 RANDOM/为空兜底/模型级自动去重)
+        (when-let [action (@node-create-handler task (or node-config {}))]
+          (apply-action task action))))
+    (catch Exception e
+      (log/error "[bpm-tasklistener] 解析任务监听器失败:" (.getMessage e)))))
+
+
 (defn make-task-listener
-  "构建一个 Flowable TaskListener(create 事件):
-   1) 抄送节点(nodeType=COPY_TASK):调用注册的抄送处理器(插 biz_bpm_copy + 自动完成任务)
-   2) 其他人工节点:调用节点 create 处理器,按其返回 action 设置候选人/办理人或自动完成
-      (覆盖新候选策略解析,审批人为空策略 AUTO_PASS/AUTO_REJECT/ASSIGN_USER/TO_ADMIN,
-        随机审批 RANDOM 等)."
+  "构建一个 Flowable TaskListener:
+   create 事件走抄送/节点 create 分发, 随后异步投递 task_start Webhook 并通知节点监听器;
+   assignment/complete 事件只通知节点监听器."
   []
-  (let [clear-candidates!
-        (fn [^org.flowable.task.service.delegate.DelegateTask task]
-          (doseq [^org.flowable.identitylink.api.IdentityLink l
-                  (seq (.getCandidates task))]
-            (if-let [u (.getUserId l)]
-              (.deleteCandidateUser task u)
-              (when-let [g (.getGroupId l)]
-                (.deleteCandidateGroup task g)))))
-        apply-action
-        (fn [^org.flowable.task.service.delegate.DelegateTask task action]
-          (when (and action (vector? action))
-            (case (first action)
-              :candidates (.addCandidateUsers task (java.util.ArrayList. ^java.util.List (vec (second action))))
-              :assign (let [users (mapv str (second action))]
-                        (clear-candidates! task)
-                        (when (seq users)
-                          (.setAssignee task (first users))
-                          (when (seq (rest users))
-                            (.addCandidateUsers task (java.util.ArrayList. ^java.util.List (vec (rest users)))))))
-              :complete (when-let [^ProcessEngine engine @engine-ref]
-                          (let [vars (java.util.HashMap.)]
-                            (when (boolean? (second action))
-                              (.put vars "approved" ^boolean (second action)))
-                            (try
-                              (.complete (.getTaskService engine) (.getId task) vars)
-                              (catch Exception e
-                                (log/error "[bpm-tasklistener] 自动完成节点失败:" (.getMessage e))))))
-              (log/warn "[bpm-tasklistener] 未知 action:" (pr-str action)))))
-        resolve (fn [^org.flowable.task.service.delegate.DelegateTask task]
-                  (try
-                    (let [node-config (when-let [^ProcessEngine engine @engine-ref]
-                                        (node-config-of engine task))]
-                      (when (and (= "COPY_TASK" (get-in node-config [:nodeType]))
-                                 @copy-handler)
-                        (@copy-handler task node-config))
-                      (when (and (not= "COPY_TASK" (get-in node-config [:nodeType]))
-                                 @node-create-handler)
-                        ;; 无 nodeConfig 的节点传 {}(静态候选由引擎烘焙,
-                        ;; 监听器只做 RANDOM/为空兜底/模型级自动去重)
-                        (when-let [action (@node-create-handler task (or node-config {}))]
-                          (apply-action task action))))
-                    (catch Exception e
-                      (log/error "[bpm-tasklistener] 解析任务监听器失败:" (.getMessage e)))))
-        task-info (fn [^org.flowable.task.service.delegate.DelegateTask task]
-                    {:task-id (.getId task)
-                     :process-instance-id (.getProcessInstanceId task)
-                     :task-name (.getName task)})]
-    (proxy [org.flowable.engine.delegate.TaskListener] []
-      (notify
-        [^org.flowable.task.service.delegate.DelegateTask task]
-        ;; 同一个代理处理 create/assignment/complete 三个事件:
-        ;; create → 候选解析 + Webhook task_start + 节点监听器 create
-        ;; assignment → 节点监听器 assign
-        ;; complete → 节点监听器 complete + Webhook task_end(见 complete*)
-        (case (str (.getEventName task))
-          "create"
-          (do (resolve task)
-              ;; task_start 在 Flowable 命令内触发,此时业务行尚未落库,
-              ;; 同步投递必然查不到实例 → 守护线程异步投递(domain 层带重试)
-              (when @webhook-dispatcher
-                (doto (Thread. ^Runnable (fn [] (fire-webhook! "task_start" (task-info task))))
+  (proxy [org.flowable.engine.delegate.TaskListener] []
+    (notify
+      [^org.flowable.task.service.delegate.DelegateTask task]
+      ;; 同一个代理处理 create/assignment/complete 三个事件:
+      ;; create → 候选解析 + Webhook task_start + 节点监听器 create
+      ;; assignment → 节点监听器 assign
+      ;; complete → 节点监听器 complete + Webhook task_end(见 complete*)
+      (case (str (.getEventName task))
+        "create"
+        (do (dispatch-task! task (when-let [^ProcessEngine engine @engine-ref]
+                                   (node-config-of engine task)))
+            ;; task_start 在 Flowable 命令内触发,此时业务行尚未落库,
+            ;; 同步投递必然查不到实例 → 守护线程异步投递(domain 层带重试)
+            (when @webhook-dispatcher
+              (let [info {:task-id (.getId task)
+                          :process-instance-id (.getProcessInstanceId task)
+                          :task-name (.getName task)}]
+                (doto (Thread. ^Runnable (fn [] (fire-webhook! "task_start" info)))
                   (.setDaemon true)
-                  (.start)))
-              (fire-node-listener! "create" task))
-          "assignment"
-          (fire-node-listener! "assign" task)
-          "complete"
-          (fire-node-listener! "complete" task)
-          nil)))))
+                  (.start))))
+            (fire-node-listener! "create" task))
+        "assignment"
+        (fire-node-listener! "assign" task)
+        "complete"
+        (fire-node-listener! "complete" task)
+        nil))))
 
 
 (defn- task->map
