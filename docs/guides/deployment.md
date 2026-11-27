@@ -230,7 +230,7 @@ mysqldump -h127.0.0.1 -P3308 -uroot -ppassword --databases flowable > backup-flo
 
 发布不是无停机的: `bb deploy` 先 `systemctl stop`, 停服窗口实测约 17 秒, 需安排在维护窗口. 任一步失败 (起不来、健康探测 240 秒超时、验证不通过) 都自动回滚上一版 jar 并重新验证; 回滚后仍不过则保留冷备份并以非 0 退出, 等人工介入.
 
-验证的四条断言: `/api/health` 200、`/` 200、`/js/app.js` 200 且大于 1 MB (防前端没打进去)、匿名 `GET /api/system/user?page=1&size=1` 必须 401 (防鉴权回归). 探测地址默认 `http://127.0.0.1:<端口>` 并在部署主机本机执行; 设 `DEPLOY_URL_HOST=<对外地址>` 改由操作机直连, 用来额外验证外部可达性.
+验证的四条断言: `/api/health` 200、`/` 200、`/js/app.js` 200 且大于 1 MB (防前端没打进去)、匿名 `GET /api/system/user?page=1&size=1` 必须 401 (防鉴权回归), 外加 `systemctl is-enabled` 必须为 `enabled` (防重启后服务不自启, 之前只验证当下活着). 探测地址默认 `http://127.0.0.1:<端口>` 并在部署主机本机执行; 设 `DEPLOY_URL_HOST=<对外地址>` 改由操作机直连, 用来额外验证外部可达性.
 
 密钥纪律: `JWT_SECRET`、`COOKIE_SECRET` 与随机管理员口令只写入服务器上的 `app.env` (600) 和本地 `.runtime/` (已 gitignore), 脚本全程不打印明文, 也不进仓库、工单或聊天记录. `.runtime/deploy.edn` 保存主机、端口、目录、单元名与探测地址, 属部署侧状态, 不入库. 首次装机的迁移启动会把 `HTTP_HOST` 临时收到 `127.0.0.1`, 因为迁移完成前库里的口令还是模板值.
 
