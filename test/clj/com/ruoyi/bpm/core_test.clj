@@ -510,3 +510,88 @@
           (is (nil? (bpm/next-node-config-of engine {:task-id "no-such-task"})))))
       (finally (.close engine)))))
 
+
+
+;; ── 触发器节点统一委托 make-trigger-delegate 的四种分发 ─────────────────
+
+(defn- trigger-node
+  "构造带 nodeConfig 触发器配置的用户任务节点(id=tg1)."
+  [cfg]
+  (let [props (doto (org.flowable.bpmn.model.ExtensionElement.) (.setName "properties"))
+        p (doto (org.flowable.bpmn.model.ExtensionElement.)
+            (.setName "property")
+            (.addAttribute (doto (org.flowable.bpmn.model.ExtensionAttribute.)
+                             (.setName "name") (.setValue "nodeConfig")))
+            (.addAttribute (doto (org.flowable.bpmn.model.ExtensionAttribute.)
+                             (.setName "value")
+                             (.setValue (cheshire.core/generate-string cfg)))))
+        node (doto (org.flowable.bpmn.model.UserTask.) (.setId "tg1"))]
+    (.addChildElement props p)
+    (.addExtensionElement node props)
+    node))
+
+(defn- engine-of
+  "假引擎: getBpmnModel 恒返回挂有 node 的模型."
+  [node]
+  (let [model (doto (org.flowable.bpmn.model.BpmnModel.)
+                (.addProcess (doto (org.flowable.bpmn.model.Process.)
+                               (.setId "p") (.addFlowElement node))))
+        repo (proxy [org.flowable.engine.RepositoryService] [] (getBpmnModel [_] model))]
+    (proxy [org.flowable.engine.ProcessEngine] []
+      (getRepositoryService [] repo))))
+
+(defn- trigger-execution
+  "记录 setVariable 调用的 DelegateExecution, 变量取自 vars."
+  [vars writes]
+  (proxy [org.flowable.engine.delegate.DelegateExecution] []
+    (getProcessDefinitionId [] "d1")
+    (getCurrentActivityId [] "tg1")
+    (getProcessInstanceId [] "p1")
+    (getVariables [] vars)
+    (setVariable [k v] (swap! writes assoc k v) nil)))
+
+(defn- fire-trigger!
+  "在假引擎上执行一次触发器委托, 返回 setVariable 写入 map."
+  [cfg vars]
+  (let [writes (atom {})]
+    (bpm/register-engine! (engine-of (trigger-node cfg)))
+    (try
+      (.execute (bpm/make-trigger-delegate) (trigger-execution vars writes))
+      @writes
+      (finally (bpm/register-engine! nil)))))
+
+(deftest make-trigger-delegate-dispatch-test
+  (testing "UPDATE_FORM 条件满足时把字段写入流程变量"
+    (let [writes (fire-trigger! {:trigger-type "UPDATE_FORM"
+                                 :fields [{:field "status" :value "done"}
+                                          {:field "level" :value "2"}]
+                                 :conditions []}
+                                {})]
+      (is (= "done" (get writes "status")))
+      (is (= 2 (get writes "level")))))
+  (testing "UPDATE_FORM 条件不满足时不写变量"
+    (is (= {} (fire-trigger! {:trigger-type "UPDATE_FORM"
+                              :fields [{:field "x" :value "1"}]
+                              :conditions [{:left-side "gate" :op-code "==" :right-side "on"}]}
+                             {:gate "off"}))))
+  (testing "DELETE_FORM 把字段置 nil"
+    (let [writes (fire-trigger! {:trigger-type "DELETE_FORM" :fields ["a" "b"]} {"a" 1})]
+      (is (contains? writes "a"))
+      (is (nil? (get writes "a")))
+      (is (contains? writes "b"))))
+  (testing "HTTP_REQUEST 缺 url 时跳过, 不写任何变量"
+    (is (= {} (fire-trigger! {:trigger-type "HTTP_REQUEST"} {}))))
+  (testing "trigger-type 缺省回落 type, 再缺省回落 HTTP_REQUEST(缺 url 即跳过)"
+    (is (= {} (fire-trigger! {:type "HTTP_REQUEST"} {})))
+    (is (= {} (fire-trigger! {} {}))))
+  (testing "HTTP_CALLBACK 降级为直接通过, 不写变量"
+    (is (= {} (fire-trigger! {:trigger-type "HTTP_CALLBACK"} {}))))
+  (testing "未知触发器类型只记日志, 不写变量"
+    (is (= {} (fire-trigger! {:trigger-type "BOGUS"} {})))))
+
+(deftest make-trigger-delegate-nil-engine-test
+  (testing "无引擎时 execute 直接返回, 不抛异常"
+    (bpm/register-engine! nil)
+    (let [writes (atom {})]
+      (.execute (bpm/make-trigger-delegate) (trigger-execution {} writes))
+      (is (= {} @writes)))))
