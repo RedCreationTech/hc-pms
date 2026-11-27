@@ -208,29 +208,52 @@
       :else nil)))
 
 
+(defn- expression-value
+  "对流程实例执行 Flowable 内置的 JUEL(Flowable EL)表达式, 求值失败只记日志并返回 nil.
+   注意不是 JEXL: 不支持 ${[a,b]} 列表字面量, 字符串 + 会被当数值相加而抛 NumberFormatException.
+
+   必须在任务所在命令上下文里用执行实体求值:
+   1) 任务 create 事件触发时本命令的写入尚未刷库, 用 ExecutionQuery 查库会拿到空列表,
+      所以按任务的 getExecutionId 从实体管理器(会话缓存)取执行;
+   2) 也不要用 singleResult 按实例查执行, 一个实例根加子执行会有多条, 会抛
+       Query return 2 results."
+  [engine ^org.flowable.task.service.delegate.DelegateTask task expr]
+  (try
+    (.execute ^org.flowable.common.engine.impl.interceptor.CommandExecutor
+              (.getCommandExecutor (.getProcessEngineConfiguration engine))
+              (reify org.flowable.common.engine.impl.interceptor.Command
+                (execute [_ _ctx]
+                  (when-let [eid (.getExecutionId task)]
+                    (when-let [execution (-> ^org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl
+                                             (.getProcessEngineConfiguration engine)
+                                             .getExecutionEntityManager
+                                             (.findById eid))]
+                      (-> (.getExpressionManager (.getProcessEngineConfiguration engine))
+                          (.createExpression expr)
+                          (.getValue execution)))))))
+    (catch Exception e
+      (log/warn "[bpm-node] 表达式求值失败:" (.getMessage e)))))
+
+
+(defn- expr-users
+  "把表达式结果归一为候选人列表: 集合逐元素, 字符串整体一项, 空值无人, 其他转字符串."
+  [v]
+  (cond
+    (and (coll? v) (seq v)) (mapv str v)
+    (and (string? v) (seq v)) [v]
+    (nil? v) nil
+    :else [(str v)]))
+
+
 (defn- resolve-expression
-  "EXPRESSION: 对流程实例执行 JEXL 表达式, 结果归一为用户名列表."
+  "EXPRESSION: 对流程实例执行 FLOWABLE EL 表达式, 结果归一为用户名列表."
   [engine query-fn ^org.flowable.task.service.delegate.DelegateTask task node-config]
   (let [expr (or (:expression node-config)
                  (when-let [eid (:expression-id node-config)]
                    (:expression (query-fn :bpmmgmt/find-expression-by-id
-                                          {:expression_id eid}))))
-        execution (when-let [pid (.getProcessInstanceId task)]
-                    (some-> (.createExecutionQuery (.getRuntimeService engine))
-                            (.processInstanceId pid)
-                            .singleResult))]
-    (when (and expr execution)
-      (let [v (try
-                (-> (.getExpressionManager (.getProcessEngineConfiguration engine))
-                    (.createExpression expr)
-                    (.getValue execution))
-                (catch Exception e
-                  (log/warn "[bpm-node] 表达式求值失败:" (.getMessage e))))]
-        (cond
-          (and (coll? v) (seq v)) (mapv str v)
-          (and (string? v) (seq v)) [v]
-          (nil? v) nil
-          :else [(str v)])))))
+                                          {:expression_id eid}))))]
+    (when expr
+      (some-> (expression-value engine task expr) expr-users))))
 
 
 (defn- resolve-candidate-users

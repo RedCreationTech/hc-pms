@@ -8,6 +8,7 @@
   (:require
     [clojure.data.json :as json]
     [clojure.test :refer [deftest testing is use-fixtures]]
+    [com.ruoyi.bpm.core :as bpm]
     [com.ruoyi.test-utils :refer [system-state system-fixture GET]]
     [peridot.core :as p]))
 
@@ -434,3 +435,25 @@
         (is (= 200 (:code r)))
         (is (some? row))
         (is (= "task" (:type row)) "之前 doseq+assoc 结果被丢弃, :type 永远 nil")))))
+
+
+(deftest ensure-model-deployed-self-heals-test
+  ;; 内置模型部署自愈: 业务库记录的 deployment_id 在引擎中已不存在时重新部署并回写模型.
+  (let [app (handler) h (auth-hdr (login-token "admin"))
+        svc (:app.business/leave-service (system-state))
+        {:keys [engine query-fn]} svc
+        start! (fn [] (parse-json (POST app "/api/business/oa/leave" {:days 1 :reason "自愈检查"} h)))
+        model-of (fn [] (query-fn :bpm/find-model-by-key {:model_key "leaveApproval" }))]
+    (start!)
+    (let [m (model-of)]
+      (testing "正常发起后记录的部署在引擎中存在"
+        (is (true? (bpm/deployment-exists? engine (:deployment_id m)))))
+      (testing "把记录改成不存在的部署后, 再次发起会自动重新部署并回写"
+        (query-fn :bpm/update-model-deployment {:model_id (:model_id m) :deployment_id "gone-deployment"
+                                                :version (:version m) :status "1"})
+        (is (false? (bpm/deployment-exists? engine "gone-deployment")))
+        (is (= 200 (:code (start!))))
+        (let [m2 (model-of)]
+          (is (not= "gone-deployment" (:deployment_id m2)))
+          (is (true? (bpm/deployment-exists? engine (:deployment_id m2))))
+          (is (> (:version m2) (:version m)) "重新部署后版本自增"))))))

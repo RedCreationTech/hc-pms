@@ -63,6 +63,60 @@
   (.longValueExact (.setScale (.multiply (BigDecimal/valueOf (long minor)) (BigDecimal. rate)) 0 RoundingMode/HALF_UP)))
 
 
+(defn- pct-of
+  "把 used 占 bac 的百分比四舍五入成整数; 预算不为正时为 nil."
+  [used bac]
+  (when (pos? bac)
+    (long (Math/round (double (/ (* 100 used) bac))))))
+
+
+(defn- eac-parts
+  "由预算 (BAC) 与实际 (AC) 派生完工尚需 (ETC) 与完工估算 (EAC).
+   不可比时金额与占比全部为 nil (未用为 nil 而非 0), 不伪造预测."
+  [bac ac committed comparable?]
+  (if comparable?
+    (let [etc (max 0 (- bac (or ac 0) committed))
+          eac (+ (or ac 0) committed etc)
+          used (- bac etc)]
+      {:etc etc :eac eac :used used
+       :used-pct (pct-of used bac) :remaining-pct (pct-of (- bac used) bac)
+       :over? (neg? (- bac (or ac 0) committed))})
+    {:etc nil :eac nil :used nil :used-pct nil :remaining-pct nil :over? false}))
+
+
+(defn- inputs-of
+  "取预算/实际/承诺三项并把实际折算到预算币种, 再派生 EAC 各分量.
+   预算缺失时不算币种不一致: 那是不可比而非错配, 否则界面会误报 ( / CNY)."
+  [q project-id baseline today]
+  (let [budget (q :finance/latest-approved-total {:project_id project-id :kind baseline})
+        actual (q :finance/latest-approved-total {:project_id project-id :kind "actual"})
+        committed (long (or (:committed_minor (q :finance/commitment-consumed {:project_id project-id})) 0))
+        bac (when-let [t (:total_minor budget)] (long t))
+        actual-minor (when-let [t (:total_minor actual)] (long t))
+        budget-currency (:currency budget)
+        actual-currency (:currency actual)
+        cross? (boolean (and actual-minor budget-currency actual-currency
+                             (not (same-currency? budget-currency actual-currency))))
+        date (str (or today (LocalDate/now)))
+        fx (when cross?
+             (when-let [table (first (config/published q "exchange-rate"))]
+               (when-let [resolved (resolve-rate (:rates table) actual-currency budget-currency
+                                                 date (:base_currency table))]
+                 (assoc resolved :date date))))
+        ac (when actual-minor
+             (if (and fx cross?) (convert-minor actual-minor (:rate fx)) actual-minor))
+        converted? (boolean (and fx cross?))
+        mismatch? (boolean (and bac actual (not converted?) cross?))
+        comparable? (boolean (and bac (pos? bac) (or (not mismatch?) converted?)))
+        {:keys [etc eac used used-pct remaining-pct over?]}
+        (eac-parts bac ac committed comparable?)]
+    {:bac bac :ac ac :actual-minor actual-minor :committed committed
+     :budget-currency budget-currency :actual-currency actual-currency
+     :fx fx :converted? converted? :mismatch? mismatch?
+     :comparable? comparable? :etc etc :eac eac :used used
+     :used-pct used-pct :remaining-pct remaining-pct :over? over?}))
+
+
 (defn forecast
   "按基线口径派生 EAC/ETC.
 
@@ -77,30 +131,9 @@
    不做隐式换汇或估算汇率. 预算缺失时不算错配, 只标 available=false."
   ([q project-id baseline] (forecast q project-id baseline nil))
   ([q project-id baseline today]
-   (let [budget (q :finance/latest-approved-total {:project_id project-id :kind baseline})
-         actual (q :finance/latest-approved-total {:project_id project-id :kind "actual"})
-         committed (long (or (:committed_minor (q :finance/commitment-consumed {:project_id project-id})) 0))
-         bac (when-let [t (:total_minor budget)] (long t))
-         actual-minor (when-let [t (:total_minor actual)] (long t))
-         budget-currency (:currency budget)
-         actual-currency (:currency actual)
-         cross? (boolean (and actual-minor budget-currency actual-currency
-                              (not (same-currency? budget-currency actual-currency))))
-         date (str (or today (LocalDate/now)))
-         fx (when cross?
-              (when-let [table (first (config/published q "exchange-rate"))]
-                (when-let [resolved (resolve-rate (:rates table) actual-currency budget-currency
-                                                  date (:base_currency table))]
-                  (assoc resolved :date date))))
-         ac (when actual-minor
-              (if (and fx cross?) (convert-minor actual-minor (:rate fx)) actual-minor))
-         converted? (boolean (and fx cross?))
-         ;; 预算缺失时不算"币种不一致": 那是不可比而非错配, 否则界面会误报 ( / CNY).
-         mismatch? (boolean (and bac actual (not converted?) cross?))
-         comparable? (boolean (and bac (pos? bac) (or (not mismatch?) converted?)))
-         etc (when comparable? (max 0 (- bac (or ac 0) committed)))
-         eac (when comparable? (+ (or ac 0) committed etc))
-         used (when comparable? (- bac etc))]
+   (let [{:keys [bac ac actual-minor committed budget-currency actual-currency
+                fx converted? mismatch? comparable? etc eac used used-pct remaining-pct over?]}
+         (inputs-of q project-id baseline today)]
      {:baseline baseline
       :available (boolean comparable?)
       :comparable (boolean comparable?)
@@ -114,11 +147,9 @@
       :etc_minor etc
       :eac_minor eac
       :used_minor used
-      :used_pct (when (and comparable? (pos? bac))
-                  (long (Math/round (double (/ (* 100 used) bac)))))
-      :remaining_pct (when (and comparable? (pos? bac))
-                       (long (Math/round (double (/ (* 100 (- bac used)) bac)))))
-      :over_budget (boolean (and comparable? (neg? (- bac (or ac 0) committed))))
+      :used_pct used-pct
+      :remaining_pct remaining-pct
+      :over_budget over?
       :fx (when fx
             {:from actual-currency :to budget-currency :rate (:rate fx) :path (:path fx)
              :via_base (boolean (:via-base fx)) :date (:date fx) :converted converted?})

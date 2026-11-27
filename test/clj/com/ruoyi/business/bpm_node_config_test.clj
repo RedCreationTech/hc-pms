@@ -575,3 +575,57 @@
             "被选中用户未收到待办")
         (is (empty? (todo-of app (:hdr other) pid2)) "未被选中用户不应收到待办")
         (is (empty? (todo-of app h pid2)) "admin 不应收到待办(为空策略未触发)")))))
+
+
+(deftest bpm-phase2-expression-result-shapes-test
+  ;; 结果归一: 集合/字符串/空值 各自形态 → 候选人, 空表达式走空审批人策略兜底.
+  (let [app (handler) h (auth-hdr (login-token "admin"))
+        deploy+start (fn [expression]
+                       (let [cfg {:approve-type "USER" :candidate-strategy "EXPRESSION"
+                                  :expression expression
+                                  :approve-method "SEQUENTIAL"
+                                  :assign-empty-handler {:type "ASSIGN_USER"}}
+                             {:keys [model-id]} (deploy-bpmn! app h (simple-bpmn [(task-el "t1" "表达式形态" cfg)]))]
+                         (start-instance! app h model-id nil)))]
+    (testing "字符串表达式 → 单候选人, 不按分隔符拆分, 结果作为候选人而非空策略兜底"
+      (let [pid (deploy+start "${startUserId}")
+            todos (todo-of app h pid)]
+        (is (some? pid))
+        (is (some #(= "表达式形态" (:name %)) todos) "admin 作为发起人收到任务")
+        (is (nil? (:assignee (first todos))) "候选策略不指派 assignee")))
+    (testing "求值为空 → 走空审批人策略, 不抛异常"
+      (let [pid (deploy+start "${notExistVar}")]
+        (is (some? pid))
+        (is (some #(= "表达式形态" (:name %)) (todo-of app h pid)) "兜底指派管理员")
+        (is (= "admin" (:assignee (first (todo-of app h pid)))))))))
+
+
+(deftest bpm-phase2-expression-value-shapes-test
+  ;; 表达式求值真实执行: 求得的用户名以候选人身份挂到任务上(assignee 为空);
+  ;; 语法错误求值失败, 才走空审批人策略(ASSIGN_USER 指派 admin).
+  ;; AUTO_PASS 用例是关键判据: 求值失败会被自动通过而没有待办.
+  (let [app (handler) h (auth-hdr (login-token "admin"))
+        run (fn [expression eh]
+              (let [cfg {:approve-type "USER" :candidate-strategy "EXPRESSION"
+                         :expression expression :approve-method "SEQUENTIAL"
+                         :assign-empty-handler eh}
+                    {:keys [model-id]} (deploy-bpmn! app h (simple-bpmn [(task-el "t1" "表达式库" cfg)]))
+                    pid (start-instance! app h model-id nil)]
+                {:pid pid :todos (todo-of app h pid)}))]
+    (testing "字符串表达式求值成功 → 任务以 admin 为候选人, 不是空策略兜底"
+      (let [{:keys [pid todos]} (run "${startUserId}" {:type "ASSIGN_USER"})]
+        (is (some? pid))
+        (is (= 1 (count todos)))
+        (is (nil? (:assignee (first todos))) "候选策略产生的任务未指派, 等候选人认领")))
+    (testing "表达式求值成功 → 不触发 AUTO_PASS 自动完成(求值真的被执行)"
+      (let [{:keys [pid todos]} (run "${startUserId}" {:type "AUTO_PASS"})]
+        (is (some? pid))
+        (is (= 1 (count todos)) "求值失败会走 AUTO_PASS 自动完成, 就没有待办了")))
+    (testing "表达式语法错误(FLOWABLE EL 不支持列表字面量)按无人处理"
+      (let [{:keys [pid todos]} (run "${['admin']}" {:type "ASSIGN_USER"})]
+        (is (some? pid))
+        (is (= "admin" (:assignee (first todos))) "求值失败走空策略")))
+    (testing "语法错误表达式 → 求值异常按无人处理, 任务落空策略指派人"
+      (let [{:keys [pid todos]} (run "${startUserId + }" {:type "ASSIGN_USER"})]
+        (is (some? pid) "发起不被异常中断")
+        (is (= "admin" (:assignee (first todos))) "空策略兜底指派 admin")))))

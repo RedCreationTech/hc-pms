@@ -92,3 +92,16 @@
       (is (= [] (get (mi-vars tree {}) "miList_c3"))))
     (testing "未启用 mi-enable 的节点不参与"
       (is (not (contains? (mi-vars tree {}) "miList_c4"))))))
+
+
+(deftest expr-users-test
+  (let [expr-users #'biz/expr-users]
+    (testing "非空集合逐元素转字符串"
+      (is (= ["a" "b"] (expr-users ["a" "b"])))
+      (is (= ["1" "2"] (expr-users [1 2]))))
+    (testing "非空字符串整体作为一项"
+      (is (= ["admin"] (expr-users "admin"))))
+    (testing "空值视为无人"
+      (is (nil? (expr-users nil))))
+    (testing "其他标量转字符串"
+      (is (= ["42"] (expr-users 42))))))

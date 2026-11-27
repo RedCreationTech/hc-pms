@@ -452,7 +452,9 @@
 
 (defn set-node-create-handler!
   "注册节点 create 事件处理器.f 签名: (fn [task node-config] -> action)
-   action 取值:
+   task 为 Flowable DelegateTask, 需要执行实体时自行按 getExecutionId 在
+   命令上下文内取, 见 domain/bpm 的 expression-value.
+  action 取值:
      [:candidates users]  添加候选人
      [:assign users]      指定办理人(清掉候选,第一人为 assignee)
      [:complete approved] 自动完成任务(approved 为 boolean 或 nil 表示不带变量)

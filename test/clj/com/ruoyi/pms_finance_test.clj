@@ -1295,3 +1295,41 @@
         (let [v (cost/version! (:query-fn *svc*) id (:id actual))]
           (is (empty? (filter #(and (= "change_loss" (:category %)) (nil? (:change_code %)))
                               ((:query-fn *svc*) :finance/entries {:project_id id :version_id (:id actual)})))))))))
+
+
+(deftest forecast-fx-and-today-parameters
+  (let [q (fn [name params]
+            (case name
+              :finance/latest-approved-total
+              (if (= "actual" (:kind params)) {:total_minor 40000 :currency "CNY"}
+                  {:total_minor 100000 :currency "CNY"})
+              :finance/commitment-consumed {:committed_minor 10000}
+              :config/list [{:status "1" :revision 1
+                             :rates [{:from_currency "CNY" :to_currency "CNY" :rate "1"
+                                      :effective_from "2020-01-01"}]}]))]
+    (testing "同币种时不做折算, 金额与占比按预算口径派生"
+      (is (= {:available true :ac 40000 :etc 50000 :eac 100000 :used 50 :remaining 50}
+             (let [f (forecast/forecast q 1 "budget" "2026-03-01")]
+               {:available (:available f) :ac (:ac_minor f) :etc (:etc_minor f)
+                :eac (:eac_minor f) :used (:used_pct f) :remaining (:remaining_pct f)})))
+      (let [f (forecast/forecast q 1 "budget" "2026-03-01")]
+        (is (nil? (:fx f)))
+        (is (= "400.00" (:ac f)))
+        (is (= "1000.00" (:bac f)))
+        (is (= "500.00" (:etc f)))))
+    (testing "两参重载直接用今天作为折算日期"
+      (let [f (forecast/forecast q 1 "budget")]
+        (is (true? (:available f)))
+        (is (= 100000 (:eac_minor f)))))
+    (testing "预算为 0 时不可算"
+      (let [f (forecast/forecast (fn [name params]
+                                   (case name
+                                     :finance/latest-approved-total
+                                     (if (= "actual" (:kind params)) {:total_minor 100 :currency "CNY"}
+                                         {:total_minor 0 :currency "CNY"})
+                                     :finance/commitment-consumed {:committed_minor 0}))
+                                 1 "budget")]
+        (is (false? (:available f)))
+        (is (nil? (:etc_minor f)))))))
+
+
