@@ -98,6 +98,17 @@
   (.deleteDeployment (.getRepositoryService engine) deployment-id true))
 
 
+(defn deployment-exists?
+  "引擎中是否仍存在该 deployment.用于校验业务库记录的 deployment_id 是否有效."
+  [^ProcessEngine engine deployment-id]
+  (boolean
+    (when (seq (str deployment-id))
+      (some-> (.getRepositoryService engine)
+              (.createDeploymentQuery)
+              (.deploymentId (str deployment-id))
+              .singleResult))))
+
+
 (defn definitions
   "列出所有已部署的流程定义."
   [^ProcessEngine engine]

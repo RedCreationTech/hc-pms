@@ -31,8 +31,8 @@
   (let [m (query-fn :bpm/find-model-by-key {:model_key default-model-key})]
     (when-not m
       (throw (ex-info "缺少内置报销审批模型，请重新迁移" {:key default-model-key})))
-    (if-let [dep-id (:deployment_id m)]
-      {:model m :deployment-id dep-id}
+    (if (and (:deployment_id m) (bpm/deployment-exists? engine (:deployment_id m)))
+      {:model m :deployment-id (:deployment_id m)}
       (let [dep-id (bpm/deploy! engine (:bpmn_xml m) (:model_key m) (:model_name m))]
         (query-fn :bpm/update-model-deployment
                   {:model_id (:model_id m) :deployment_id dep-id

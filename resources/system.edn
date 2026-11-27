@@ -80,7 +80,10 @@
   :db         #ig/ref :db.sql/connection}
 
  :app.bpm/engine
- {:jdbc-url               #or [#env FLOWABLE_JDBC_URL "jdbc:h2:file:./flowable;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE"]
+ {:jdbc-url               #profile
+                           {:dev  #or [#env FLOWABLE_JDBC_URL "jdbc:h2:file:./flowable;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE"]
+                            :test #or [#env FLOWABLE_JDBC_URL "jdbc:h2:file:./target/test-flowable;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE"]
+                            :prod #or [#env FLOWABLE_JDBC_URL "jdbc:h2:file:./flowable;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE"]}
   :database-schema-update "true"
   :async?                 #or [#env FLOWABLE_ASYNC true]}
 
@@ -165,7 +168,7 @@
                   :max-active 1
                   :connection-test-query "SELECT 1"
                   :validation-timeout 3000}
-           :test {:jdbc-url   #or [#env JDBC_URL "jdbc:sqlite:rouyi.db"]
+           :test {:jdbc-url   #or [#env JDBC_URL "jdbc:sqlite:target/test-rouyi.db"]
                   :init-size  1
                   :min-idle   1
                   :max-idle   1
