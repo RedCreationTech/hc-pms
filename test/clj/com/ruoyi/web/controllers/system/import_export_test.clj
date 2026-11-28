@@ -282,3 +282,45 @@
         (is (= "failed" (:status row)))
         (is (re-find #"不允许操作超级管理员用户" (:msg row))))))))
 
+
+
+(deftest test-import-users-update-existing-succeeds
+  ;; 覆盖更新成功路径: 范围内可见的同名用户应被 update-user! 改写, 且不再走新建
+  (let [admin {:user_name "admin"}
+        existing {:user_id 20 :user_name "dupuser" :nick_name "老用户" :dept_id 2}
+        calls (atom [])
+        svc {:query-fn (fn [q params]
+                         (swap! calls conj [q params])
+                         (case q
+                           :find-user-by-name existing
+                           :find-user-by-phone nil
+                           :find-user-by-email nil
+                           :find-config-by-key nil
+                           :list-depts [{:dept_id 1 :parent_id 0 :ancestors "0"}]
+                           nil))}
+        line "dupuser,新昵称,d@example.com,13800000004,0,0,1,覆盖"
+        req (assoc (csv-request [line] admin {:user_id 7 :dept_id 4 :admin? true})
+                   :params {"updateSupport" "true"})
+        [row] (imported-details (ie/import-users {:user-service svc} req))
+        update (some #(when (= :update-user! (first %)) (second %)) @calls)]
+    (testing "该行成功"
+      (is (= "success" (:status row)))
+      (is (= "dupuser" (:user_name row))))
+    (testing "改写的是已存在用户而非新建"
+      (is (some? update) "应调用 update-user!")
+      (is (= 20 (:user_id update)) "更新目标为已存在用户的 user_id")
+      (is (= "新昵称" (:nick_name update)))
+      (is (= "admin" (:update_by update)))
+      (is (not-any? #(= :create-user! (first %)) @calls) "不应触发新建")))
+  (testing "未开启覆盖时同名用户同样失败而不新建"
+    (let [calls (atom [])
+          svc {:query-fn (fn [q _] (swap! calls conj q)
+                           (case q
+                             :find-user-by-name {:user_id 20 :user_name "dupuser" :dept_id 2}
+                             :list-depts [{:dept_id 1 :parent_id 0 :ancestors "0"}]
+                             nil))}
+          line "dupuser,新昵称,d@example.com,13800000004,0,0,1,覆盖"
+          [row] (imported-details (ie/import-users {:user-service svc}
+                                                   (csv-request [line] {:user_name "admin"} {:admin? true})))]
+      (is (= "failed" (:status row)))
+      (is (not-any? #{:update-user! :create-user!} @calls)))))
