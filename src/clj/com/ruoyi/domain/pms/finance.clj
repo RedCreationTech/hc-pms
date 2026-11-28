@@ -138,6 +138,21 @@
       (.longValueExact)))
 
 
+(defn- tax-fields
+  "税相关派生: 仅当可算且税率口径一致(taxable)时给出税额/税率/税后净利与净利率."
+  [v rev computable tax-file]
+  (let [same-tax (and tax-file (or (nil? (:currency v)) (= (:currency v) (:base_currency tax-file))))
+        taxable (boolean (and computable same-tax))
+        vat-minor (when taxable (taxable-minor rev (:vat_rate tax-file)))
+        net-rate-minor (when taxable (taxable-minor rev (:net_rate tax-file)))
+        net-minor (when taxable (- (- rev vat-minor) net-rate-minor))]
+    {:taxable taxable
+     :vat_rate (when taxable (:vat_rate tax-file))
+     :tax_amount (when taxable (money/money vat-minor))
+     :net_margin (when taxable (money/money net-minor))
+     :net_margin_pct (when taxable (rm/pct rev net-minor))}))
+
+
 (defn- margin-row
   "单一口径(概算/预算/核算/决算)的毛利派生行. 缺该口径时 present=false.
    税率只在与该版本币种口径一致时适用, 不一致则不猜税率."
@@ -147,28 +162,19 @@
     (let [rev (long (:revenue_minor v))
           cost (long (:total_minor v))
           margin (- rev cost)
-          computable (pos? rev)
-          same-tax (and tax-file (or (nil? (:currency v)) (= (:currency v) (:base_currency tax-file))))
-          taxable (and computable same-tax)
-          vat-minor (when taxable (taxable-minor rev (:vat_rate tax-file)))
-          net-rate-minor (when taxable (taxable-minor rev (:net_rate tax-file)))
-          net-minor (when taxable (- (- rev vat-minor) net-rate-minor))]
-      {:kind kind
-       :present true
-       :version_no (:version_no v)
-       :period (:period v)
-       :currency (:currency v)
-       :name (:name v)
-       :revenue (:revenue v)
-       :cost (:total v)
-       :margin (:margin v)
-       :computable computable
-       :margin-pct (when computable (rm/pct rev margin))
-       :taxable (boolean taxable)
-       :vat_rate (when taxable (:vat_rate tax-file))
-       :tax_amount (when taxable (money/money vat-minor))
-       :net_margin (when taxable (money/money net-minor))
-       :net_margin_pct (when (and taxable (pos? rev)) (rm/pct rev net-minor))})))
+          computable (pos? rev)]
+      (merge {:kind kind
+              :present true
+              :version_no (:version_no v)
+              :period (:period v)
+              :currency (:currency v)
+              :name (:name v)
+              :revenue (:revenue v)
+              :cost (:total v)
+              :margin (:margin v)
+              :computable computable
+              :margin-pct (when computable (rm/pct rev margin))}
+             (tax-fields v rev computable tax-file)))))
 
 
 (defn margin-summary
