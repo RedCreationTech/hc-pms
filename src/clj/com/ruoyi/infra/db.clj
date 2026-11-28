@@ -235,6 +235,14 @@
     (migratus.core/migrate config)))
 
 
+(defn- close-quietly!
+  "关闭一个连接池; 关闭失败只记日志, 不掩盖调用方真正的错误."
+  [ds label]
+  (try (.close ^java.io.Closeable ds)
+       (catch Exception e
+         (log/warn (str "关闭" label "时出错:") (.getMessage e)))))
+
+
 (defn swap-db!
   "热切换数据库连接池.无需重启 JVM.用法: (swap-db! system jdbc-url opts)"
   [system jdbc-url & [{:keys [migration-dir pool-size]}]]
@@ -252,16 +260,12 @@
         (catch Throwable e
           ;; 迁移失败则新池无人使用, 必须关闭, 否则每次失败都泄漏一个连接池
           (log/warn e "[swap-db!] 迁移失败, 关闭新连接池")
-          (try (.close ^java.io.Closeable new-ds)
-               (catch Exception close-error
-                 (log/warn "关闭新连接池时出错:" (.getMessage close-error))))
+          (close-quietly! new-ds "新连接池")
           (throw e)))
       ;; 替换底层 DataSource
       (let [old-ds (ds/swap-delegate! conn new-ds)]
         (log/info "[swap-db!] 连接池已替换，关闭旧连接池...")
-        (try (.close old-ds)
-             (catch Exception e
-               (log/warn "关闭旧连接池时出错:" (.getMessage e)))))
+        (close-quietly! old-ds "旧连接池"))
       ;; 重新绑定 query-fn
       (log/info "[swap-db!] 重新加载 query-fn...")
       (let [set-dynamic! (resolve 'com.ruoyi.integrant.trace/set-dynamic!)

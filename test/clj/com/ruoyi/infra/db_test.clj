@@ -223,6 +223,45 @@
       (is (false? @rebound) "未成功迁移不得重绑 query-fn"))))
 
 
+(deftest swap-db-close-failure-does-not-mask-migration-error
+  "关闭新池本身报错时, 调用方仍应看到迁移失败的原始异常, 而不是关闭异常."
+  (with-redefs [ds/swappable? (constantly true)
+                db/make-hikari-datasource
+                (fn [& _] (reify java.io.Closeable
+                            (close [_] (throw (java.io.IOException. "close boom")))))
+                db/run-migrations! (fn [& _] (throw (ex-info "migration boom" {})))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"migration boom"
+                          (db/swap-db! {:db.sql/connection {:proxy true}} "jdbc:sqlite:new.db")))))
+
+
+(deftest swap-db-query-fn-resolves-after-rebind
+  "换池后重绑的 query-fn 必须能查到查询; 查不到时给出明确错误.
+   这是换库后所有业务查询的唯一入口, 绑错就等于换完库查不到任何数据."
+  (let [set-dyn (atom nil)
+        fns {:find-user {:fn (fn [& args] (into [:ok] args))}}]
+    (with-redefs [ds/swappable? (constantly true)
+                  db/make-hikari-datasource (fn [& _] :new-pool)
+                  db/run-migrations! (fn [& _] nil)
+                  ds/swap-delegate! (fn [_ _] (reify java.io.Closeable (close [_] nil)))
+                  db/default-migration-dir (constantly "migrations-sqlite")
+                  db/detect-db-type (constantly "SQLite")
+                  resolve (fn [sym] (case sym
+                                      com.ruoyi.integrant.trace/set-dynamic!
+                                      (fn [k f] (reset! set-dyn [k f]))
+                                      conman.core/bind-connection-map
+                                      (fn [& _] {:fns fns})
+                                      nil))]
+      (db/swap-db! {:db.sql/connection {:proxy true}} "jdbc:sqlite:new.db")
+      (let [qf (second @set-dyn)]
+        (testing "两参形式按查询名取函数并传参"
+          (is (= [:ok {:id 1}] (qf :find-user {:id 1}))))
+        (testing "三参形式把 conn 与 opts 原样透传"
+          (is (= [:ok :tx {:id 2} :opt] (qf :tx :find-user {:id 2} :opt))))
+        (testing "查询不存在时报 Query not found, 而不是静默返回 nil"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Query not found"
+                                (qf :missing {}))))))))
+
+
 (deftest make-hikari-datasource-test
   (testing "sqlite 连接池固定为 1 连接"
     (let [ds (db/make-hikari-datasource "jdbc:sqlite::memory:" {:pool-size 10})]
