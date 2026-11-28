@@ -996,20 +996,35 @@
            defaults))))
 
 
+(defn- ext-children
+  "扩展元素的子元素: 键名同时接受短名与 flowable: 前缀两种写法."
+  [^org.flowable.bpmn.model.ExtensionElement el child-key]
+  (when-let [children (.getChildElements el)]
+    (or (.get children child-key) (.get children (str "flowable:" child-key)))))
+
+
+(defn- property-entries
+  "FlowElement 扩展里的 properties 子元素列表; 缺扩展或无 properties 时为空."
+  [^org.flowable.bpmn.model.FlowElement el]
+  (let [ext (.getExtensionElements el)
+        props-list (when ext (or (.get ext "properties") (.get ext "flowable:properties")))
+        props (when (and props-list (seq props-list)) (first props-list))]
+    (or (ext-children props "property") [])))
+
+
+(defn- node-config-of-prop
+  "单个 property 元素: name=nodeConfig 时解析 value JSON, 其余返回 nil."
+  [^org.flowable.bpmn.model.ExtensionElement p]
+  (when (= "nodeConfig" (.getAttributeValue p nil "name"))
+    (when-let [v (.getAttributeValue p nil "value")]
+      (try (cheshire.core/parse-string v true) (catch Exception _ nil)))))
+
+
 (defn- element-node-config
   "读取任意 FlowElement 的 nodeConfig 属性 JSON."
   [^org.flowable.bpmn.model.FlowElement el]
   (try
-    (let [ext (.getExtensionElements el)
-          props-list (when ext (or (.get ext "properties") (.get ext "flowable:properties")))
-          props (when (and props-list (seq props-list)) (first props-list))
-          children (when props (.getChildElements props))
-          props-children (when children (or (.get children "property") (.get children "flowable:property")))]
-      (some (fn [^org.flowable.bpmn.model.ExtensionElement p]
-              (when (= "nodeConfig" (.getAttributeValue p nil "name"))
-                (when-let [v (.getAttributeValue p nil "value")]
-                  (try (cheshire.core/parse-string v true) (catch Exception _ nil)))))
-            (or props-children [])))
+    (some node-config-of-prop (property-entries el))
     (catch Exception _ nil)))
 
 
