@@ -26,41 +26,29 @@
   (query-fn :hrm/find-employee-by-id {:employee_id id}))
 
 
+(def ^:private employee-defaults
+  "员工字段缺省值: 文本置空串, 部门/岗位/基本工资置 0, 性别与在职状态默认常规值."
+  {:emp_no "" :name "" :dept_id 0 :post_id 0 :gender "0" :phone "" :email ""
+   :id_card "" :status "1" :salary_base 0 :remark ""})
+
+
+(defn- employee-row
+  "员工存库行: 按缺省表补齐所选字段, 再挂入职日期与操作人(创建/更新键不同)."
+  [params user op-key]
+  (assoc (reduce-kv (fn [m k d] (assoc m k (or (get params k) d))) {} employee-defaults)
+         :hire_date (:hire_date params)
+         op-key (or user "")))
+
+
 (defn employee-create
   [{:keys [query-fn]} params user]
-  (query-fn :hrm/insert-employee
-            {:emp_no (or (:emp_no params) "")
-             :name (or (:name params) "")
-             :dept_id (or (:dept_id params) 0)
-             :post_id (or (:post_id params) 0)
-             :gender (or (:gender params) "0")
-             :phone (or (:phone params) "")
-             :email (or (:email params) "")
-             :id_card (or (:id_card params) "")
-             :hire_date (:hire_date params)
-             :status (or (:status params) "1")
-             :salary_base (or (:salary_base params) 0)
-             :remark (or (:remark params) "")
-             :create_by (or user "")}))
+  (query-fn :hrm/insert-employee (employee-row params user :create_by)))
 
 
 (defn employee-update
   [{:keys [query-fn]} params user]
-  (query-fn :hrm/update-employee
-            {:employee_id (:employee_id params)
-             :emp_no (or (:emp_no params) "")
-             :name (or (:name params) "")
-             :dept_id (or (:dept_id params) 0)
-             :post_id (or (:post_id params) 0)
-             :gender (or (:gender params) "0")
-             :phone (or (:phone params) "")
-             :email (or (:email params) "")
-             :id_card (or (:id_card params) "")
-             :hire_date (:hire_date params)
-             :status (or (:status params) "1")
-             :salary_base (or (:salary_base params) 0)
-             :remark (or (:remark params) "")
-             :update_by (or user "")}))
+  (query-fn :hrm/update-employee (assoc (employee-row params user :update_by)
+                                       :employee_id (:employee_id params))))
 
 
 (defn employee-delete
