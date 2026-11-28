@@ -309,3 +309,48 @@
         (is (= 0 (count (instances-of app h model-key))))
         (is (= 0 (get-in (parse-json (GET app (str "/api/business/bpm/definition/page?modelKey=" model-key) {} h)) [:data :total])))
         (is (nil? (:deployment_id (:data (parse-json (GET app (str "/api/business/bpm/model/" model-id) {} h))))))))))
+
+
+
+;; ── gen-bill-code: 单号生成规则全分支(纯函数, 直调私有) ──────────────────
+
+(def ^:private gen-bill-code #'com.ruoyi.domain.business.bpm/gen-bill-code)
+
+(defn- bill-rule
+  [rule]
+  (json/write-str rule))
+
+(defn- gen-bill
+  [rule max-code]
+  (gen-bill-code (fn [_ _] {:max_code max-code})
+                 {:model_id 1 :process_id_rule (bill-rule rule)}))
+
+(deftest gen-bill-code-branches-test
+  (let [today (.format (java.time.LocalDate/now)
+                       (java.time.format.DateTimeFormatter/ofPattern "yyyyMMdd"))
+        base (str "A" today "-")]
+    (testing "规则未启用或无规则返回 nil"
+      (is (nil? (gen-bill-code (fn [_ _] nil) {:process_id_rule (bill-rule {:enable false})})))
+      (is (nil? (gen-bill-code (fn [_ _] nil) {}))))
+    (testing "DAY 中缀 + 默认长度 5 + 首个流水号"
+      (is (= (str base "00001") (gen-bill {:enable true :prefix "A" :infix "DAY" :suffix "-"} nil))))
+    (testing "HOUR/MINUTE/SECOND 中缀长度"
+      (is (re-matches #"A\d{10}-\d{5}" (gen-bill {:enable true :prefix "A" :infix "HOUR" :suffix "-"} nil)))
+      (is (re-matches #"A\d{12}-\d{5}" (gen-bill {:enable true :prefix "A" :infix "MINUTE" :suffix "-"} nil)))
+      (is (re-matches #"A\d{14}-\d{5}" (gen-bill {:enable true :prefix "A" :infix "SECOND" :suffix "-"} nil))))
+    (testing "未知中缀按空串处理"
+      (is (= (str "A-" "00001") (gen-bill {:enable true :prefix "A" :infix "BOGUS" :suffix "-"} nil))))
+    (testing "显式 length 生效"
+      (is (= (str base "00000001")
+             (gen-bill {:enable true :prefix "A" :infix "DAY" :suffix "-" :length 8} nil))))
+    (testing "已有最大单号时递增"
+      (is (= (str base "00008")
+             (gen-bill {:enable true :prefix "A" :infix "DAY" :suffix "-"} (str base "00007")))))
+    (testing "最大单号无数字尾则从 1 开始"
+      (is (= (str base "00001")
+             (gen-bill {:enable true :prefix "A" :infix "DAY" :suffix "-"} "garbage"))))
+    (testing "查询按 base 前缀与 model_id 匹配"
+      (let [seen (atom nil)]
+        (gen-bill-code (fn [_ params] (reset! seen params) nil)
+                       {:model_id 7 :process_id_rule (bill-rule {:enable true :prefix "A" :infix "DAY"})})
+        (is (= {:model_id 7 :like_pattern (str "A" today "%")} @seen))))))

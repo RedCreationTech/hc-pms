@@ -513,27 +513,40 @@
                    fields))))))
 
 
+(defn- bill-code-infix
+  "全日制时间串按中缀类型截取;未知类型返回空串."
+  [infix full]
+  (get {"DAY" (subs full 0 8)
+        "HOUR" (subs full 0 10)
+        "MINUTE" (subs full 0 12)
+        "SECOND" full}
+       infix
+       ""))
+
+
+(defn- bill-code-next-seq
+  "取历史最大单号末尾数字并递增;无数字尾或为空时从 1 开始."
+  [max-code]
+  (if-let [tail (when max-code (re-find #"\d+$" max-code))]
+    (inc (Long/parseLong tail))
+    1))
+
+
 (defn- gen-bill-code
   "按模型 process_id_rule 生成流程单号:前缀+日期中缀+后缀+当日递增流水号(长度≥5).
    规则未启用时返回 nil."
   [query-fn model]
   (let [rule (jf/parse-field (:process_id_rule model))]
     (when (:enable rule)
-      (let [now (java.time.LocalDateTime/now)
-            full (.format now (java.time.format.DateTimeFormatter/ofPattern "yyyyMMddHHmmss"))
-            infix (case (or (:infix rule) "DAY")
-                    "DAY" (subs full 0 8)
-                    "HOUR" (subs full 0 10)
-                    "MINUTE" (subs full 0 12)
-                    "SECOND" full
-                    "")
-            base (str (or (:prefix rule) "") infix (or (:suffix rule) ""))
+      (let [full (.format (java.time.LocalDateTime/now)
+                          (java.time.format.DateTimeFormatter/ofPattern "yyyyMMddHHmmss"))
+            base (str (or (:prefix rule) "")
+                      (bill-code-infix (or (:infix rule) "DAY") full)
+                      (or (:suffix rule) ""))
             length (max 5 (long (or (:length rule) 5)))
             max-code (:max_code (query-fn :bpm/max-bill-code {:model_id (:model_id model)
-                                                              :like_pattern (str base "%")}))
-            tail (when max-code (re-find #"\d+$" max-code))
-            seq-n (if tail (inc (Long/parseLong tail)) 1)]
-        (str base (format (str "%0" length "d") seq-n))))))
+                                                              :like_pattern (str base "%")}))]
+        (str base (format (str "%0" length "d") (bill-code-next-seq max-code)))))))
 
 
 (defn- render-instance-name
