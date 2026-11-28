@@ -978,3 +978,32 @@
                                   :assemblies [{:id "A1" :status "approved"}]
                                   :tests [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]]}
                                  ship))))))
+
+(deftest shipping-ready-multiple-assemblies-and-test-types
+  ;; 多装配 x 多试验类型的组合: 校验必须逐个装配、逐个类型走完而不是短路在第一个
+  (let [cfg {:required_stages ["materials" "assembly" "quality" "shipment"]
+             :required_test_types ["SIT" "FAT" "SAT"]}
+        ship {:assembly_ids ["A1" "A2"] :preconditions {}}
+        approved-all [{:id "A1" :status "approved"} {:id "A2" :status "approved"}]
+        tests-all [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]
+                   ["A2" "SIT" "approved"] ["A2" "FAT" "approved"]]]
+    (testing "两个装配均齐全时放行 (装配循环走完第二轮)"
+      (is (true? (shipping-error {:config cfg :assemblies approved-all :tests tests-all} ship))))
+    (testing "第一个装配缺 FAT 时立即拒绝"
+      (is (= [409 "发运范围缺少已批准试验: FAT"]
+             (shipping-error {:config cfg :assemblies approved-all
+                              :tests [["A1" "SIT" "approved"]
+                                      ["A2" "SIT" "approved"] ["A2" "FAT" "approved"]]}
+                             ship))))
+    (testing "第一个装配齐全而第二个缺 SIT 时在第二轮拒绝 (类型循环走完)"
+      (is (= [409 "发运范围缺少已批准试验: SIT"]
+             (shipping-error {:config cfg :assemblies approved-all
+                              :tests [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]
+                                      ["A2" "FAT" "approved"]]}
+                             ship))))
+    (testing "第二个装配本身未交检通过时拒绝 (装配循环第二轮的状态门)"
+      (is (= 409 (first (shipping-error {:config cfg
+                                         :assemblies [{:id "A1" :status "approved"}
+                                                      {:id "A2" :status "in_review"}]
+                                         :tests tests-all}
+                                        ship)))))))
