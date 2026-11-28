@@ -1305,6 +1305,43 @@
   true)
 
 
+(defn- reject-return-node
+  "驳回目标节点: 显式传入优先, 其次节点配置的驳回到指定节点(驼峰/中划线两套键)."
+  [return-node-id node-config]
+  (let [handler (or (:reject-handler node-config) (:rejectHandler node-config))]
+    (or return-node-id
+        (:return-node-id handler)
+        (:return-node handler)
+        (:reject-return-node node-config)
+        (:rejectReturnNode node-config))))
+
+
+(defn- set-comment!
+  "驳回前把审批意见写入流程变量 comment (无意见则不写)."
+  [engine pid comment]
+  (when comment
+    (.setVariable (.getRuntimeService engine) pid "comment" comment)))
+
+
+(defn- reject-to-start!
+  "驳回到起始节点(首节点审批人无前序节点时 return-list 提供该选项)."
+  [engine t comment]
+  (let [pid (.getProcessInstanceId t)
+        start-act (start-event-activity-id engine pid)]
+    (when-not start-act
+      (throw (not-found! "找不到流程起始节点" {:process-instance-id pid})))
+    (set-comment! engine pid comment)
+    (move-to-activity! engine pid (.getTaskDefinitionKey t) start-act)))
+
+
+(defn- reject-to-node!
+  "驳回到指定节点: 不 complete, 直接迁移流程实例(changeState 自动处理当前任务;
+   驳回到自身时同节点迁移 = 重新激活当前审批)."
+  [engine t comment return-node]
+  (set-comment! engine (.getProcessInstanceId t) comment)
+  (move-to-activity! engine (.getProcessInstanceId t) (.getTaskDefinitionKey t) return-node))
+
+
 (defn reject!
   "审批驳回:完成任务,写入 approved=false.
    若显式传入 return-node-id(前端从 return-list 选择)或任务节点配置了
@@ -1318,37 +1355,14 @@
    (let [ts (.getTaskService engine)
          t (some-> (.taskId (.createTaskQuery ts) task-id) .singleResult)
          node-config (when t (node-config-of engine t))
-         reject-handler (or (:reject-handler node-config) (:rejectHandler node-config))
-         return-node (or return-node-id
-                         (:return-node-id reject-handler)
-                         (:return-node reject-handler)
-                         (:reject-return-node node-config)
-                         (:rejectReturnNode node-config))]
+         return-node (reject-return-node return-node-id node-config)]
      (cond
-       ;; 驳回到起始节点(首节点审批人无前序节点时 return-list 提供该选项)
-       (and t (= reject-to-start-marker return-node))
-       (let [pid (.getProcessInstanceId t)
-             start-act (start-event-activity-id engine pid)]
-         (when-not start-act
-           (throw (not-found! "找不到流程起始节点" {:process-instance-id pid})))
-         (when comment
-           (let [rt (.getRuntimeService engine)]
-             (.setVariable rt pid "comment" comment)))
-         (move-to-activity! engine pid (.getTaskDefinitionKey t) start-act))
-       ;; 驳回到指定节点:不 complete,直接迁移流程实例(changeState 自动处理当前任务;
-       ;; 驳回到自身时 moveActivityIdTo 同节点 = 重新激活当前审批)
-       (and t return-node)
-       (do
-         (when comment
-           (let [rt (.getRuntimeService engine)]
-             (.setVariable rt (.getProcessInstanceId t) "comment" comment)))
-         (move-to-activity! engine (.getProcessInstanceId t)
-                            (.getTaskDefinitionKey t) return-node))
-       ;; 终止流程(FINISH_PROCESS)或无条件:complete + approved=false 走网关
-       :else
-       (complete* engine task-id user (cond-> {:approved false}
-                                        comment (assoc :comment comment)
-                                        sign-pic-url (assoc :sign-pic-url sign-pic-url))))
+       (and t (= reject-to-start-marker return-node)) (reject-to-start! engine t comment)
+       (and t return-node) (reject-to-node! engine t comment return-node)
+       ;; 终止流程(FINISH_PROCESS)或无条件: complete + approved=false 走网关
+       :else (complete* engine task-id user (cond-> {:approved false}
+                                              comment (assoc :comment comment)
+                                              sign-pic-url (assoc :sign-pic-url sign-pic-url))))
      true)))
 
 
