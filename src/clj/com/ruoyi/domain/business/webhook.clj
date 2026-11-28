@@ -91,6 +91,38 @@
                         (resolve-pairs (:bodyParams hook) vars))}))
 
 
+(defn- hook-vars
+  "占位替换的取值上下文: 实例流程变量 + 事件自身信息."
+  [engine process-instance-id task-id event task-name]
+  (merge (instance-vars engine process-instance-id)
+         {"processInstanceId" (str process-instance-id)
+          "taskId" (str (or task-id ""))
+          "event" event
+          "taskName" (str (or task-name ""))}))
+
+
+(defn- hook-request-params
+  "按已解析的 hook 请求参数 POST 一次; 成功则回写响应映射, 失败只记日志, 绝不影响流程."
+  [engine process-instance-id event hook {:keys [url headers form-params]}]
+  (try
+    (let [resp (http/post url (assoc http-opts
+                                     :headers headers
+                                     :form-params form-params))]
+      (log/info "[bpm-webhook]" event "→" url)
+      (writeback-response! engine process-instance-id hook resp))
+    (catch Exception e
+      (log/error "[bpm-webhook]" event "POST 失败:" url (.getMessage e)))))
+
+
+(defn- model-hook
+  "取实例所属模型的 webhook 配置中本事件的 hook (关键字/字符串键兼容); 模型缺失返回 nil."
+  [query-fn inst event]
+  (let [model (try (query-fn :bpm/find-model-by-id {:model_id (:model_id inst)})
+                   (catch Exception _ nil))
+        hooks (jf/parse-field (:webhooks model))]
+    (or (get hooks (keyword event)) (get hooks event))))
+
+
 (defn fire-webhooks!
   "按模型级 webhooks 配置触发 HTTP POST(4 钩子:process_start/process_end/task_start/task_end).
    headers[]/bodyParams[] 的值支持固定值或 ${字段} 占位(流程变量 + 事件信息).
@@ -99,24 +131,10 @@
   [event {:keys [engine query-fn]} {:keys [task-id process-instance-id task-name]}]
   (when (and query-fn (seq (str process-instance-id)))
     (when-let [inst (find-biz-instance query-fn process-instance-id)]
-      (let [model (try (query-fn :bpm/find-model-by-id {:model_id (:model_id inst)})
-                       (catch Exception _ nil))
-            hooks (jf/parse-field (:webhooks model))
-            hook (or (get hooks (keyword event)) (get hooks event))
-            vars (merge (instance-vars engine process-instance-id)
-                        {"processInstanceId" (str process-instance-id)
-                         "taskId" (str (or task-id ""))
-                         "event" event
-                         "taskName" (str (or task-name ""))})]
-        (when-let [{:keys [url headers form-params]} (hook-request hook vars)]
-          (try
-            (let [resp (http/post url (assoc http-opts
-                                             :headers headers
-                                             :form-params form-params))]
-              (log/info "[bpm-webhook]" event "→" url)
-              (writeback-response! engine process-instance-id hook resp))
-            (catch Exception e
-              (log/error "[bpm-webhook]" event "POST 失败:" url (.getMessage e)))))))))
+      (let [hook (model-hook query-fn inst event)
+            vars (hook-vars engine process-instance-id task-id event task-name)]
+        (when-let [request (hook-request hook vars)]
+          (hook-request-params engine process-instance-id event hook request))))))
 
 
 (defn fire-node-listener!
