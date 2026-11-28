@@ -146,6 +146,18 @@
   (rm/round-dec x 1))
 
 
+(defn- leveling-level
+  "投入均衡档位: 无排定工作日 nil; 零负荷 unassigned; 峰值均值比越接近 1 越平稳."
+  [scheduled-days total-hours peak-to-avg level-ratio moderate-ratio]
+  (cond
+    (zero? scheduled-days) nil
+    (zero? (compare total-hours 0M)) "unassigned"
+    (< peak-to-avg level-ratio) "level"
+    (< peak-to-avg moderate-ratio) "moderate"
+    :else "spiky"))
+
+
+
 (defn resource-load-leveling
   "把本项目各任务工作日上的工时分配只读派生为资源投入均衡度 (负荷平滑) 概览: 与 overload-summary (谁超容量) /
    allocation-coverage (谁还没排) / critical-path-staffing (关键路径缺不缺人) 三项正交 —— 那三项看\"够不够 / 缺不缺\",
@@ -192,12 +204,7 @@
      :avg-hours (rounded-dec mean-d)
      :peak-to-avg peak-to-avg
      :cv-pct cv-pct
-     :leveling-level (cond
-                       (zero? n) nil
-                       (zero? (compare total-hours 0M)) "unassigned"
-                       (< peak-to-avg level-ratio) "level"
-                       (< peak-to-avg moderate-ratio) "moderate"
-                       :else "spiky")}))
+     :leveling-level (leveling-level n total-hours peak-to-avg level-ratio moderate-ratio)}))
 
 
 (def ^:private low-utilization-pct

@@ -1800,3 +1800,28 @@
         (is (zero? (:total-requirements sm)))
         (is (zero? (:coverage-pct sm)))
         (is (empty? (:tasks sm)))))))
+
+
+;; ── 定性档位纯函数: 直接钉住边界, 不依赖数据库 ─────────────────────────
+
+(deftest leveling-level-buckets-test
+  (let [lv #'capacity/leveling-level]
+    (testing "无排定工作日为 nil, 零负荷为 unassigned"
+      (is (nil? (lv 0 10M 1.0 1.2 1.6)))
+      (is (= "unassigned" (lv 3 0M 0 1.2 1.6))))
+    (testing "峰值均值比按档位阈值分档, 边界值归入较平稳档"
+      (is (= "level" (lv 3 30M 1.0 1.2 1.6)))
+      (is (= "moderate" (lv 3 30M 1.2 1.2 1.6)))
+      (is (= "spiky" (lv 3 30M 1.6 1.2 1.6))))))
+
+(deftest hierarchy-level-buckets-test
+  (let [hl #'schedule/hierarchy-level]
+    (testing "无任务 nil, 单层为全部平铺"
+      (is (nil? (hl 0 0 nil 5 2)))
+      (is (= "flat" (hl 4 1 0 5 2))))
+    (testing "层级过深优先于不均衡"
+      (is (= "deep" (hl 9 5 4 5 2))))
+    (testing "叶任务深度跨度达阈值即不均衡, 否则均衡"
+      (is (= "unbalanced" (hl 9 3 2 5 2)))
+      (is (= "balanced" (hl 9 3 1 5 2)))
+      (is (= "balanced" (hl 9 3 nil 5 2))))))

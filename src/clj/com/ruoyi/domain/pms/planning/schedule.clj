@@ -474,6 +474,18 @@
         (recur parent-id (conj seen id) (inc depth))))))
 
 
+(defn- hierarchy-level
+  "WBS 结构档位: 无任务 nil; 全部平铺 flat; 层级过深 deep; 叶任务深度悬殊 unbalanced; 否则 balanced."
+  [total max-depth spread deep-depth spread-limit]
+  (cond
+    (zero? total) nil
+    (<= max-depth 1) "flat"
+    (>= max-depth deep-depth) "deep"
+    (and (some? spread) (>= spread spread-limit)) "unbalanced"
+    :else "balanced"))
+
+
+
 (defn wbs-hierarchy
   "把 WBS 任务树按 parent_id 的父子结构只读派生为层级结构概览 (H04), 与 float-sensitivity / float-tightness /
    network-connectivity / dependency-type-mix / duration-granularity 五项正交: 前四项看浮动分布、依赖拓扑与编排,
@@ -521,9 +533,4 @@
      :level-counts level-counts
      :orphan-count (count orphans)
      :orphans orphans
-     :structure-level (cond
-                        (zero? total) nil
-                        (<= max-depth 1) "flat"
-                        (>= max-depth deep-hierarchy-depth) "deep"
-                        (and (some? spread) (>= spread leaf-depth-spread)) "unbalanced"
-                        :else "balanced")}))
+     :structure-level (hierarchy-level total max-depth spread deep-hierarchy-depth leaf-depth-spread)}))
