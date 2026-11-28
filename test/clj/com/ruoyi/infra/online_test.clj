@@ -132,3 +132,63 @@
     (online/set-query-fn! q)
     (online/cleanup-expired-sessions!)
     (is (= [{:session_id "old"}] (map second (calls-of calls :delete-online-user!))))))
+
+
+;; ── 异常分支: 单个会话删除失败/撤销记录清理失败都不影响整体清理 ──────
+
+(defn- failing-query-fn
+  "指定查询名抛异常, 其余走 make-mock-query-fn 的默认行为."
+  [failing-kinds & {:keys [list-return] :or {list-return []}}]
+  (let [calls (atom [])]
+    [(fn [q params]
+       (swap! calls conj [q params])
+       (when (contains? failing-kinds q)
+         (throw (ex-info "db down" {:q q})))
+       (case q
+         :list-online-users list-return
+         :list-token-revokes []
+         1))
+     calls]))
+
+(deftest cleanup-survives-per-session-and-revoke-failures
+  (let [now (System/currentTimeMillis)
+        [q calls] (failing-query-fn #{:delete-online-user! :delete-expired-token-revokes!}
+                                     :list-return [{:session_id "old1" :last_access_time (- now (* 31 60 1000))}
+                                                   {:session_id "old2" :last_access_time (- now (* 31 60 1000))}])]
+    (testing "单条会话删除失败不中断, 其余会话仍逐条尝试"
+      (online/set-query-fn! q)
+      ;; set-query-fn! 内部会 load-revocations!, 先清空以免混入后续计数
+      (reset! calls [])
+      (is (nil? (online/cleanup-expired-sessions!)))
+      (is (= ["old1" "old2"] (map (comp :session_id second) (calls-of calls :delete-online-user!)))))
+    (testing "撤销记录清理失败同样被吞掉"
+      (is (= 1 (count (calls-of calls :delete-expired-token-revokes!)))))))
+
+(deftest cleanup-filters-by-last-access-time
+  (let [now (System/currentTimeMillis)
+        [q calls] (make-mock-query-fn :list-return [{:session_id "old" :last_access_time (- now (* 999 60 1000))}
+                                                    {:session_id "fresh" :last_access_time now}
+                                                    {:session_id "missing" }])]
+    (online/set-query-fn! q)
+    (online/cleanup-expired-sessions!)
+    (is (= [{:session_id "old"} {:session_id "missing"}]
+           (map second (calls-of calls :delete-online-user!)))
+        "从未访问过的记录按 0 处理, 视为过期")))
+
+(deftest revoke-user-handles-missing-name-and-delete-failure
+  (testing "无 user-id 时什么也不做"
+    (let [[q calls] (make-mock-query-fn)]
+      (online/set-query-fn! q)
+      (is (nil? (online/revoke-user! nil "u9")))
+      (is (empty? (calls-of calls :delete-online-users-by-name!)))))
+  (testing "无 user-name 时只撤销令牌, 不删在线记录"
+    (let [[q calls] (make-mock-query-fn)]
+      (online/set-query-fn! q)
+      (is (nil? (online/revoke-user! 9 nil)))
+      (is (empty? (calls-of calls :delete-online-users-by-name!)))))
+  (testing "删除在线记录失败不影响撤销结果"
+    (let [[q _] (failing-query-fn #{:delete-online-users-by-name!})]
+      (online/set-query-fn! q)
+      (let [before (security/generate-token 9 "u9" [2])]
+        (online/revoke-user! 9 "u9")
+        (is (nil? (online/valid-claims before)) "令牌仍被撤销")))))
