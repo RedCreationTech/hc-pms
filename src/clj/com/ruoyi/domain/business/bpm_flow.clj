@@ -461,26 +461,36 @@
          (child-multi-instance-el el-id cfg))))
 
 
+(defn- node-config-ext
+  "nodeConfig 扩展元素片段: 把 v 序列化为 JSON 放进 flowable:property."
+  [v]
+  (str "<extensionElements><flowable:properties><flowable:property name=\"nodeConfig\" value=\""
+       (escape-xml (json/generate-string v))
+       "\"/></flowable:properties></extensionElements>"))
+
+
+(defn- task-node-body
+  "人工节点体: 监听器 + nodeConfig + 多实例元素."
+  [node multi-el]
+  (str "<extensionElements>"
+       (listener-el node)
+       "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
+       (escape-xml (json/generate-string (out-config node)))
+       "\"/></flowable:properties></extensionElements>"
+       (when multi-el multi-el)))
+
+
 (defn- node-body
   "元素体(无体返回 nil): 路由/触发器/子流程各自结构, 人工节点带 nodeConfig 与多实例元素."
   [node el-id router? multi-el]
-  (let [{:keys [type config]} node
-        ext (fn [v] (str "<extensionElements><flowable:properties><flowable:property name=\"nodeConfig\" value=\""
-                         (escape-xml (json/generate-string v))
-                         "\"/></flowable:properties></extensionElements>"))]
+  (let [{:keys [type config]} node]
     (cond
-      (and router? (seq config)) (ext (select-keys config [:groups]))
-      (and (= type "TRIGGER_NODE") (seq config)) (ext config)
+      (and router? (seq config)) (node-config-ext (select-keys config [:groups]))
+      (and (= type "TRIGGER_NODE") (seq config)) (node-config-ext config)
       (= type "CHILD_PROCESS_NODE") (child-process-body el-id config)
-      (and (contains? task-node-types type) (seq (out-config node)))
-      (str "<extensionElements>"
-           (listener-el node)
-           "<flowable:properties><flowable:property name=\"nodeConfig\" value=\""
-           (escape-xml (json/generate-string (out-config node)))
-           "\"/></flowable:properties></extensionElements>"
-           (when multi-el multi-el))
-(= type "DELAY_TIMER_NODE") (delay-timer-body config)
-       :else nil)))
+      (and (contains? task-node-types type) (seq (out-config node))) (task-node-body node multi-el)
+      (= type "DELAY_TIMER_NODE") (delay-timer-body config)
+      :else nil)))
 
 
 (defn- sequence-flow-xml
