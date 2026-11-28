@@ -55,25 +55,38 @@
                             {})))))
 
 
-(defn- completed-checks!
-  "将检查结果绑定模板原有项目和不可变文档证据."
-  [q project gate checks]
+(defn- validate-checks!
+  "入口校验: 提交项必须与模板逐项一一对应 (数量相同且编码集合相同)."
+  [gate checks]
   (when-not (and (vector? checks) (= (count checks) (count (:checks gate))))
     (r/fail! 400 "必须提交模板的全部检查项"))
   (when-not (= (set (map :code checks)) (set (map :code (:checks gate))))
-    (r/fail! 400 "检查项编码与模板不一致"))
+    (r/fail! 400 "检查项编码与模板不一致")))
+
+
+(defn- check-result
+  "把模板项 item 与提交结果 result 绑定为存库检查项: 保留模板项, 补 passed/
+   证据/例外, 例外才带 waiver_reason. 已通过者不允许再申请例外."
+  [q project item result]
+  (let [waived (boolean (:waived result))]
+    (r/object! result [:code :passed :evidence_ids :waived :waiver_reason])
+    (when (and (contains? result :waived) (not (boolean? (:waived result))))
+      (r/fail! 400 "waived必须为布尔值"))
+    (when (and waived (s/boolean! (:passed result) "passed"))
+      (r/fail! 400 (str "检查项 " (:code item) " 已通过, 无需例外")))
+    (cond-> (assoc item :passed (s/boolean! (:passed result) "passed")
+                   :evidence_ids (s/evidence! q project (or (:evidence_ids result) []) false)
+                   :waived waived)
+      waived (assoc :waiver_reason (r/text! (:waiver_reason result) "例外说明" 500 true))
+      (not waived) (dissoc :waiver_reason))))
+
+
+(defn- completed-checks!
+  "将检查结果绑定模板原有项目和不可变文档证据."
+  [q project gate checks]
+  (validate-checks! gate checks)
   (let [results (into {} (map (juxt :code identity) checks))]
-    (mapv (fn [item]
-            (let [result (get results (:code item))
-                  waived (boolean (:waived result))]
-              (r/object! result [:code :passed :evidence_ids :waived :waiver_reason])
-              (when (and (contains? result :waived) (not (boolean? (:waived result)))) (r/fail! 400 "waived必须为布尔值"))
-              (when (and waived (s/boolean! (:passed result) "passed")) (r/fail! 400 (str "检查项 " (:code item) " 已通过, 无需例外")))
-              (cond-> (assoc item :passed (s/boolean! (:passed result) "passed")
-                             :evidence_ids (s/evidence! q project (or (:evidence_ids result) []) false)
-                             :waived waived)
-                waived (assoc :waiver_reason (r/text! (:waiver_reason result) "例外说明" 500 true))
-                (not waived) (dissoc :waiver_reason))))
+    (mapv (fn [item] (check-result q project item (get results (:code item))))
           (:checks gate))))
 
 
