@@ -108,36 +108,45 @@
   (ok (user-service/user-options user-service)))
 
 
+(def ^:private create-user-defaults
+  "创建用户时的缺省值: 空串文本字段与默认类型/性别/状态."
+  {:dept_id 1 :user_type "00" :sex "0" :status "0"
+   :email "" :phonenumber "" :avatar "" :remark ""
+   :roles [] :posts []})
+
+
+(defn- create-user-params
+  "合并缺省值与可编辑字段; 空字符串表单值被 muuntaja 解析为 nil, 需逐项兜底避免覆盖缺省."
+  [body identity]
+  (let [params (merge (assoc create-user-defaults :create_by (:user_name identity ""))
+                      (select-keys body (into [:user_name :password :roles :posts] editable-fields)))]
+    (-> params
+        (update :email #(or % ""))
+        (update :phonenumber #(or % ""))
+        (update :avatar #(or % ""))
+        (update :remark #(or % ""))
+        (update :user_type #(or % "00"))
+        (update :sex #(or % "0"))
+        (update :status #(or % "0")))))
+
+
+(defn- check-create-user!
+  "创建入口校验: 三个必填项与部门数据权限/角色授予权限."
+  [user-service request params]
+  (when-not (:user_name params) (throw (Exception. "用户名不能为空")))
+  (when-not (:nick_name params) (throw (Exception. "用户昵称不能为空")))
+  (when-not (:password params) (throw (Exception. "密码不能为空")))
+  (data-scope/check-dept! (scope user-service request) (:dept_id params))
+  (user-service/check-role-grant! user-service (:actor request) (:roles params)))
+
+
 (defn create-user
   "创建用户."
   [{:keys [user-service]} request]
   (try
-    (let [body (:body-params request)
-          identity (:identity request)
-          params (merge {:dept_id 1 :user_type "00" :sex "0" :status "0"
-                         :email "" :phonenumber "" :avatar "" :remark ""
-                         :create_by (:user_name identity "")
-                         :roles [] :posts []}
-                        (select-keys body (into [:user_name :password :roles :posts] editable-fields)))
-          ;; 空字符串表单值会被 muuntaja 解析为 nil,需 or 兜底避免覆盖默认值
-          params (-> params
-                     (update :email #(or % ""))
-                     (update :phonenumber #(or % ""))
-                     (update :avatar #(or % ""))
-                     (update :remark #(or % ""))
-                     (update :user_type #(or % "00"))
-                     (update :sex #(or % "0"))
-                     (update :status #(or % "0")))]
-      (when-not (:user_name params)
-        (throw (Exception. "用户名不能为空")))
-      (when-not (:nick_name params)
-        (throw (Exception. "用户昵称不能为空")))
-      (when-not (:password params)
-        (throw (Exception. "密码不能为空")))
-      (data-scope/check-dept! (scope user-service request) (:dept_id params))
-      (user-service/check-role-grant! user-service (:actor request) (:roles params))
-      (let [user-id (user-service/create-user! user-service params)]
-        (ok (str "创建成功: " user-id))))
+    (let [params (create-user-params (:body-params request) (:identity request))]
+      (check-create-user! user-service request params)
+      (ok (str "创建成功: " (user-service/create-user! user-service params))))
     (catch Exception e
       (fail e))))
 
