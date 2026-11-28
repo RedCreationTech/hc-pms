@@ -987,58 +987,72 @@
           (throw (forbidden "您没有权限发起该流程" {:model_id (:model_id model)})))))))
 
 
+(defn- check-startable!
+  "发起前校验: 模型存在/发起权限/已部署/未挂起."
+  [^org.flowable.engine.ProcessEngine engine query-fn m starter model-id]
+  (when-not m (throw (missing "流程模型不存在" {:model_id model-id})))
+  (check-start-permission! query-fn m starter)
+  (when-not (:deployment_id m)
+    (throw (invalid-input "模型未部署，请先部署" {:model_id model-id :key (:model_key m)})))
+  (when (:suspended? (bpm/latest-definition engine (:model_key m)))
+    (throw (invalid-input "流程定义已挂起，不可发起" {:model_id model-id :key (:model_key m)}))))
+
+
+(defn- form-field-vars
+  "表单字段展开为流程变量(条件表达式可直接引用); startUserSelected 单独处理不展开."
+  [fd]
+  (into {} (keep (fn [[k v]] (when (not= (name k) "startUserSelected") [(name k) v]))) fd))
+
+
+(defn- multi-approver-vars
+  "多实例节点的审批人列表变量 approverList_<id>."
+  [tree users]
+  (into {} (map (fn [{:keys [id config]}] [(str "approverList_" id) (candidate-names config users)]))
+        (collect-multi-nodes tree)))
+
+
+(defn- start-vars
+  "启动流程的变量集合: 表单 JSON/发起人/字段展开/多实例审批人/子流程多实例/显式选人."
+  [query-fn m fd starter]
+  (let [tree (bpm-flow/bpmn->tree (:bpmn_xml m))
+        users (query-fn :list-all-users {})]
+    (cond-> (merge {"formData" (json/generate-string fd)
+                    "startUserId" (or starter "")}
+                   (form-field-vars fd)
+                   (multi-approver-vars tree users)
+                   (child-multi-vars tree fd))
+      (seq (get fd :startUserSelected))
+      (assoc "startUserSelected" (vec (get fd :startUserSelected))))))
+
+
 (defn instance-start!
   "发起流程:用模型部署的 key 启动 Flowable 实例,写入 biz_bpm_instance.
    P1:模型配置 start_user_ids/start_dept_ids 时先校验发起权限;
    子流程多实例节点(mi-enable)注入 miList_<id> 实例数量列表变量."
-  [{:keys [engine query-fn]} model-id business-key form-data starter]
-  (let [m (query-fn :bpm/find-model-by-id {:model_id model-id})
-        _ (when-not m (throw (missing "流程模型不存在" {:model_id model-id})))
-        _ (check-start-permission! query-fn m starter)
-        _ (when-not (:deployment_id m)
-            (throw (invalid-input "模型未部署，请先部署" {:model_id model-id :key (:model_key m)})))
-        _ (when (:suspended? (bpm/latest-definition engine (:model_key m)))
-            (throw (invalid-input "流程定义已挂起，不可发起" {:model_id model-id :key (:model_key m)})))
-        ;; 发起前同步组织身份 (角色/部门/岗位/部门负责人成员关系), 组织调整后无需重新部署模型
-        _ (bpm/sync-identity! engine (load-identity-data query-fn))
-        biz-key (or business-key (str "biz-" (System/currentTimeMillis)))
-        fd (or form-data {})
-        ;; 表单字段展开为流程变量(条件表达式 ${days > 3} 可直接引用),formData 保留完整 JSON
-        field-vars (into {}
-                         (keep (fn [[k v]]
-                                 (when (not= (name k) "startUserSelected")
-                                   [(name k) v])))
-                         fd)
-        users (query-fn :list-all-users {})
-        tree (bpm-flow/bpmn->tree (:bpmn_xml m))
-        multi-vars (into {}
-                         (map (fn [{:keys [id config]}]
-                                [(str "approverList_" id) (candidate-names config users)]))
-                         (collect-multi-nodes tree))
-        child-mi-vars (child-multi-vars tree fd)
-        started (bpm/start! engine (:model_key m) biz-key
-                            (cond-> (merge {"formData" (json/generate-string fd)
-                                            "startUserId" (or starter "")}
-                                           field-vars multi-vars child-mi-vars)
-                              (seq (get fd :startUserSelected))
-                              (assoc "startUserSelected" (vec (get fd :startUserSelected)))))
-        pid (:process-instance-id started)
-        bill-code (gen-bill-code query-fn m)
-        inst-name (render-instance-name m fd starter)]
-    (query-fn :bpm/insert-instance
-              {:process_instance_id pid :model_id model-id :model_key (:model_key m)
-               :business_key biz-key
-               :form_data_json (json/generate-string (or form-data {}))
-               :starter_id (or starter "") :status "1"
-               :name inst-name :bill_code bill-code
-               :current_task (->> (bpm/active-tasks-of engine pid)
-                                  (map :name)
-                                  (remove nil?)
-                                  (str/join "、"))})
-    ;; Phase 4 Webhook:流程发起钩子
-    (fire-webhooks! "process_start" {:engine engine :query-fn query-fn}
-                    {:process-instance-id pid})
-    {:process-instance-id pid :business-key biz-key :bill-code bill-code :name inst-name}))
+  [{:keys [engine query-fn] :as svc} model-id business-key form-data starter]
+  (let [m (query-fn :bpm/find-model-by-id {:model_id model-id})]
+    (check-startable! engine query-fn m starter model-id)
+    ;; 发起前同步组织身份 (角色/部门/岗位/部门负责人成员关系), 组织调整后无需重新部署模型
+    (bpm/sync-identity! engine (load-identity-data query-fn))
+    (let [biz-key (or business-key (str "biz-" (System/currentTimeMillis)))
+          fd (or form-data {})
+          started (bpm/start! engine (:model_key m) biz-key (start-vars query-fn m fd starter))
+          pid (:process-instance-id started)
+          bill-code (gen-bill-code query-fn m)
+          inst-name (render-instance-name m fd starter)]
+      (query-fn :bpm/insert-instance
+                {:process_instance_id pid :model_id model-id :model_key (:model_key m)
+                 :business_key biz-key
+                 :form_data_json (json/generate-string (or form-data {}))
+                 :starter_id (or starter "") :status "1"
+                 :name inst-name :bill_code bill-code
+                 :current_task (->> (bpm/active-tasks-of engine pid)
+                                    (map :name)
+                                    (remove nil?)
+                                    (str/join "、"))})
+      ;; Phase 4 Webhook:流程发起钩子
+      (fire-webhooks! "process_start" svc {:process-instance-id pid})
+      {:process-instance-id pid :business-key biz-key :bill-code bill-code :name inst-name})))
 
 
 (defn instance-list
