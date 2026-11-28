@@ -42,27 +42,31 @@
     0))
 
 
+(def ^:private title-patterns
+  "URI 片段 → 模块标题, 按顺序取第一条命中."
+  [[#"/system/user" "用户管理"]
+   [#"/system/role" "角色管理"]
+   [#"/system/menu" "菜单管理"]
+   [#"/system/dept" "部门管理"]
+   [#"/system/post" "岗位管理"]
+   [#"/system/dict" "字典管理"]
+   [#"/system/config" "参数管理"]
+   [#"/system/notice" "通知公告"]
+   [#"/system/profile" "个人信息"]
+   [#"/system/online" "在线用户"]
+   [#"/system/job" "定时任务"]
+   [#"/system/oper-log" "操作日志"]
+   [#"/system/login-log" "登录日志"]
+   [#"/auth/login" "登录"]
+   [#"/auth/logout" "退出"]
+   [#"/auth/getInfo" "获取用户信息"]])
+
+
 (defn- infer-title
-  "根据 URI 提取中文模块标题."
+  "根据 URI 提取中文模块标题; 未命中时回退为 URI 前两段路径."
   [uri]
-  (cond
-    (re-find #"/system/user" uri)        "用户管理"
-    (re-find #"/system/role" uri)        "角色管理"
-    (re-find #"/system/menu" uri)        "菜单管理"
-    (re-find #"/system/dept" uri)        "部门管理"
-    (re-find #"/system/post" uri)        "岗位管理"
-    (re-find #"/system/dict" uri)        "字典管理"
-    (re-find #"/system/config" uri)      "参数管理"
-    (re-find #"/system/notice" uri)      "通知公告"
-    (re-find #"/system/profile" uri)     "个人信息"
-    (re-find #"/system/online" uri)      "在线用户"
-    (re-find #"/system/job" uri)         "定时任务"
-    (re-find #"/system/oper-log" uri)    "操作日志"
-    (re-find #"/system/login-log" uri)   "登录日志"
-    (re-find #"/auth/login" uri)         "登录"
-    (re-find #"/auth/logout" uri)        "退出"
-    (re-find #"/auth/getInfo" uri)       "获取用户信息"
-    :else (str (re-find #"/[^/]+/[^/]+" uri) "")))
+  (or (some (fn [[re t]] (when (re-find re uri) t)) title-patterns)
+      (str (re-find #"/[^/]+/[^/]+" uri) "")))
 
 
 (defn- format-params
