@@ -32,6 +32,21 @@
           seen)))))
 
 
+(defn- custom-scope
+  "自定义数据权限: 角色自定义部门 + 本部门(scope 3) + 本部门及下级(scope 4),
+   scope 5 时仅本人."
+  [query-fn scopes roles dept-id user-id]
+  (let [depts (when (contains? scopes "4") (query-fn :list-all-depts {}))
+        custom-role-ids (vec (keep #(when (= "2" (str (:data_scope %))) (->long (:role_id %))) roles))
+        custom (when (seq custom-role-ids)
+                 (map #(->long (:dept_id %)) (query-fn :list-role-depts-for-roles {:role_ids custom-role-ids})))]
+    {:all? false
+     :dept-ids (cond-> (set (remove nil? custom))
+                 (and dept-id (contains? scopes "3")) (conj dept-id)
+                 (and dept-id (contains? scopes "4")) (into (descendant-ids depts dept-id)))
+     :user-id (when (contains? scopes "5") user-id)}))
+
+
 (defn scope-of
   "计算实时身份 (authz/load-actor 的结果) 的数据范围."
   [query-fn actor]
@@ -44,16 +59,7 @@
       (:admin? actor) {:all? true}
       (empty? roles) {:all? false :dept-ids #{} :user-id user-id}
       (contains? scopes "1") {:all? true}
-      :else
-      (let [depts (when (contains? scopes "4") (query-fn :list-all-depts {}))
-            custom-role-ids (vec (keep #(when (= "2" (str (:data_scope %))) (->long (:role_id %))) roles))
-            custom (when (seq custom-role-ids)
-                     (map #(->long (:dept_id %)) (query-fn :list-role-depts-for-roles {:role_ids custom-role-ids})))]
-        {:all? false
-         :dept-ids (cond-> (set (remove nil? custom))
-                     (and dept-id (contains? scopes "3")) (conj dept-id)
-                     (and dept-id (contains? scopes "4")) (into (descendant-ids depts dept-id)))
-         :user-id (when (contains? scopes "5") user-id)}))))
+      :else (custom-scope query-fn scopes roles dept-id user-id))))
 
 
 (defn user-visible?
