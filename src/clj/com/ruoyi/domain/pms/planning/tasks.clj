@@ -80,18 +80,30 @@
    :source_type (:source_type body) :source_id (:source_id body)})
 
 
+(defn- task-duration
+  "工期缺省: 可执行任务默认 1 天, 汇总与里程碑默认 0 天."
+  [type body]
+  (or (:duration_days body) (if (= type "task") 1 0)))
+
+
+(defn- check-task-shape!
+  "任务类型/工期/开始日期与 WBS 编号唯一性校验."
+  [existing task-id type duration start]
+  (when-not (contains? #{"summary" "task" "milestone"} type) (rules/fail! 400 "无效任务类型"))
+  (task-duration-gate! type duration)
+  (when-not start (rules/fail! 400 "请填写任务或项目开始日期"))
+  (when (and existing (not= task-id (:task_id existing))) (rules/fail! 409 "WBS编号已存在")))
+
+
 (defn- task-input!
   "校验任务设计,必填开始日期,成员负责人和工期."
   [q project task-id body]
   (let [type (or (:task_type body) "task")
-        duration (if (= type "task") (or (:duration_days body) 1) (or (:duration_days body) 0))
+        duration (task-duration type body)
         code (rules/text! (:wbs_code body) "WBS编号" 64 true)
         existing (q :planning/task-code {:project_id (:project_id project) :wbs_code code})
         start (rules/date! (or (:start_date body) (:start_date project)) "任务开始日期")]
-    (when-not (contains? #{"summary" "task" "milestone"} type) (rules/fail! 400 "无效任务类型"))
-    (task-duration-gate! type duration)
-    (when-not start (rules/fail! 400 "请填写任务或项目开始日期"))
-    (when (and existing (not= task-id (:task_id existing))) (rules/fail! 409 "WBS编号已存在"))
+    (check-task-shape! existing task-id type duration start)
     (parent! q project task-id (:parent_id body))
     (task-row q project task-id body code start type duration)))
 
