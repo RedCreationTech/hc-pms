@@ -268,45 +268,34 @@
                (concat acc (leader-of-dept users depts did)))))))
 
 
+(defn- selected-users-of
+  "按流程变量名取发起人/审批人显式选人结果, 空则 nil."
+  [task users var]
+  (let [v (some-> (.getVariable task var) seq)]
+    (when (seq v) (selected-names users v))))
+
+
 (defn- resolve-candidate-users
   "按候选策略解析用户名列表(审批/办理节点 create 与抄送节点共用的策略解析器).
    返回 nil 表示解析不到候选(调用方决定为空策略/兼容回退)."
   [engine query-fn ^org.flowable.task.service.delegate.DelegateTask task strategy param node-config users depts]
-  (let [start-user (some-> (.getVariable task "startUserId") str)]
-    (case strategy
-      "INITIATOR_SELF"
-      (when (seq start-user) [start-user])
-
-      "USER_GROUP"
-      (resolve-user-group query-fn param users)
-
-      "FORM_USER"
-      (resolve-form-user task param users)
-
-      "FORM_DEPT_LEADER"
-      (let [f (:form-dept-field param)]
-        (leader-of-dept users depts (when f (.getVariable task (name f)))))
-
-      "EXPRESSION"
-      (resolve-expression engine query-fn task node-config)
-
-      "START_USER_DEPT_LEADER"
-      (when-let [did (start-user-dept-id users start-user)]
-        (leader-of-dept users depts did))
-
-      "MULTI_LEVEL_DEPT_LEADER"
-      (when-let [did (start-user-dept-id users start-user)]
-        (multi-level-leaders users depts did))
-
-      "START_USER_SELECT"
-      (let [v (some-> (.getVariable task "startUserSelected") seq)]
-        (when (seq v) (selected-names users v)))
-
-      "APPROVE_USER_SELECT"
-      (let [v (some-> (.getVariable task "approveUserSelected") seq)]
-        (when (seq v) (selected-names users v)))
-
-      nil)))
+  (let [start-user (some-> (.getVariable task "startUserId") str)
+        start-dept #(when-let [did (start-user-dept-id users start-user)]
+                      (leader-of-dept users depts did))
+        strategies
+        {"INITIATOR_SELF" #(when (seq start-user) [start-user])
+         "USER_GROUP" #(resolve-user-group query-fn param users)
+         "FORM_USER" #(resolve-form-user task param users)
+         "FORM_DEPT_LEADER" #(let [f (:form-dept-field param)]
+                               (leader-of-dept users depts (when f (.getVariable task (name f)))))
+         "EXPRESSION" #(resolve-expression engine query-fn task node-config)
+         "START_USER_DEPT_LEADER" start-dept
+         "MULTI_LEVEL_DEPT_LEADER" #(when-let [did (start-user-dept-id users start-user)]
+                                      (multi-level-leaders users depts did))
+         "START_USER_SELECT" #(selected-users-of task users "startUserSelected")
+         "APPROVE_USER_SELECT" #(selected-users-of task users "approveUserSelected")}]
+    (when-let [resolve (get strategies strategy)]
+      (resolve))))
 
 
 ;; ── Phase 3 自动去重(模型级 auto_approval_type)────────────────────────
