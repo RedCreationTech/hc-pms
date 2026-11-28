@@ -550,6 +550,63 @@
     {:element element :timeout timeout-el}))
 
 
+(defn- emit-children
+  "按原展开次序先出线后递归: 分支节点出条件线/默认线; 路由节点先写规则线再递归子节点;
+   普通节点只递归子节点."
+  [emit el-id branch? router? cond-flows default-cid config child-node add-flow!]
+  (if branch?
+    (run! add-flow! (branch-flow-specs el-id cond-flows default-cid))
+    (do
+      (when router?
+        (run! add-flow! (router-flow-specs el-id config)))
+      (when child-node (emit child-node el-id)))))
+
+
+(defn- emit-node
+  "把一棵节点树展开为元素 XML 与出线: 先递归子节点拿到网关 default 目标 id, 再写本体."
+  [node parent-id {:keys [parts flows gw-counter users groups emit]}]
+  (let [{:keys [id type child-node condition-nodes config]} node
+        router? (= type "ROUTER_BRANCH_NODE")
+        tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
+        el-id (element-id id type gw-counter)
+        branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
+        cand (config->candidate-attrs config users groups)
+        ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
+        cond-flows (when branch?
+                     (mapv (fn [cn]
+                             (let [cid (emit (:child-node cn) nil)]
+                               {:src el-id :tgt cid :cond? true
+                                :expr (or (:expression cn) "${approved == true}")}))
+                           condition-nodes))
+        default-cid (when (and branch? child-node) (emit child-node nil))
+        multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
+        {:keys [element timeout]} (element-xml tag el-id node cand multi-el router? default-cid)]
+    (swap! parts conj element)
+    (when timeout (swap! parts conj timeout))
+    (when parent-id
+      (swap! flows conj {:src parent-id :tgt el-id :cond? false}))
+    (emit-children emit el-id branch? router? cond-flows default-cid config child-node
+                   #(swap! flows conj %))
+    el-id))
+
+
+(defn- bpmn-envelope
+  "把已展开的元素与出线包成可部署的 BPMN XML; model-key 作为 process id."
+  [model-key parts flows]
+  (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+       "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
+       " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+       " xmlns:flowable=\"http://flowable.org/bpmn\""
+       " xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\""
+       " xmlns:dc=\"http://www.omg.org/spec/DD/20100524/DC\""
+       " xmlns:di=\"http://www.omg.org/spec/DD/20100524/DI\""
+       " id=\"def\" targetNamespace=\"http://bpmn.io/schema/bpmn\">"
+       "<process id=\"" (escape-xml (or model-key "p")) "\" isExecutable=\"true\">"
+       (apply str parts)
+       (apply str (map sequence-flow-xml flows))
+       "</process></definitions>"))
+
+
 (defn tree->bpmn
   "流程节点树 → BPMN XML 字符串.
    model-key 作为 BPMN process id,保证部署后流程定义 key 与模型 key 一致.
@@ -560,54 +617,8 @@
   ([root model-key users groups]
    (let [parts (atom [])
          flows (atom [])
-gw-counter (atom 0)
-          emit (fn emit
-                 [node parent-id]
-                 (let [{:keys [id type child-node condition-nodes config]} node
-                       router? (= type "ROUTER_BRANCH_NODE")
-                       tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
-                       el-id (element-id id type gw-counter)
-                       branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
-                       cand (config->candidate-attrs config users groups)
-                       ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
-                       cond-flows (when branch?
-                                    (mapv (fn [cn]
-                                            (let [cid (emit (:child-node cn) nil)]
-                                              {:src el-id :tgt cid :cond? true
-                                               :expr (or (:expression cn) "${approved == true}")}))
-                                          condition-nodes))
-                       default-cid (when (and branch? child-node)
-                                     (emit child-node nil))
-                       multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
-                       {:keys [element timeout]} (element-xml tag el-id node cand multi-el router? default-cid)]
-                   (swap! parts conj element)
-                   (when timeout (swap! parts conj timeout))
-                   (when parent-id
-                     (swap! flows conj {:src parent-id :tgt el-id :cond? false}))
-                   (if branch?
-                     (doseq [f (branch-flow-specs el-id cond-flows default-cid)]
-                       (swap! flows conj f))
-                     (do
-                       ;; 路由分支:每组 目标节点+条件规则 → 一条条件出线(目标是树中已有节点,
-                       ;; 不再重复生成元素);默认走 child-node 的无线条件出线
-                       (when router?
-                         (doseq [f (router-flow-specs el-id config)]
-                           (swap! flows conj f)))
-                       (when child-node
-                         (emit child-node el-id))))
-                   el-id))
-          envelope (fn []
-                     (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-                          "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\""
-                          " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
-                          " xmlns:flowable=\"http://flowable.org/bpmn\""
-                          " xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\""
-                          " xmlns:dc=\"http://www.omg.org/spec/DD/20100524/DC\""
-                          " xmlns:di=\"http://www.omg.org/spec/DD/20100524/DI\""
-                          " id=\"def\" targetNamespace=\"http://bpmn.io/schema/bpmn\">"
-                          "<process id=\"" (escape-xml (or model-key "p")) "\" isExecutable=\"true\">"
-                          (apply str @parts)
-                          (apply str (map sequence-flow-xml @flows))
-                          "</process></definitions>"))]
-      (emit root nil)
-      (envelope))))
+         gw-counter (atom 0)
+         ctx {:parts parts :flows flows :gw-counter gw-counter :users users :groups groups}
+         emit (fn emit [node parent-id] (emit-node node parent-id (assoc ctx :emit emit)))]
+     (emit root nil)
+     (bpmn-envelope model-key @parts @flows))))
