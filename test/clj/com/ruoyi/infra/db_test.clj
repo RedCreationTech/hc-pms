@@ -201,6 +201,28 @@
           (is (fn? (second @set-dyn))))))))
 
 
+(deftest swap-db-closes-new-pool-when-migration-fails
+  "迁移失败时新连接池必须关闭, 且不换代理不重绑 query-fn.
+   否则每次失败的切换都泄漏一个连接池, 反复重试会耗尽数据库连接."
+  (let [closed (atom [])
+        pooled (atom nil)
+        swapped (atom false)
+        rebound (atom false)]
+    (with-redefs [ds/swappable? (constantly true)
+                  db/make-hikari-datasource
+                  (fn [& _] (let [p (reify java.io.Closeable (close [_] (swap! closed conj :new-pool)))]
+                              (reset! pooled p) p))
+                  db/run-migrations! (fn [& _] (throw (ex-info "migration boom" {})))
+                  ds/swap-delegate! (fn [_ _] (reset! swapped true) nil)
+                  resolve (fn [_] (fn [& _] (reset! rebound true)))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"migration boom"
+                            (db/swap-db! {:db.sql/connection {:proxy true}} "jdbc:sqlite:new.db")))
+      (is (some? @pooled) "应先建新池再迁移")
+      (is (= [:new-pool] @closed) "迁移失败后必须关闭新池")
+      (is (false? @swapped) "未成功迁移不得换代理")
+      (is (false? @rebound) "未成功迁移不得重绑 query-fn"))))
+
+
 (deftest make-hikari-datasource-test
   (testing "sqlite 连接池固定为 1 连接"
     (let [ds (db/make-hikari-datasource "jdbc:sqlite::memory:" {:pool-size 10})]

@@ -247,7 +247,15 @@
           migration-dir (or migration-dir (default-migration-dir jdbc-url))]
       ;; 运行迁移
       (log/info "[swap-db!] 运行迁移 (" migration-dir ")...")
-      (run-migrations! new-ds migration-dir)
+      (try
+        (run-migrations! new-ds migration-dir)
+        (catch Throwable e
+          ;; 迁移失败则新池无人使用, 必须关闭, 否则每次失败都泄漏一个连接池
+          (log/warn e "[swap-db!] 迁移失败, 关闭新连接池")
+          (try (.close ^java.io.Closeable new-ds)
+               (catch Exception close-error
+                 (log/warn "关闭新连接池时出错:" (.getMessage close-error))))
+          (throw e)))
       ;; 替换底层 DataSource
       (let [old-ds (ds/swap-delegate! conn new-ds)]
         (log/info "[swap-db!] 连接池已替换，关闭旧连接池...")
