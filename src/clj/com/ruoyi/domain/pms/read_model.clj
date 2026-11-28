@@ -125,3 +125,10 @@
   "status 已闭环(已关闭或已转真实任务)时返回 true, 其余(含 nil)返回 false. 统一原 earned_value/collaboration 各处内联的 (contains? #{\"closed\" \"converted\"} status) 惯用法; 其他状态集(discarded 等三/四元集)形状不同不并入."
   [status]
   (contains? action-done-statuses status))
+
+
+(defn lowest-bucket
+  "把非负数值 v 按升序门槛 floors ([[floor-keyword floor ...] ...]) 落入最低满足档并返回档关键字, v 低于全部门槛时返回其余档 else-kw. 未量化(nil)由调用方先行判定, 不在此处. 统一 governance 变更影响两维数值分档的 cond 阶梯 (>= v floor) 惯用法."
+  [v floors else-kw]
+  (or (some (fn [[kw floor]] (when (>= v floor) kw)) floors)
+      else-kw))
