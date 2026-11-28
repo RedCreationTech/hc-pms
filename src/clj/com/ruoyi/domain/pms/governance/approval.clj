@@ -149,23 +149,45 @@
      :escalation_reason (str "变更量化影响达到高影响阈值 (工期 >= " high-impact-schedule-days " 天或成本 >= 100000.00), 须由变更控制独立审批人在批准前确认升级处置.")}))
 
 
+(def ^:private charter-content
+  "章程内容: 必备字段 + 可选字段集(校验白名单) + 逐项校验后合并的附加校验器."
+  {:fields charter-fields
+   :allowed (into (into charter-fields charter-budget-fields)
+                  (into charter-pm-fields charter-scope-fields))
+   :extras (fn [q body]
+             (merge (charter-budget! body)
+                    (charter-pm! q body)
+                    (charter-scope! body)))})
+
+
+(def ^:private change-content
+  "变更内容: 必备字段 + 可选字段集(校验白名单) + 逐项校验后合并的附加校验器."
+  {:fields change-fields
+   :allowed (into (into change-fields change-impact-fields) change-type-fields)
+   :extras (fn [_ body] (merge (change-impact! body) (change-type! body)))})
+
+
+(def ^:private content-kinds
+  "kind → 内容规格."
+  {"charter" charter-content "change" change-content})
+
+
+(defn- base-texts
+  "必填文本字段: 逐字段校验后成 map; sponsor_id 另行按用户 id 校验, 不在文本列."
+  [body fields]
+  (into {} (for [field (remove #{:sponsor_id} fields)]
+             [field (s/text! body field (if (= field :title) 200 4000))])))
+
+
 (defn content!
   "分别校验章程和变更内容,拒绝任意JSON字段."
   [q kind body]
-  (let [fields (if (= kind "charter") charter-fields change-fields)
-        allowed (if (= kind "charter")
-                  (into (into charter-fields charter-budget-fields)
-                        (into charter-pm-fields charter-scope-fields))
-                  (into (into change-fields change-impact-fields) change-type-fields))]
+  (let [{:keys [fields allowed extras]} (get content-kinds kind)]
     (s/input! body allowed)
-    (cond-> (into {} (for [field (remove #{:sponsor_id} fields)]
-                       [field (s/text! body field (if (= field :title) 200 4000))]))
+    (cond-> (base-texts body fields)
       (= kind "charter") (assoc :sponsor_id (s/user! q (:sponsor_id body)))
-      (= kind "charter") (merge (charter-budget! body))
-      (= kind "charter") (merge (charter-pm! q body))
-      (= kind "charter") (merge (charter-scope! body))
-      (= kind "change") (merge (change-impact! body))
-      (= kind "change") (merge (change-type! body)))))
+      (= kind "charter") (merge (extras q body))
+      (= kind "change") (merge (extras q body)))))
 
 
 (defn create!
