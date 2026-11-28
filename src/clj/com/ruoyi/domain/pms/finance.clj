@@ -138,6 +138,39 @@
       (.longValueExact)))
 
 
+(defn- margin-row
+  "单一口径(概算/预算/核算/决算)的毛利派生行. 缺该口径时 present=false.
+   税率只在与该版本币种口径一致时适用, 不一致则不猜税率."
+  [kind v tax-file]
+  (if-not v
+    {:kind kind :present false}
+    (let [rev (long (:revenue_minor v))
+          cost (long (:total_minor v))
+          margin (- rev cost)
+          computable (pos? rev)
+          same-tax (and tax-file (or (nil? (:currency v)) (= (:currency v) (:base_currency tax-file))))
+          taxable (and computable same-tax)
+          vat-minor (when taxable (taxable-minor rev (:vat_rate tax-file)))
+          net-rate-minor (when taxable (taxable-minor rev (:net_rate tax-file)))
+          net-minor (when taxable (- (- rev vat-minor) net-rate-minor))]
+      {:kind kind
+       :present true
+       :version_no (:version_no v)
+       :period (:period v)
+       :currency (:currency v)
+       :name (:name v)
+       :revenue (:revenue v)
+       :cost (:total v)
+       :margin (:margin v)
+       :computable computable
+       :margin-pct (when computable (rm/pct rev margin))
+       :taxable (boolean taxable)
+       :vat_rate (when taxable (:vat_rate tax-file))
+       :tax_amount (when taxable (money/money vat-minor))
+       :net_margin (when taxable (money/money net-minor))
+       :net_margin_pct (when (and taxable (pos? rev)) (rm/pct rev net-minor))})))
+
+
 (defn margin-summary
   "F08 成本毛利看板只读派生: 概算-预算-核算-决算各口径取最新已批准版本, 给出收入/成本/毛利金额与毛利率(百分比), 零或负收入标注不可算(computable=false); 只读派生, 不落库不投递, 不构成门控. 键名不带尾随问号. 传入税率为已发布税率表内容时再派生税额与税后净利 (taxable 为 false 的口径不给净利)."
   ([versions] (margin-summary versions nil))
@@ -145,40 +178,13 @@
    (let [approved (filterv #(= "approved" (:status %)) versions)
          latest (into {} (for [kind ["estimate" "budget" "actual" "settlement"]]
                            [kind (->> approved (filter #(= kind (:kind %))) (sort-by :version_no >) first)]))
-         one (fn [kind]
-               (if-let [v (get latest kind)]
-                 (let [rev (long (:revenue_minor v))
-                       cost (long (:total_minor v))
-                       margin (- rev cost)
-                       computable (pos? rev)
-                       ;; 税率只在与该版本币种口径一致时适用, 不一致则不猜税率.
-                       same-tax (and tax-file (or (nil? (:currency v)) (= (:currency v) (:base_currency tax-file))))
-                       taxable (and computable same-tax)
-                       vat-minor (when taxable (taxable-minor rev (:vat_rate tax-file)))
-                       net-rate-minor (when taxable (taxable-minor rev (:net_rate tax-file)))
-                       net-minor (when taxable (- (- rev vat-minor) net-rate-minor))]
-                   {:kind kind
-                    :present true
-                    :version_no (:version_no v)
-                    :period (:period v)
-                    :currency (:currency v)
-                    :name (:name v)
-                    :revenue (:revenue v)
-                    :cost (:total v)
-                    :margin (:margin v)
-                    :computable computable
-                    :margin-pct (when computable (rm/pct rev margin))
-                    :taxable (boolean taxable)
-                    :vat_rate (when taxable (:vat_rate tax-file))
-                    :tax_amount (when taxable (money/money vat-minor))
-                    :net_margin (when taxable (money/money net-minor))
-                    :net_margin_pct (when (and taxable (pos? rev)) (rm/pct rev net-minor))})
-                 {:kind kind :present false}))]
+         rows (mapv #(margin-row % (get latest %) tax-file)
+                    ["estimate" "budget" "actual" "settlement"])]
      {:available (boolean (seq approved))
       :comparable (<= (count (distinct (remove nil? (map :currency (vals latest))))) 1)
       :tax (when tax-file (select-keys tax-file [:code :base_currency :vat_rate :net_rate]))
-      :taxable (boolean (some :taxable (map one ["estimate" "budget" "actual" "settlement"])))
-      :by-kind (mapv one ["estimate" "budget" "actual" "settlement"])})))
+      :taxable (boolean (some :taxable rows))
+      :by-kind rows})))
 
 
 (defn attach-forecast
