@@ -495,13 +495,14 @@
 (defn- node-body
   "元素体(无体返回 nil): 路由/触发器/子流程各自结构, 人工节点带 nodeConfig 与多实例元素."
   [node el-id router? multi-el]
-  (let [{:keys [type config]} node]
+  (let [{:keys [type config]} node
+        body-of {"TRIGGER_NODE" #(when (seq config) (node-config-ext config))
+                 "CHILD_PROCESS_NODE" #(child-process-body el-id config)
+                 "DELAY_TIMER_NODE" #(delay-timer-body config)}]
     (cond
       (and router? (seq config)) (node-config-ext (select-keys config [:groups]))
-      (and (= type "TRIGGER_NODE") (seq config)) (node-config-ext config)
-      (= type "CHILD_PROCESS_NODE") (child-process-body el-id config)
+      (contains? body-of type) ((get body-of type))
       (and (contains? task-node-types type) (seq (out-config node))) (task-node-body node multi-el)
-      (= type "DELAY_TIMER_NODE") (delay-timer-body config)
       :else nil)))
 
 
