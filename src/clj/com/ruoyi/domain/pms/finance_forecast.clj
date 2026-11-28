@@ -101,25 +101,44 @@
     (if (and fx cross?) (convert-minor actual-minor (:rate fx)) actual-minor)))
 
 
-(defn- inputs-of
-  "取预算/实际/承诺三项并把实际折算到预算币种, 再派生 EAC 各分量.
+(defn- minor-total
+  "取行内金额总分的 long 值; 无行或金额为空时 nil."
+  [row amount-key]
+  (when-let [t (and row (get row amount-key))]
+    (long t)))
+
+
+(defn- currency-status
+  "按预算/实际与汇率判定币种口径: 跨币种、已折算、错配与可比.
    预算缺失时不算币种不一致: 那是不可比而非错配, 否则界面会误报 ( / CNY)."
+  [bac actual-minor budget-currency actual-currency fx]
+  (let [cross? (boolean (and actual-minor budget-currency actual-currency
+                             (not (same-currency? budget-currency actual-currency))))
+        converted? (boolean (and fx cross?))
+        mismatch? (boolean (and bac actual-minor (not converted?) cross?))
+        comparable? (boolean (and bac (pos? bac) (or (not mismatch?) converted?)))]
+    {:cross? cross? :converted? converted? :mismatch? mismatch? :comparable? comparable?}))
+
+
+(defn- inputs-of
+  "取预算/实际/承诺三项并把实际折算到预算币种, 再派生 EAC 各分量."
   [q project-id baseline today]
   (let [budget (q :finance/latest-approved-total {:project_id project-id :kind baseline})
         actual (q :finance/latest-approved-total {:project_id project-id :kind "actual"})
-        committed (long (or (:committed_minor (q :finance/commitment-consumed {:project_id project-id})) 0))
-        bac (when-let [t (:total_minor budget)] (long t))
-        actual-minor (when-let [t (:total_minor actual)] (long t))
+        committed (or (minor-total (q :finance/commitment-consumed {:project_id project-id})
+                                   :committed_minor)
+                      0)
+        bac (minor-total budget :total_minor)
+        actual-minor (minor-total actual :total_minor)
         budget-currency (:currency budget)
         actual-currency (:currency actual)
-        cross? (boolean (and actual-minor budget-currency actual-currency
-                             (not (same-currency? budget-currency actual-currency))))
         date (str (or today (LocalDate/now)))
+        ;; 先判跨币种再查汇率: 非跨币种不必查表
+        {cross? :cross?} (currency-status bac actual-minor budget-currency actual-currency nil)
         fx (resolve-fx q cross? actual-currency budget-currency date)
         ac (convert-actual actual-minor fx cross?)
-        converted? (boolean (and fx cross?))
-        mismatch? (boolean (and bac actual (not converted?) cross?))
-        comparable? (boolean (and bac (pos? bac) (or (not mismatch?) converted?)))
+        {:keys [converted? mismatch? comparable?]}
+        (currency-status bac actual-minor budget-currency actual-currency fx)
         {:keys [etc eac used used-pct remaining-pct over?]}
         (eac-parts bac ac committed comparable?)]
     {:bac bac :ac ac :actual-minor actual-minor :committed committed
