@@ -84,6 +84,23 @@
     {:etc nil :eac nil :used nil :used-pct nil :remaining-pct nil :over? false}))
 
 
+(defn- resolve-fx
+  "跨币种时查已发布汇率表解析实际币种 → 预算币种汇率; 非跨币种或查不到返回 nil."
+  [q cross? actual-currency budget-currency date]
+  (when cross?
+    (when-let [table (first (config/published q "exchange-rate"))]
+      (when-let [resolved (resolve-rate (:rates table) actual-currency budget-currency
+                                        date (:base_currency table))]
+        (assoc resolved :date date)))))
+
+
+(defn- convert-actual
+  "实际成本折算: 跨币种且拿到汇率则换算, 否则保持原值."
+  [actual-minor fx cross?]
+  (when actual-minor
+    (if (and fx cross?) (convert-minor actual-minor (:rate fx)) actual-minor)))
+
+
 (defn- inputs-of
   "取预算/实际/承诺三项并把实际折算到预算币种, 再派生 EAC 各分量.
    预算缺失时不算币种不一致: 那是不可比而非错配, 否则界面会误报 ( / CNY)."
@@ -98,13 +115,8 @@
         cross? (boolean (and actual-minor budget-currency actual-currency
                              (not (same-currency? budget-currency actual-currency))))
         date (str (or today (LocalDate/now)))
-        fx (when cross?
-             (when-let [table (first (config/published q "exchange-rate"))]
-               (when-let [resolved (resolve-rate (:rates table) actual-currency budget-currency
-                                                 date (:base_currency table))]
-                 (assoc resolved :date date))))
-        ac (when actual-minor
-             (if (and fx cross?) (convert-minor actual-minor (:rate fx)) actual-minor))
+        fx (resolve-fx q cross? actual-currency budget-currency date)
+        ac (convert-actual actual-minor fx cross?)
         converted? (boolean (and fx cross?))
         mismatch? (boolean (and bac actual (not converted?) cross?))
         comparable? (boolean (and bac (pos? bac) (or (not mismatch?) converted?)))
