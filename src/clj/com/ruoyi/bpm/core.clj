@@ -1098,7 +1098,7 @@
         target (boundary-target execution be)]
     (case action
       "REMINDER"
-      (log/info "[bpm-timeout] 流程" (:pid target) "节点" (:attached-id target) "超时未处理，提醒相关办理人")
+      (log/info "[bpm-timeout] 流程" (:pid target) "节点" (:attached-id target) "超时未处理, 提醒相关办理人")
       ("AUTO_PASS" "AUTO_REJECT") (auto-complete-on-timeout! engine target (str action))
       (log/warn "[bpm-timeout] 未知超时动作:" action))))
 
