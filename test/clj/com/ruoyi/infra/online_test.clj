@@ -69,6 +69,27 @@
       (is (= "10.0.0.1" (:ipaddr params))))))
 
 
+(deftest register-swallows-failures-and-ignores-bad-tokens
+  (testing "无效令牌不登记任何在线会话"
+    (let [[q calls] (make-mock-query-fn)]
+      (online/set-query-fn! q)
+      (online/register! "not-a-token" "admin" "10.0.0.1")
+      (is (empty? (calls-of calls :create-online-user!))
+          "解析失败的令牌不得写入在线表")))
+  (testing "写在线表失败只记日志, 不抛出"
+    (let [calls (atom [])
+          q (fn [name _]
+              (swap! calls conj name)
+              (if (= :create-online-user! name)
+                (throw (java.sql.SQLException. "online table is down"))
+                1))]
+      (online/set-query-fn! q)
+      (let [token (security/generate-token 1 "admin" [1])]
+        ;; 登录主流程不能因为在线登记失败而失败
+        (is (nil? (online/register! token "admin" "10.0.0.1")))
+        (is (some #{:create-online-user!} @calls) "确实尝试过写入")))))
+
+
 (deftest logout-and-force-logout-revoke-persistently
   (let [[q calls store] (make-mock-query-fn)
         token (security/generate-token 1 "admin" [1])
