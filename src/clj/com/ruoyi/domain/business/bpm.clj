@@ -697,24 +697,27 @@
     key))
 
 
+(def ^:private model-static-defaults
+  "新模型的静态默认值(未传时套用); 动态默认(name/bpmn/create_by)另行处理."
+  {:category_id 0 :version 1
+   :form_type "0" :form_id 0
+   :form_custom_create_path "" :form_custom_view_path ""
+   :status "1" :icon "" :order_num 0
+   :auto_approval_type "NONE" :print_template_enable "0"
+   :allow_cancel "1" :allow_withdraw "1" :remark ""})
+
+
 (defn- model-defaults
-  "新模型的基础字段: 未传时补默认值(BPMN 缺省用骨架, 版本从 1 起, 开关默认 '1')."
+  "新模型的基础字段: 静态默认值套 params, 再补动态默认(name 取 key, bpmn 取骨架, create_by).
+   version 恒为 1(新模型从 1 起), 不接受请求覆盖."
   [params key user]
-  {:model_key key :model_name (or (:model_name params) key)
-   :category_id (or (:category_id params) 0) :version 1
-   :form_type (or (:form_type params) "0")
-   :form_id (or (:form_id params) 0)
-   :form_custom_create_path (or (:form_custom_create_path params) "")
-   :form_custom_view_path (or (:form_custom_view_path params) "")
-   :bpmn_xml (or (:bpmn_xml params) (default-model-bpmn key))
-   :status (or (:status params) "1")
-   :icon (or (:icon params) "")
-   :order_num (or (:order_num params) 0)
-   :auto_approval_type (or (:auto_approval_type params) "NONE")
-   :print_template_enable (or (:print_template_enable params) "0")
-   :allow_cancel (or (:allow_cancel params) "1")
-   :allow_withdraw (or (:allow_withdraw params) "1")
-   :create_by (or user "") :remark (or (:remark params) "")})
+  (assoc (merge (into {} (map (fn [[k d]] [k (or (get params k) d)]))
+                       (dissoc model-static-defaults :version))
+                {:model_key key
+                 :model_name (or (:model_name params) key)
+                 :bpmn_xml (or (:bpmn_xml params) (default-model-bpmn key))
+                 :create_by (or user "")})
+         :version 1))
 
 
 (def ^:private model-passthrough-keys
