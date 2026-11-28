@@ -11,12 +11,6 @@
 
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- current-user-name
   [request]
   (get-in request [:identity :user-name] ""))
@@ -38,7 +32,7 @@
   (let [job-id (parse-long (get-in request [:path-params :id]))]
     (if-let [job (query-fn :find-job-by-id {:job_id job-id})]
       (common/ok job)
-      (fail "任务不存在"))))
+      (common/fail "任务不存在"))))
 
 
 (defn- validate-job!
@@ -62,7 +56,7 @@
         (scheduler-core/schedule-job! job))
       (common/ok {:job_id id}))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn update-job
@@ -80,7 +74,7 @@
         (scheduler-core/reschedule-job! job))
       (common/ok "更新成功"))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn delete-job
@@ -93,7 +87,7 @@
         (scheduler-core/unschedule-job! job-id (:job_group job)))
       (common/ok "删除成功"))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn list-job-logs
@@ -121,7 +115,7 @@
       (query-fn :execute-job! {:job_id job-id})
       (common/ok "执行成功"))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn change-status

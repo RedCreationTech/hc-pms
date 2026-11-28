@@ -8,13 +8,6 @@
 
 
 
-(defn- fail
-  ([msg] (fail 500 msg))
-  ([code msg]
-   (-> (response/response {:code code :msg msg})
-       (response/content-type "application/json"))))
-
-
 (def wrap-err bu/wrap-err)
 
 
@@ -41,7 +34,7 @@
 (defn get-leave
   [{:keys [leave-service]} request]
   (wrap-err #(if-let [l (leave/leave-get leave-service (parse-id request))]
-               (common/ok l) (fail 404 "请假单不存在"))))
+               (common/ok l) (common/fail 404 "请假单不存在"))))
 
 
 (defn start-leave

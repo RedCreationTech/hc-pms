@@ -8,12 +8,6 @@
 
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- current-user-name
   [request]
   (get-in request [:identity :user-name] ""))
@@ -36,7 +30,7 @@
   (let [menu-id (parse-long (get-in request [:path-params :id]))]
     (if-let [menu (menu-service/find-menu-by-id menu-service menu-id)]
       (common/ok menu)
-      (fail "菜单不存在"))))
+      (common/fail "菜单不存在"))))
 
 
 (defn create-menu
@@ -45,7 +39,7 @@
     (let [params (assoc (:body-params request) :create_by (current-user-name request))
           menu-id (menu-service/create-menu! menu-service params)]
       (common/ok (str "创建成功: " menu-id)))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn update-menu
@@ -57,7 +51,7 @@
                      (assoc :update_by (current-user-name request)))]
       (menu-service/update-menu! menu-service params)
       (common/ok "更新成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn delete-menu
@@ -98,4 +92,4 @@
     (let [items (sort-params->items (:body-params request))]
       (menu-service/update-menu-order! menu-service items)
       (common/ok "排序保存成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))

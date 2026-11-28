@@ -7,12 +7,6 @@
 
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- current-user-name
   [request]
   (get-in request [:identity :user-name] ""))
@@ -37,7 +31,7 @@
   (let [post-id (parse-long (get-in request [:path-params :id]))]
     (if-let [post (post-service/find-post-by-id post-service post-id)]
       (common/ok post)
-      (fail "岗位不存在"))))
+      (common/fail "岗位不存在"))))
 
 
 (defn create-post
@@ -46,7 +40,7 @@
     (let [params (assoc (:body-params request) :create_by (current-user-name request))
           post-id (post-service/create-post! post-service params)]
       (common/ok (str "创建成功: " post-id)))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn update-post
@@ -58,7 +52,7 @@
                      (assoc :update_by (current-user-name request)))]
       (post-service/update-post! post-service params)
       (common/ok "更新成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn delete-post

@@ -6,13 +6,6 @@
 
 
 
-(defn- fail
-  "构造失败响应."
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- parse-int
   "将字符串解析为整数."
   [v]
@@ -42,7 +35,7 @@
   (let [notice-id (parse-int (get-in request [:path-params :id]))]
     (if-let [notice (query-fn :find-notice-by-id {:notice_id notice-id} {:result-set-fn first})]
       (common/ok notice)
-      (fail "通知公告不存在"))))
+      (common/fail "通知公告不存在"))))
 
 
 (defn create-notice
@@ -60,7 +53,7 @@
                   :remark      (or (:remark body) "")}]
       (query-fn :create-notice! params)
       (common/ok "创建成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn update-notice
@@ -78,7 +71,7 @@
                   :remark      (or (:remark body) "")}]
       (query-fn :update-notice! params)
       (common/ok "更新成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn delete-notice

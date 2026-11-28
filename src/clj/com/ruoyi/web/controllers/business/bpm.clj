@@ -12,14 +12,6 @@
 
 
 
-(defn- fail
-  "构造失败响应."
-  ([msg] (fail 500 msg))
-  ([code msg]
-   (-> (response/response {:code code :msg msg})
-       (response/content-type "application/json"))))
-
-
 (def wrap-err bu/wrap-err)
 
 
@@ -64,7 +56,7 @@
 (defn get-category
   [{:keys [bpm-service]} request]
   (wrap-err #(if-let [c (bpm/category-get bpm-service (parse-id request))]
-               (common/ok c) (fail 404 "分类不存在"))))
+               (common/ok c) (common/fail 404 "分类不存在"))))
 
 
 (defn create-category
@@ -93,7 +85,7 @@
 (defn get-model
   [{:keys [bpm-service]} request]
   (wrap-err #(if-let [m (bpm/model-get bpm-service (parse-id request))]
-               (common/ok m) (fail 404 "模型不存在"))))
+               (common/ok m) (common/fail 404 "模型不存在"))))
 
 
 (defn create-model
@@ -191,7 +183,7 @@
 (defn get-form
   [{:keys [bpm-service]} request]
   (wrap-err #(if-let [f (bpm/form-get bpm-service (parse-id request))]
-               (common/ok f) (fail 404 "表单不存在"))))
+               (common/ok f) (common/fail 404 "表单不存在"))))
 
 
 (defn create-form

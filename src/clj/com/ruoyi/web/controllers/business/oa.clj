@@ -8,13 +8,6 @@
 
 
 
-(defn- fail
-  ([msg] (fail 500 msg))
-  ([code msg]
-   (-> (response/response {:code code :msg msg})
-       (response/content-type "application/json"))))
-
-
 (def wrap-err bu/wrap-err)
 
 
@@ -37,7 +30,7 @@
 (defn get-calendar
   [{:keys [oa-service]} request]
   (wrap-err #(if-let [c (oa/calendar-get oa-service (parse-id request))]
-               (common/ok c) (fail 404 "日程不存在"))))
+               (common/ok c) (common/fail 404 "日程不存在"))))
 
 
 (defn create-calendar
@@ -64,7 +57,7 @@
 (defn get-meeting
   [{:keys [oa-service]} request]
   (wrap-err #(if-let [m (oa/meeting-get oa-service (parse-id request))]
-               (common/ok m) (fail 404 "会议不存在"))))
+               (common/ok m) (common/fail 404 "会议不存在"))))
 
 
 (defn create-meeting

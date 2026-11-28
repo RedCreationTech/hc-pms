@@ -8,13 +8,6 @@
 
 
 
-(defn- fail
-  ([msg] (fail 500 msg))
-  ([code msg]
-   (-> (response/response {:code code :msg msg})
-       (response/content-type "application/json"))))
-
-
 (def wrap-err bu/wrap-err)
 
 
@@ -41,7 +34,7 @@
 (defn get-reimburse
   [{:keys [reimburse-service]} request]
   (wrap-err #(if-let [r (reimburse/reimburse-get reimburse-service (parse-id request))]
-               (common/ok r) (fail 404 "报销单不存在"))))
+               (common/ok r) (common/fail 404 "报销单不存在"))))
 
 
 (defn start-reimburse

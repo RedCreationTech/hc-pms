@@ -17,12 +17,6 @@
     [ring.util.response :as response]))
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- parse-int
   [v]
   (when (and v (not (str/blank? (str v))))
@@ -125,7 +119,7 @@
            :failed failed-count
            :details results}))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn- user->csv-row
@@ -176,7 +170,7 @@
             (response/header "Content-Type" "text/csv; charset=utf-8")
             (response/header "Content-Disposition" "attachment; filename=users.csv"))))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn import-template
@@ -212,7 +206,7 @@
             (response/header "Content-Type" "text/csv; charset=utf-8")
             (response/header "Content-Disposition" (str "attachment; filename=" filename)))))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn export-roles

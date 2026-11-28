@@ -10,12 +10,6 @@
 
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn get-profile
   "获取当前用户个人信息."
   [{:keys [user-service]} request]
@@ -23,7 +17,7 @@
         user-id (:user-id identity)]
     (if-let [user (user-service/find-user-by-id user-service user-id)]
       (common/ok (select-keys user [:user_id :user_name :nick_name :avatar :email :phonenumber :sex]))
-      (fail "用户不存在"))))
+      (common/fail "用户不存在"))))
 
 
 (defn update-profile
@@ -38,7 +32,7 @@
       (user-service/update-user! user-service params)
       (common/ok "更新成功"))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn- save-avatar!
@@ -67,7 +61,7 @@
         (user-service/update-user! user-service {:user-id user-id :avatar avatar-url}))
       (common/ok {:avatar avatar-url}))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))
 
 
 (defn change-password
@@ -78,7 +72,7 @@
           user-id (:user-id identity)
           {:keys [old_password new_password]} (:body-params request)]
       (if (or (str/blank? old_password) (str/blank? new_password))
-        (fail "旧密码和新密码不能为空")
+        (common/fail "旧密码和新密码不能为空")
         (let [user (user-service/find-user-by-id user-service user-id)]
           (if (security/verify-password old_password (:password user))
             (do
@@ -86,6 +80,6 @@
               ;; 改密后此前签发的全部令牌失效 (含当前会话), 前端提示重新登录
               (online/revoke-user! user-id (:user_name user))
               (common/ok 200 "密码修改成功, 请重新登录" {:relogin true}))
-            (fail "旧密码错误")))))
+            (common/fail "旧密码错误")))))
     (catch Exception e
-      (fail (.getMessage e)))))
+      (common/fail (.getMessage e)))))

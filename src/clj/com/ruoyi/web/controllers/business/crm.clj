@@ -7,13 +7,6 @@
     [ring.util.response :as response]))
 
 
-(defn- fail
-  ([msg] (fail 500 msg))
-  ([code msg]
-   (-> (response/response {:code code :msg msg})
-       (response/content-type "application/json"))))
-
-
 (def wrap-err bu/wrap-err)
 
 
@@ -35,7 +28,7 @@
 (defn get-customer
   [{:keys [crm-service]} request]
   (wrap-err #(if-let [c (crm/customer-get crm-service (parse-id request))]
-               (common/ok c) (fail 404 "客户不存在"))))
+               (common/ok c) (common/fail 404 "客户不存在"))))
 
 
 (defn create-customer

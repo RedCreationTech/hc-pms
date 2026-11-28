@@ -7,12 +7,6 @@
 
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- current-user-name
   [request]
   (get-in request [:identity :user-name] ""))
@@ -33,7 +27,7 @@
   (let [config-id (parse-long (get-in request [:path-params :id]))]
     (if-let [cfg (config-service/find-config-by-id config-service config-id)]
       (common/ok cfg)
-      (fail "配置不存在"))))
+      (common/fail "配置不存在"))))
 
 
 (defn create-config
@@ -42,7 +36,7 @@
     (let [params (assoc (:body-params request) :create_by (current-user-name request))
           config-id (config-service/create-config! config-service params)]
       (common/ok (str "创建成功: " config-id)))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn update-config
@@ -54,7 +48,7 @@
                      (assoc :update_by (current-user-name request)))]
       (config-service/update-config! config-service params)
       (common/ok "更新成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn delete-config

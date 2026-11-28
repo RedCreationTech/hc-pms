@@ -8,12 +8,6 @@
 
 
 
-(defn- fail
-  [msg]
-  (-> (response/response {:code 500 :msg msg})
-      (response/content-type "application/json")))
-
-
 (defn- current-user-name
   [request]
   (get-in request [:identity :user-name] ""))
@@ -31,7 +25,7 @@
   (let [dict-id (parse-long (get-in request [:path-params :id]))]
     (if-let [dt (dict-service/find-dict-type-by-id dict-service dict-id)]
       (common/ok dt)
-      (fail "字典类型不存在"))))
+      (common/fail "字典类型不存在"))))
 
 
 (defn create-dict-type
@@ -40,7 +34,7 @@
     (let [params (assoc (:body-params request) :create_by (current-user-name request))
           dict-id (dict-service/create-dict-type! dict-service params)]
       (common/ok (str "创建成功: " dict-id)))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn update-dict-type
@@ -52,7 +46,7 @@
                      (assoc :update_by (current-user-name request)))]
       (dict-service/update-dict-type! dict-service params)
       (common/ok "更新成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn delete-dict-type
@@ -74,7 +68,7 @@
   (let [dict-code (parse-long (get-in request [:path-params :id]))]
     (if-let [dd (dict-service/find-dict-data-by-id dict-service dict-code)]
       (common/ok dd)
-      (fail "字典数据不存在"))))
+      (common/fail "字典数据不存在"))))
 
 
 (defn create-dict-data
@@ -83,7 +77,7 @@
     (let [params (assoc (:body-params request) :create_by (current-user-name request))
           dict-code (dict-service/create-dict-data! dict-service params)]
       (common/ok (str "创建成功: " dict-code)))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn update-dict-data
@@ -95,7 +89,7 @@
                      (assoc :update_by (current-user-name request)))]
       (dict-service/update-dict-data! dict-service params)
       (common/ok "更新成功"))
-    (catch Exception e (fail (.getMessage e)))))
+    (catch Exception e (common/fail (.getMessage e)))))
 
 
 (defn delete-dict-data

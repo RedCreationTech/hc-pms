@@ -19,6 +19,15 @@
        (response/content-type "application/json"))))
 
 
+(defn fail
+  "构造失败响应. 单参默认 500, 双参可指定状态码.
+   注意: 处理异常并读取 ex-data :status 的控制器有自己的 fail, 不走这里."
+  ([msg] (fail 500 msg))
+  ([code msg]
+   (-> (response/response {:code code :msg msg})
+       (response/content-type "application/json"))))
+
+
 (def ^:private safe-name #"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 
 

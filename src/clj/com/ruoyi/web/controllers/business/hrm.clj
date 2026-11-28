@@ -8,13 +8,6 @@
 
 
 
-(defn- fail
-  ([msg] (fail 500 msg))
-  ([code msg]
-   (-> (response/response {:code code :msg msg})
-       (response/content-type "application/json"))))
-
-
 (def wrap-err bu/wrap-err)
 
 
@@ -36,7 +29,7 @@
 (defn get-employee
   [{:keys [hrm-service]} request]
   (wrap-err #(if-let [e (hrm/employee-get hrm-service (parse-id request))]
-               (common/ok e) (fail 404 "员工不存在"))))
+               (common/ok e) (common/fail 404 "员工不存在"))))
 
 
 (defn create-employee
