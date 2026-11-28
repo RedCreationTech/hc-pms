@@ -703,18 +703,29 @@
     "task" (:total (q :config/task-count {:project_id (:project_id project)}))))
 
 
+(def ^:private fixed-tokens
+  "与上下文无关的日期占位符 → 取值函数(返回字串)."
+  {"YYYY" #(str (.getYear ^LocalDate %))
+   "YY" #(subs (str (.getYear ^LocalDate %)) 2)
+   "MM" #(format "%02d" (.getMonthValue ^LocalDate %))})
+
+
+(defn- token-value
+  "把单个占位符 token 渲染为字串; SEQ:n 按上下文计数补零, 其余走上下文取值或缺省."
+  [token today context]
+  (cond
+    (contains? fixed-tokens token) ((fixed-tokens token) today)
+    (= token "TYPE") (str/upper-case (or (:type context) "EQUIPMENT"))
+    (= token "PROJECT") (or (:project_no context) "PRJ")
+    :else (format (str "%0" (subs token 4) "d") (inc (or (:count context) 0)))))
+
+
 (defn render
   "按规则生成下一个编号."
   [rule context]
   (let [today (LocalDate/now)]
     (str/replace (:pattern rule) placeholder
-                 (fn [[_ token]]
-                   (cond (= token "YYYY") (str (.getYear today))
-                         (= token "YY") (subs (str (.getYear today)) 2)
-                         (= token "MM") (format "%02d" (.getMonthValue today))
-                         (= token "TYPE") (str/upper-case (or (:type context) "EQUIPMENT"))
-                         (= token "PROJECT") (or (:project_no context) "PRJ")
-                         :else (format (str "%0" (subs token 4) "d") (inc (or (:count context) 0))))))))
+                 (fn [[_ token]] (token-value token today context)))))
 
 
 (defn next-code
