@@ -1065,6 +1065,39 @@
      :total (:total (query-fn :bpm/instance-count p))}))
 
 
+(defn- form-schema
+  "表单 schema: form_id>0 走表单记录, 否则回退模型内嵌 form_json; 字符串则解析为关键字 map."
+  [query-fn model]
+  (let [fid (:form_id model)
+        form (when (and fid (pos? (long fid)))
+               (query-fn :bpm/find-form-by-id {:form_id fid}))
+        fj (or (:form_json form) (:form_json model))]
+    (when fj
+      (if (string? fj) (json/parse-string fj true) fj))))
+
+
+(defn- node-flags
+  "节点配置派生的详情标志: 字段权限/可办按钮/签名与意见必填/选人开关/默认驳回节点."
+  [engine task-obj node-config]
+  (let [transactor? (= "TRANSACTOR" (get-in node-config [:nodeType]))]
+    {:fields-permission (or (:fields-permission node-config) {})
+     :buttons (if transactor?
+                (bpm/buttons-of node-config bpm/default-transactor-buttons)
+                (bpm/buttons-of node-config))
+     :sign-enable (boolean (or (:sign-enable node-config) (:signEnable node-config)))
+     :select-user-require (= "APPROVE_USER_SELECT"
+                             (:candidate-strategy (bpm/next-node-config-of engine task-obj)))
+     :reason-require (boolean (or (:reason-require node-config) (:reasonRequire node-config)))}))
+
+
+(defn- reject-return-node
+  "默认驳回节点: 驳回处理器与节点配置的驼峰/中划线两套键依次回落."
+  [node-config]
+  (let [handler (:reject-handler node-config)]
+    (or (:return-node-id handler) (:return-node handler)
+        (:reject-return-node node-config) (:rejectReturnNode node-config))))
+
+
 (defn task-detail
   "任务详情:任务信息 + 实例表单数据 + 表单 schema(审批弹窗表单回显).
    Phase 2:附带当前节点操作按钮配置(buttons),签名/意见必填/默认驳回节点配置.
@@ -1073,34 +1106,17 @@
   (let [task-obj (some-> (.taskId (.createTaskQuery (.getTaskService engine)) task-id) .singleResult)
         _ (when-not task-obj (throw (missing "任务不存在" {:task-id task-id})))
         task (bpm/task->map* task-obj)
-        pid (:process-instance-id task)
-        inst (query-fn :bpm/find-instance-by-pid {:process_instance_id pid})
+        inst (query-fn :bpm/find-instance-by-pid {:process_instance_id (:process-instance-id task)})
         model (query-fn :bpm/find-model-by-id {:model_id (:model_id inst)})
-        ;; form_id>0 走表单记录;form_id=0/空且模型内嵌 form_json 时回退解析模型的表单
-        form (when-let [fid (:form_id model)]
-               (when (pos? (long (or fid 0)))
-                 (query-fn :bpm/find-form-by-id {:form_id fid})))
-        schema (when-let [fj (or (:form_json form) (:form_json model))]
-                 (if (string? fj) (json/parse-string fj true) fj))
         inst-data (jf/parse-columns inst [:form_data_json])
-        node-config (bpm/node-config-of engine task-obj)
-        reject-handler (:reject-handler node-config)
-        transactor? (= "TRANSACTOR" (get-in node-config [:nodeType]))]
-    {:task task
-     :model {:model-id (:model_id model)
-             :model_name (:model_name model) :model_key (:model_key model)
-             :allow_cancel (:allow_cancel model) :allow_withdraw (:allow_withdraw model)}
-     :fields-permission (or (:fields-permission node-config) {})
-     :buttons (if transactor?
-                (bpm/buttons-of node-config bpm/default-transactor-buttons)
-                (bpm/buttons-of node-config))
-     :sign-enable (boolean (or (:sign-enable node-config) (:signEnable node-config)))
-     :select-user-require (= "APPROVE_USER_SELECT"
-                             (:candidate-strategy (bpm/next-node-config-of engine task-obj)))
-     :reason-require (boolean (or (:reason-require node-config) (:reasonRequire node-config)))
-     :reject-return-node (or (:return-node-id reject-handler) (:return-node reject-handler)
-                             (:reject-return-node node-config) (:rejectReturnNode node-config))
-     :form {:schema schema :values (:form_data_json inst-data)}}))
+        node-config (bpm/node-config-of engine task-obj)]
+    (merge {:task task
+            :model {:model-id (:model_id model)
+                    :model_name (:model_name model) :model_key (:model_key model)
+                    :allow_cancel (:allow_cancel model) :allow_withdraw (:allow_withdraw model)}
+            :reject-return-node (reject-return-node node-config)
+            :form {:schema (form-schema query-fn model) :values (:form_data_json inst-data)}}
+           (node-flags engine task-obj node-config))))
 
 
 (defn- memoize-by
