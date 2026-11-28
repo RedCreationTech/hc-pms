@@ -83,25 +83,41 @@
     {:authorized_pm_id (s/user! q uid)}))
 
 
+(defn- declared-scope-item
+  "单字段的条目形状校验: 须为字符串数组或换行文本, 形状不符 400."
+  [field raw]
+  (when-not (or (string? raw) (sequential? raw))
+    (r/fail! 400 (str (name field) "必须为字符串数组")))
+  (when (and (sequential? raw) (not-every? string? raw))
+    (r/fail! 400 (str (name field) "必须为字符串数组"))))
+
+
+(defn- checked-scope-items
+  "归一后的条目: 不得含空白条目, 单条不超过500字, 总数不超过100条."
+  [field raw]
+  (let [items (scope/statements raw)]
+    (when (and (empty? items) (seq raw)) (r/fail! 400 (str (name field) "不得包含空白条目")))
+    (when (some #(> (count %) 500) items) (r/fail! 400 (str (name field) "单条不得超过500字")))
+    (when (> (count items) 100) (r/fail! 400 (str (name field) "不得超过100条")))
+    items))
+
+
+(defn- scope-field
+  "单字段取值: 未声明时原样返回 acc, 否则经形状与条目校验后写入."
+  [acc field body]
+  (let [raw (get body field)]
+    (if (or (nil? raw) (and (string? raw) (str/blank? raw)))
+      acc
+      (let [items (declared-scope-item field raw)
+            items (checked-scope-items field raw)]
+        (if (empty? items) acc (assoc acc field items))))))
+
+
 (defn- charter-scope!
   "校验章程可选范围排除项/验收准则: 须为字符串数组或换行分隔文本, 归一为去空白去重后的字符串向量;
    未声明 (缺键/空串/空数组) 时不写入键, 声称声明却全为空白条目 400. 免迁移随 payload 持久化."
   [body]
-  (reduce (fn [acc field]
-            (let [raw (get body field)]
-              (cond
-                (nil? raw) acc
-                (and (string? raw) (str/blank? raw)) acc
-                (not (or (string? raw) (sequential? raw))) (r/fail! 400 (str (name field) "必须为字符串数组"))
-                (and (sequential? raw) (not-every? string? raw)) (r/fail! 400 (str (name field) "必须为字符串数组"))
-                :else
-                (let [items (scope/statements raw)]
-                  (when (and (empty? items) (seq raw)) (r/fail! 400 (str (name field) "不得包含空白条目")))
-                  (when (some #(> (count %) 500) items) (r/fail! 400 (str (name field) "单条不得超过500字")))
-                  (when (> (count items) 100) (r/fail! 400 (str (name field) "不得超过100条")))
-                  (if (empty? items) acc (assoc acc field items))))))
-          {}
-          charter-scope-fields))
+  (reduce #(scope-field %1 %2 body) {} charter-scope-fields))
 
 
 (defn- change-impact!
