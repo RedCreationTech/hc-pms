@@ -1064,6 +1064,45 @@
       (log/error "[bpm-timeout] 自动处理失败:" (.getMessage e)))))
 
 
+(defn- boundary-of
+  "执行所在元素是边界事件时返回它, 否则 nil."
+  [^ProcessEngine engine ^org.flowable.engine.delegate.DelegateExecution execution]
+  (let [bpmn (.getBpmnModel (.getRepositoryService engine) (.getProcessDefinitionId execution))
+        el (some-> bpmn (.getFlowElement (.getCurrentActivityId execution)))]
+    (when (instance? org.flowable.bpmn.model.BoundaryEvent el) el)))
+
+
+(defn- boundary-target
+  "边界事件挂靠的目标节点信息: 流程实例与挂靠活动 id."
+  [^org.flowable.engine.delegate.DelegateExecution execution be]
+  {:pid (.getProcessInstanceId execution)
+   :attached-id (some-> be .getAttachedToRef .getId)})
+
+
+(defn- auto-complete-on-timeout!
+  "AUTO_PASS / AUTO_REJECT: 完成挂靠节点上的当前任务, 由网关按 approved 变量流转."
+  [^ProcessEngine engine {:keys [pid attached-id]} action]
+  (let [approved? (= action "AUTO_PASS")
+        action-text (str "超时自动" (if approved? "通过" "驳回"))
+        ts (.getTaskService engine)]
+    (doseq [^Task t (attached-tasks ts pid attached-id)]
+      (complete-timeout-task! engine ts pid t approved? action-text))
+    (log/info "[bpm-timeout] 流程" pid "节点" attached-id action-text)))
+
+
+(defn- handle-timeout!
+  "按超时动作处理一次边界定时事件触发."
+  [^ProcessEngine engine ^org.flowable.engine.delegate.DelegateExecution execution]
+  (let [be (boundary-of engine execution)
+        action (timeout-action (when be (element-node-config be)))
+        target (boundary-target execution be)]
+    (case action
+      "REMINDER"
+      (log/info "[bpm-timeout] 流程" (:pid target) "节点" (:attached-id target) "超时未处理，提醒相关办理人")
+      ("AUTO_PASS" "AUTO_REJECT") (auto-complete-on-timeout! engine target (str action))
+      (log/warn "[bpm-timeout] 未知超时动作:" action))))
+
+
 (defn make-timeout-handler
   "构建超时执行监听器:挂在 userTask 的非中断边界定时事件上,触发时按 nodeConfig 里的
    timeout 配置执行:REMINDER 记录提醒日志 / AUTO_PASS 自动通过 / AUTO_REJECT 自动驳回
@@ -1074,23 +1113,7 @@
       [^org.flowable.engine.delegate.DelegateExecution execution]
       (try
         (when-let [^ProcessEngine engine @engine-ref]
-          (let [bpmn (.getBpmnModel (.getRepositoryService engine) (.getProcessDefinitionId execution))
-                el (some-> bpmn (.getFlowElement (.getCurrentActivityId execution)))
-                be (when (instance? org.flowable.bpmn.model.BoundaryEvent el) el)
-                action (timeout-action (when be (element-node-config be)))
-                pid (.getProcessInstanceId execution)
-                attached-id (some-> be .getAttachedToRef .getId)]
-            (case action
-              "REMINDER"
-              (log/info "[bpm-timeout] 流程" pid "节点" attached-id "超时未处理，提醒相关办理人")
-              ("AUTO_PASS" "AUTO_REJECT")
-              (let [approved? (= action "AUTO_PASS")
-                    action-text (str "超时自动" (if approved? "通过" "驳回"))
-                    ts (.getTaskService engine)]
-                (doseq [^Task t (attached-tasks ts pid attached-id)]
-                  (complete-timeout-task! engine ts pid t approved? action-text))
-                (log/info "[bpm-timeout] 流程" pid "节点" attached-id action-text))
-              (log/warn "[bpm-timeout] 未知超时动作:" action))))
+          (handle-timeout! engine execution))
         (catch Exception e
           (log/error "[bpm-timeout] 超时处理失败:" (.getMessage e)))))))
 
