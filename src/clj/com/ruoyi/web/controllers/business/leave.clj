@@ -3,14 +3,9 @@
   (:require
     [com.ruoyi.domain.business.leave :as leave]
     [com.ruoyi.web.controllers.business.util :as bu]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -40,20 +35,20 @@
 
 (defn list-leaves
   [{:keys [leave-service]} request]
-  (wrap-err #(ok (leave/leave-list leave-service (bu/kquery request)))))
+  (wrap-err #(common/ok (leave/leave-list leave-service (bu/kquery request)))))
 
 
 (defn get-leave
   [{:keys [leave-service]} request]
   (wrap-err #(if-let [l (leave/leave-get leave-service (parse-id request))]
-               (ok l) (fail 404 "请假单不存在"))))
+               (common/ok l) (fail 404 "请假单不存在"))))
 
 
 (defn start-leave
   "发起请假申请:入流程并进入审批.body: {:days x :reason y}"
   [{:keys [leave-service]} request]
   (wrap-err #(let [{:keys [days reason]} (:body-params request)]
-               (ok (leave/leave-start! leave-service
+               (common/ok (leave/leave-start! leave-service
                                        (current-user-id request)
                                        (current-user request)
                                        days reason)))))
@@ -61,4 +56,4 @@
 
 (defn delete-leave
   [{:keys [leave-service]} request]
-  (wrap-err #(do (leave/leave-delete leave-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (leave/leave-delete leave-service (parse-id request)) (common/ok nil))))

@@ -3,14 +3,9 @@
   (:require
     [com.ruoyi.domain.system.data-scope :as data-scope]
     [com.ruoyi.domain.system.dept :as dept-service]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -42,19 +37,19 @@
   [{:keys [dept-service]} request]
   (let [raw (:query-params request)
         params {:status (not-empty (get raw "status")) :dept_name (not-empty (get raw "dept_name"))}]
-    (ok (dept-service/list-depts dept-service (assoc params :scope (scope dept-service request))))))
+    (common/ok (dept-service/list-depts dept-service (assoc params :scope (scope dept-service request))))))
 
 
 (defn dept-tree
   "部门树 (用户管理左侧, 选择上级部门等), 只含数据范围内的部门."
   [{:keys [dept-service]} request]
-  (ok (dept-service/list-depts dept-service {:scope (scope dept-service request)})))
+  (common/ok (dept-service/list-depts dept-service {:scope (scope dept-service request)})))
 
 
 (defn dept-options
   "选部门组件: 有效部门的编号, 上级与名称 (全公司, 仅需登录)."
   [{:keys [dept-service]} _request]
-  (ok ((:query-fn dept-service) :dept-options {})))
+  (common/ok ((:query-fn dept-service) :dept-options {})))
 
 
 (defn get-dept
@@ -64,7 +59,7 @@
           dept (dept-service/find-dept-by-id dept-service dept-id)]
       (when-not dept (throw (ex-info "部门不存在" {:status 404})))
       (data-scope/check-dept! (scope dept-service request) dept-id)
-      (ok dept))
+      (common/ok dept))
     (catch Exception e (fail e))))
 
 
@@ -79,7 +74,7 @@
         (when-not (:all? s) (throw (ex-info "没有权限新建顶级部门" {:status 403})))
         (data-scope/check-dept! s parent-id))
       (let [dept-id (dept-service/create-dept! dept-service (assoc body :create_by (current-user-name request)))]
-        (ok (str "创建成功: " dept-id))))
+        (common/ok (str "创建成功: " dept-id))))
     (catch Exception e (fail e))))
 
 
@@ -94,7 +89,7 @@
       (when-let [parent-id (some-> (:parent_id body) str not-empty parse-long)]
         (when (pos? parent-id) (data-scope/check-dept! s parent-id)))
       (dept-service/update-dept! dept-service (assoc body :dept_id dept-id :update_by (current-user-name request)))
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e (fail e))))
 
 
@@ -104,7 +99,7 @@
     (let [dept-id (path-id request)]
       (data-scope/check-dept! (scope dept-service request) dept-id)
       (dept-service/delete-dept! dept-service dept-id)
-      (ok "删除成功"))
+      (common/ok "删除成功"))
     (catch Exception e (fail e))))
 
 
@@ -116,5 +111,5 @@
           status (get-in request [:body-params :status])]
       (data-scope/check-dept! (scope dept-service request) dept-id)
       (dept-service/update-dept! dept-service {:dept_id dept-id :status status :update_by (current-user-name request)})
-      (ok "状态修改成功"))
+      (common/ok "状态修改成功"))
     (catch Exception e (fail e))))

@@ -3,14 +3,8 @@
   (:require
     [com.ruoyi.domain.business.crm :as crm]
     [com.ruoyi.web.controllers.business.util :as bu]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
-
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -35,25 +29,25 @@
 
 (defn list-customers
   [{:keys [crm-service]} request]
-  (wrap-err #(ok (crm/customer-list crm-service (bu/kquery request)))))
+  (wrap-err #(common/ok (crm/customer-list crm-service (bu/kquery request)))))
 
 
 (defn get-customer
   [{:keys [crm-service]} request]
   (wrap-err #(if-let [c (crm/customer-get crm-service (parse-id request))]
-               (ok c) (fail 404 "客户不存在"))))
+               (common/ok c) (fail 404 "客户不存在"))))
 
 
 (defn create-customer
   [{:keys [crm-service]} request]
-  (wrap-err #(do (crm/customer-create crm-service (:body-params request) (current-user request)) (ok nil))))
+  (wrap-err #(do (crm/customer-create crm-service (:body-params request) (current-user request)) (common/ok nil))))
 
 
 (defn update-customer
   [{:keys [crm-service]} request]
-  (wrap-err #(do (crm/customer-update crm-service (assoc (:body-params request) :customer_id (parse-id request)) (current-user request)) (ok nil))))
+  (wrap-err #(do (crm/customer-update crm-service (assoc (:body-params request) :customer_id (parse-id request)) (current-user request)) (common/ok nil))))
 
 
 (defn delete-customer
   [{:keys [crm-service]} request]
-  (wrap-err #(do (crm/customer-delete crm-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (crm/customer-delete crm-service (parse-id request)) (common/ok nil))))

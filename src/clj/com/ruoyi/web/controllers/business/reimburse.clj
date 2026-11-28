@@ -3,14 +3,9 @@
   (:require
     [com.ruoyi.domain.business.reimburse :as reimburse]
     [com.ruoyi.web.controllers.business.util :as bu]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -40,20 +35,20 @@
 
 (defn list-reimburses
   [{:keys [reimburse-service]} request]
-  (wrap-err #(ok (reimburse/reimburse-list reimburse-service (bu/kquery request)))))
+  (wrap-err #(common/ok (reimburse/reimburse-list reimburse-service (bu/kquery request)))))
 
 
 (defn get-reimburse
   [{:keys [reimburse-service]} request]
   (wrap-err #(if-let [r (reimburse/reimburse-get reimburse-service (parse-id request))]
-               (ok r) (fail 404 "报销单不存在"))))
+               (common/ok r) (fail 404 "报销单不存在"))))
 
 
 (defn start-reimburse
   "发起报销申请.body: {:amount x :reason y}"
   [{:keys [reimburse-service]} request]
   (wrap-err #(let [{:keys [amount reason]} (:body-params request)]
-               (ok (reimburse/reimburse-start! reimburse-service
+               (common/ok (reimburse/reimburse-start! reimburse-service
                                                (current-user-id request)
                                                (current-user request)
                                                amount reason)))))
@@ -61,4 +56,4 @@
 
 (defn delete-reimburse
   [{:keys [reimburse-service]} request]
-  (wrap-err #(do (reimburse/reimburse-delete reimburse-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (reimburse/reimburse-delete reimburse-service (parse-id request)) (common/ok nil))))

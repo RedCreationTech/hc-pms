@@ -1,15 +1,9 @@
 (ns com.ruoyi.web.controllers.system.notice
   "通知公告控制器."
   (:require
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  "构造成功响应."
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -39,7 +33,7 @@
                       :offset      offset}
         rows (query-fn :list-notices query-params)
         total (query-fn :count-notices query-params)]
-    (ok {:rows rows :total (:total total)})))
+    (common/ok {:rows rows :total (:total total)})))
 
 
 (defn get-notice
@@ -47,7 +41,7 @@
   [{:keys [query-fn]} request]
   (let [notice-id (parse-int (get-in request [:path-params :id]))]
     (if-let [notice (query-fn :find-notice-by-id {:notice_id notice-id} {:result-set-fn first})]
-      (ok notice)
+      (common/ok notice)
       (fail "通知公告不存在"))))
 
 
@@ -65,7 +59,7 @@
                   :notice_content (or (:notice_content body) "")
                   :remark      (or (:remark body) "")}]
       (query-fn :create-notice! params)
-      (ok "创建成功"))
+      (common/ok "创建成功"))
     (catch Exception e (fail (.getMessage e)))))
 
 
@@ -83,7 +77,7 @@
                   :update_by   (or (get-in request [:identity :user-name]) "")
                   :remark      (or (:remark body) "")}]
       (query-fn :update-notice! params)
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e (fail (.getMessage e)))))
 
 
@@ -92,4 +86,4 @@
   [{:keys [query-fn]} request]
   (let [notice-id (parse-int (get-in request [:path-params :id]))]
     (query-fn :delete-notice! {:notice_id notice-id})
-    (ok 200 "删除成功" {})))
+    (common/ok 200 "删除成功" {})))

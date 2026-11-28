@@ -7,7 +7,7 @@
     [com.ruoyi.integrant.trace :as trace]
     [com.ruoyi.web.middleware.authz :as authz]
     [integrant.core :as ig]
-    [ring.util.response :as response]
+    [com.ruoyi.web.controllers.common :as common]
     [weavejester.dependency :as dep])
   (:import
     (com.sun.management
@@ -33,12 +33,6 @@
     (java.time.format
       DateTimeFormatter)))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- format-instant
@@ -181,7 +175,7 @@
 (defn server-info
   "获取服务器信息."
   [_ _]
-  (ok {:cpu (get-cpu-info)
+  (common/ok {:cpu (get-cpu-info)
        :mem (get-memory-info)
        :jvm (get-jvm-info)
        :sys (get-os-info)
@@ -208,7 +202,7 @@
                              {:title nil :oper_name nil :business_type nil
                               :status nil :oper_ip nil :begin_time nil :end_time nil
                               :page_size 5 :offset 0})]
-    (ok {:userCount (or user-count 0)
+    (common/ok {:userCount (or user-count 0)
          :onlineCount (or online-count 0)
          :operLogCount (or oper-log-count 0)
          :jobTotal job-total
@@ -247,10 +241,10 @@
   [{:keys [datasource]} _]
   (try
     (if (instance? HikariDataSource datasource)
-      (ok (hikari-summary datasource (.getHikariPoolMXBean ^HikariDataSource datasource)))
-      (ok {:db_name "unknown" :db_version "unknown" :active_connections 0}))
+      (common/ok (hikari-summary datasource (.getHikariPoolMXBean ^HikariDataSource datasource)))
+      (common/ok {:db_name "unknown" :db_version "unknown" :active_connections 0}))
     (catch Exception e
-      (ok {:status "error" :message (.getMessage e)}))))
+      (common/ok {:status "error" :message (.getMessage e)}))))
 
 
 ;; ─── Integrant config → system 监控 ─────────────────────────────────
@@ -294,7 +288,7 @@
         dents (into {} (map (fn [k] [(sanitize-key k) (mapv sanitize-key (dep/immediate-dependents graph k))])) order)
         sys @integrant-state/system
         system-summary (into {} (map (fn [k] [(sanitize-key k) (summarize-system-value (get sys k))])) order)]
-    (ok {:config (sanitize-value cfg)
+    (common/ok {:config (sanitize-value cfg)
          :order (mapv sanitize-key order)
          :dependencies deps
          :dependents dents
@@ -326,12 +320,12 @@
   (let [key-str (:key path-params)
         enabled? (boolean (:enabled body-params))]
     (trace/set-active! key-str enabled?)
-    (ok {:active (trace/active? key-str)
+    (common/ok {:active (trace/active? key-str)
          :logs (format-trace-logs (trace/logs key-str))})))
 
 
 (defn integrant-trace-logs
   "获取某个函数组件的追踪日志."
   [_ {:keys [path-params]}]
-  (ok {:active (trace/active? (:key path-params))
+  (common/ok {:active (trace/active? (:key path-params))
        :logs (format-trace-logs (trace/logs (:key path-params)))}))

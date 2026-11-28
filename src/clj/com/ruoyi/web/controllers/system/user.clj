@@ -5,6 +5,7 @@
     [com.ruoyi.domain.system.data-scope :as data-scope]
     [com.ruoyi.domain.system.user :as user-service]
     [com.ruoyi.infra.online :as online]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
 
@@ -26,12 +27,6 @@
   (when-let [user ((:query-fn user-service) :find-user-by-id {:user_id user-id})]
     (online/revoke-user! user-id (:user_name user))))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- parse-int
@@ -89,7 +84,7 @@
   (let [raw (:query-params request)
         params (user-list-query raw (scope user-service request))
         result (user-service/list-users user-service params)]
-    (ok {:total (:total result) :rows (:rows result)})))
+    (common/ok {:total (:total result) :rows (:rows result)})))
 
 
 (defn get-user
@@ -98,14 +93,14 @@
   (try
     (let [user-id (parse-long (get-in request [:path-params :id]))]
       (check-user! user-service request user-id)
-      (ok (user-service/public-user (user-service/find-user-by-id user-service user-id))))
+      (common/ok (user-service/public-user (user-service/find-user-by-id user-service user-id))))
     (catch Exception e (fail e))))
 
 
 (defn user-options
   "选人组件: 有效用户的编号, 账号, 昵称与部门."
   [{:keys [user-service]} _]
-  (ok (user-service/user-options user-service)))
+  (common/ok (user-service/user-options user-service)))
 
 
 (def ^:private create-user-defaults
@@ -146,7 +141,7 @@
   (try
     (let [params (create-user-params (:body-params request) (:identity request))]
       (check-create-user! user-service request params)
-      (ok (str "创建成功: " (user-service/create-user! user-service params))))
+      (common/ok (str "创建成功: " (user-service/create-user! user-service params))))
     (catch Exception e
       (fail e))))
 
@@ -173,7 +168,7 @@
                                         (when (contains? body :roles) {:roles (vec (:roles body))})
                                         (when (contains? body :posts) {:posts (vec (:posts body))})))
       (when (= "1" (str (:status body))) (revoke! user-service user-id))
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e
       (fail e))))
 
@@ -192,7 +187,7 @@
         (check-user! user-service request id))
       (user-service/delete-users! user-service user-ids)
       (doseq [id user-ids] (online/revoke-user! id nil))
-      (ok "删除成功"))
+      (common/ok "删除成功"))
     (catch Exception e
       (fail e))))
 
@@ -211,7 +206,7 @@
         (throw (Exception. "不能停用当前用户")))
       (user-service/update-user! user-service {:user-id user-id :status status :update_by (:user_name identity "")})
       (when (= "1" status) (revoke! user-service user-id))
-      (ok "状态修改成功"))
+      (common/ok "状态修改成功"))
     (catch Exception e
       (fail e))))
 
@@ -227,7 +222,7 @@
       (check-user! user-service request user-id)
       (user-service/update-user! user-service {:user-id user-id :password password :update_by (:user_name identity "")})
       (revoke! user-service user-id)
-      (ok "密码重置成功"))
+      (common/ok "密码重置成功"))
     (catch Exception e
       (fail e))))
 
@@ -238,7 +233,7 @@
   (try
     (let [user-id (parse-long (get-in request [:path-params :id]))]
       (check-user! user-service request user-id)
-      (ok (user-service/get-user-roles user-service user-id)))
+      (common/ok (user-service/get-user-roles user-service user-id)))
     (catch Exception e (fail e))))
 
 
@@ -253,6 +248,6 @@
       (user-service/check-role-grant! user-service (:actor request)
                                       (into role-ids (map :role_id (user-service/get-user-roles user-service user-id))))
       (user-service/update-user-roles! user-service {:user-id user-id :role-ids role-ids})
-      (ok "角色分配成功"))
+      (common/ok "角色分配成功"))
     (catch Exception e
       (fail e))))

@@ -7,15 +7,9 @@
     [com.ruoyi.domain.business.paging :as paging]
     [com.ruoyi.web.controllers.business.util :as bu]
     [com.ruoyi.web.middleware.authz :as authz]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  "构造成功响应."
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -64,118 +58,118 @@
 ;; ── 流程分类 ──────────────────────────────────────────────────────────
 (defn list-categories
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/category-list bpm-service (bu/kquery request)))))
+  (wrap-err #(common/ok (bpm/category-list bpm-service (bu/kquery request)))))
 
 
 (defn get-category
   [{:keys [bpm-service]} request]
   (wrap-err #(if-let [c (bpm/category-get bpm-service (parse-id request))]
-               (ok c) (fail 404 "分类不存在"))))
+               (common/ok c) (fail 404 "分类不存在"))))
 
 
 (defn create-category
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/category-create bpm-service (:body-params request) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn update-category
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/category-update bpm-service (assoc (:body-params request) :category_id (parse-id request)) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn delete-category
   [{:keys [bpm-service]} request]
-  (wrap-err #(do (bpm/category-delete bpm-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (bpm/category-delete bpm-service (parse-id request)) (common/ok nil))))
 
 
 ;; ── 流程模型 ──────────────────────────────────────────────────────────
 (defn list-models
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/model-list bpm-service (bu/kquery request)))))
+  (wrap-err #(common/ok (bpm/model-list bpm-service (bu/kquery request)))))
 
 
 (defn get-model
   [{:keys [bpm-service]} request]
   (wrap-err #(if-let [m (bpm/model-get bpm-service (parse-id request))]
-               (ok m) (fail 404 "模型不存在"))))
+               (common/ok m) (fail 404 "模型不存在"))))
 
 
 (defn create-model
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/model-create bpm-service (:body-params request) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn update-model
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/model-update bpm-service (assoc (:body-params request) :model_id (parse-id request)) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn delete-model
   [{:keys [bpm-service]} request]
-  (wrap-err #(do (bpm/model-delete bpm-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (bpm/model-delete bpm-service (parse-id request)) (common/ok nil))))
 
 
 (defn deploy-model
   "部署流程模型到 Flowable."
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/model-deploy! bpm-service (parse-id request)))))
+  (wrap-err #(common/ok (bpm/model-deploy! bpm-service (parse-id request)))))
 
 
 ;; ── Phase 3 治理能力:定义版本页 / 模型启停·清理·复制 ────────────────────
 (defn definition-page
   "流程定义分页.query: page size modelKey"
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/definition-page bpm-service (bu/kquery request)))))
+  (wrap-err #(common/ok (bpm/definition-page bpm-service (bu/kquery request)))))
 
 
 (defn definition-xml
   "流程定义 BPMN XML.query: definitionId"
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/definition-xml bpm-service (get (bu/kquery request) :definitionId)))))
+  (wrap-err #(common/ok (bpm/definition-xml bpm-service (get (bu/kquery request) :definitionId)))))
 
 
 (defn definition-restore
   "历史定义 BPMN 反写回模型.body: {:definitionId x}"
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/definition-restore! bpm-service (get (:body-params request) :definitionId)))))
+  (wrap-err #(common/ok (bpm/definition-restore! bpm-service (get (:body-params request) :definitionId)))))
 
 
 (defn model-set-state
   "挂起/激活该 key 最新定义.body: {:id x :state 1|2}"
   [{:keys [bpm-service]} request]
   (wrap-err #(let [{:keys [id state]} (:body-params request)]
-               (ok (bpm/model-set-state! bpm-service id state (current-user request))))))
+               (common/ok (bpm/model-set-state! bpm-service id state (current-user request))))))
 
 
 (defn model-clean
   "清理该流程全部历史实例+部署.query/body: {:id x}"
   [{:keys [bpm-service]} request]
   (wrap-err #(let [{:keys [id]} (body-or-query request)]
-               (ok (bpm/model-clean! bpm-service id)))))
+               (common/ok (bpm/model-clean! bpm-service id)))))
 
 
 (defn model-copy
   "复制模型(名称+副本,key+_copy).query/body: {:id x}"
   [{:keys [bpm-service]} request]
   (wrap-err #(let [{:keys [id]} (body-or-query request)]
-               (ok (bpm/model-copy! bpm-service id (current-user request))))))
+               (common/ok (bpm/model-copy! bpm-service id (current-user request))))))
 
 
 ;; ── P1:模型/分类拖拽排序 ─────────────────────────────────────────────
 (defn sort-models
   "批量保存模型排序.body: {:ids [model_id ...]}(按新顺序排列)"
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/model-sort! bpm-service (:ids (:body-params request))))))
+  (wrap-err #(common/ok (bpm/model-sort! bpm-service (:ids (:body-params request))))))
 
 
 (defn sort-categories
   "批量保存分类排序.body: {:ids [category_id ...]}(按新顺序排列)"
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/category-sort! bpm-service (:ids (:body-params request))))))
+  (wrap-err #(common/ok (bpm/category-sort! bpm-service (:ids (:body-params request))))))
 
 
 (defn print-data
@@ -185,36 +179,36 @@
                    pid (:process_instance_id ((:query-fn bpm-service) :bpm/find-instance-by-id {:instance_id id}))]
                (when pid
                  (bpm/check-instance-viewer! bpm-service pid (current-user request) (manager? request)))
-               (ok (bpm/instance-print-data bpm-service id)))))
+               (common/ok (bpm/instance-print-data bpm-service id)))))
 
 
 ;; ── 动态表单 ──────────────────────────────────────────────────────────
 (defn list-forms
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/form-list bpm-service (bu/kquery request)))))
+  (wrap-err #(common/ok (bpm/form-list bpm-service (bu/kquery request)))))
 
 
 (defn get-form
   [{:keys [bpm-service]} request]
   (wrap-err #(if-let [f (bpm/form-get bpm-service (parse-id request))]
-               (ok f) (fail 404 "表单不存在"))))
+               (common/ok f) (fail 404 "表单不存在"))))
 
 
 (defn create-form
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/form-create bpm-service (:body-params request) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn update-form
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/form-update bpm-service (assoc (:body-params request) :form_id (parse-id request)) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn delete-form
   [{:keys [bpm-service]} request]
-  (wrap-err #(do (bpm/form-delete bpm-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (bpm/form-delete bpm-service (parse-id request)) (common/ok nil))))
 
 
 ;; ── 流程实例(发起 + 我的)────────────────────────────────────────────
@@ -222,7 +216,7 @@
   "发起流程实例.body: {:model_id x :business_key y :form_data {...}}"
   [{:keys [bpm-service]} request]
   (wrap-err #(let [{:keys [model_id business_key form_data]} (:body-params request)]
-               (ok (bpm/instance-start! bpm-service model_id business_key form_data (current-user request))))))
+               (common/ok (bpm/instance-start! bpm-service model_id business_key form_data (current-user request))))))
 
 
 (defn list-instances
@@ -232,26 +226,26 @@
                    params (if (manager? request)
                             params
                             (assoc params :starter_id (current-user request)))]
-               (ok (bpm/instance-list bpm-service params)))))
+               (common/ok (bpm/instance-list bpm-service params)))))
 
 
 (defn instance-history
   [{:keys [bpm-service]} request]
   (wrap-err #(let [pid (get-in request [:path-params :pid])]
                (bpm/check-instance-viewer! bpm-service pid (current-user request) (manager? request))
-               (ok (bpm/instance-history bpm-service pid)))))
+               (common/ok (bpm/instance-history bpm-service pid)))))
 
 
 (defn instance-diagram
   [{:keys [bpm-service]} request]
   (wrap-err #(let [pid (get-in request [:path-params :pid])]
                (bpm/check-instance-viewer! bpm-service pid (current-user request) (manager? request))
-               (ok (bpm/instance-diagram bpm-service pid)))))
+               (common/ok (bpm/instance-diagram bpm-service pid)))))
 
 
 (defn office-stats
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/office-stats bpm-service (current-user request)))))
+  (wrap-err #(common/ok (bpm/office-stats bpm-service (current-user request)))))
 
 
 ;; ── 任务(待办/已办/审批)────────────────────────────────────────────
@@ -260,7 +254,7 @@
   [{:keys [bpm-service]} request]
   (let [user (current-user request)
         params (bu/kquery request)]
-    (wrap-err #(ok (bpm/todo-list-with-buttons bpm-service user params)))))
+    (wrap-err #(common/ok (bpm/todo-list-with-buttons bpm-service user params)))))
 
 
 (defn list-done
@@ -268,14 +262,14 @@
   [{:keys [bpm-service]} request]
   (let [user (current-user request)
         params (bu/kquery request)]
-    (wrap-err #(ok (bpm/done-list-with-model-flags bpm-service user params)))))
+    (wrap-err #(common/ok (bpm/done-list-with-model-flags bpm-service user params)))))
 
 
 (defn task-detail
   [{:keys [bpm-service]} request]
   (wrap-err #(let [task-id (get-in request [:path-params :id])]
                (bpm/check-task-viewer! bpm-service task-id (current-user request) (manager? request))
-               (ok (bpm/task-detail bpm-service task-id)))))
+               (common/ok (bpm/task-detail bpm-service task-id)))))
 
 
 (defn approve-task
@@ -288,7 +282,7 @@
                    next-users (seq (get-in request [:body-params :next_user_ids]))]
                (bpm/task-approve! bpm-service task-id (current-user request)
                                   comment sign-pic-url next-users)
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn reject-task
@@ -299,7 +293,7 @@
                    return-node (get-in request [:body-params :return_node_id])
                    sign-pic-url (get-in request [:body-params :sign_pic_url])]
                (bpm/task-reject! bpm-service task-id (current-user request) comment return-node sign-pic-url)
-               (ok nil))))
+               (common/ok nil))))
 
 
 ;; ── Phase 1 审批闭环:加签 / 减签 / 抄送 / 取消 / 撤回 / 可退回节点 ─────
@@ -309,7 +303,7 @@
   (wrap-err #(let [{:keys [taskId task-id userIds type reason]} (:body-params request)]
                (bpm/task-create-sign! bpm-service (or taskId task-id) userIds type reason
                                       (current-user request))
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn delete-sign
@@ -318,7 +312,7 @@
   (wrap-err #(let [{:keys [taskId task-id userIds reason]} (body-or-query request)]
                (bpm/task-delete-sign! bpm-service (or taskId task-id) userIds reason
                                       (current-user request))
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn sign-list
@@ -326,7 +320,7 @@
   [{:keys [bpm-service]} request]
   (wrap-err #(let [task-id (some-> (get (bu/kquery request) :taskId) str)]
                (bpm/check-task-viewer! bpm-service task-id (current-user request) (manager? request))
-               (ok {:rows (bpm/task-sign-list bpm-service task-id)}))))
+               (common/ok {:rows (bpm/task-sign-list bpm-service task-id)}))))
 
 
 (defn return-list
@@ -334,7 +328,7 @@
   [{:keys [bpm-service]} request]
   (wrap-err #(let [task-id (some-> (get (bu/kquery request) :taskId) str)]
                (bpm/check-task-actor! (:engine bpm-service) task-id (current-user request))
-               (ok {:rows (bpm/task-return-list bpm-service task-id)}))))
+               (common/ok {:rows (bpm/task-return-list bpm-service task-id)}))))
 
 
 (defn copy-task
@@ -343,13 +337,13 @@
   (wrap-err #(let [{:keys [processInstanceId userIds reason activityId activityName]} (:body-params request)]
                (bpm/task-copy! bpm-service processInstanceId userIds reason activityId activityName
                                (current-user request))
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn copy-page
   "我的抄送分页.query: page size"
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/copy-page bpm-service (bu/kquery request) (current-user request)))))
+  (wrap-err #(common/ok (bpm/copy-page bpm-service (bu/kquery request) (current-user request)))))
 
 
 (defn cancel-instance
@@ -357,7 +351,7 @@
   [{:keys [bpm-service]} request]
   (wrap-err #(let [{:keys [id reason]} (body-or-query request)]
                (bpm/instance-cancel! bpm-service id reason (current-user request) (has-perm? request "bpm:instance:cancel"))
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn withdraw-task
@@ -365,7 +359,7 @@
   [{:keys [bpm-service]} request]
   (wrap-err #(let [task-id (get (:body-params request) :taskId)]
                (bpm/task-withdraw! bpm-service task-id (current-user request))
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn withdraw-to-start
@@ -373,13 +367,13 @@
   [{:keys [bpm-service]} request]
   (wrap-err #(let [pid (get (:body-params request) :processInstanceId)]
                (bpm/task-withdraw-to-start! bpm-service pid (current-user request) (has-perm? request "bpm:instance:ops"))
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn claim-task
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm/task-claim! bpm-service (get-in request [:path-params :id]) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn transfer-task
@@ -390,7 +384,7 @@
                (when (clojure.string/blank? (str (or to-user "")))
                  (throw (ex-info "转办人(to_user)不能为空" {:task-id task-id})))
                (bpm/task-transfer! bpm-service task-id (current-user request) to-user)
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn delegate-task
@@ -401,7 +395,7 @@
                (when (clojure.string/blank? (str (or to-user "")))
                  (throw (ex-info "委派人(to_user)不能为空" {:task-id task-id})))
                (bpm/task-delegate! bpm-service task-id (current-user request) to-user)
-               (ok nil))))
+               (common/ok nil))))
 
 
 (defn resolve-task
@@ -410,43 +404,43 @@
   (wrap-err #(let [task-id (or (get (:body-params request) :taskId)
                                (get-in request [:path-params :id]))]
                (bpm/task-resolve! bpm-service task-id (current-user request))
-               (ok nil))))
+               (common/ok nil))))
 
 
 ;; ── 流程任务管理 / 流程实例运维 ─────────────────────────────────────
 (defn list-all-tasks
   "全部运行中任务(管理员)."
   [{:keys [bpm-service]} _request]
-  (wrap-err #(ok {:rows (bpm-core/all-tasks (:engine bpm-service))})))
+  (wrap-err #(common/ok {:rows (bpm-core/all-tasks (:engine bpm-service))})))
 
 
 (defn suspend-instance
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm-core/suspend! (:engine bpm-service) (get-in request [:path-params :pid]))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn activate-instance
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm-core/activate! (:engine bpm-service) (get-in request [:path-params :pid]))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn terminate-instance
   [{:keys [bpm-service]} request]
   (wrap-err #(do (bpm-core/terminate! (:engine bpm-service) (get-in request [:path-params :pid])
                                       (get-in request [:body-params :reason]))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn model-tree
   "获取流程节点树(HTML/flex 编辑器工作模型)."
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/model-tree bpm-service (parse-id request)))))
+  (wrap-err #(common/ok (bpm/model-tree bpm-service (parse-id request)))))
 
 
 (defn model-save-tree
   "保存流程节点树(转回 BPMN XML)."
   [{:keys [bpm-service]} request]
-  (wrap-err #(ok (bpm/model-save-tree! bpm-service (parse-id request)
+  (wrap-err #(common/ok (bpm/model-save-tree! bpm-service (parse-id request)
                                        (:body-params request) (current-user request)))))

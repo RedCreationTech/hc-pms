@@ -13,14 +13,8 @@
     [com.ruoyi.domain.system.role :as role-service]
     [com.ruoyi.domain.system.user :as user-service]
     [ring.middleware.multipart-params :as multipart]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
-
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -126,7 +120,7 @@
                         data-rows)
           success-count (count (filter #(= "success" (:status %)) results))
           failed-count (count (filter #(= "failed" (:status %)) results))]
-      (ok {:total (count results)
+      (common/ok {:total (count results)
            :success success-count
            :failed failed-count
            :details results}))

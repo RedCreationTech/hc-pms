@@ -3,14 +3,9 @@
   (:require
     [com.ruoyi.domain.business.oa :as oa]
     [com.ruoyi.web.controllers.business.util :as bu]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -36,52 +31,52 @@
 ;; ── 日程 ──
 (defn list-calendars
   [{:keys [oa-service]} request]
-  (wrap-err #(ok (oa/calendar-list oa-service (bu/kquery request)))))
+  (wrap-err #(common/ok (oa/calendar-list oa-service (bu/kquery request)))))
 
 
 (defn get-calendar
   [{:keys [oa-service]} request]
   (wrap-err #(if-let [c (oa/calendar-get oa-service (parse-id request))]
-               (ok c) (fail 404 "日程不存在"))))
+               (common/ok c) (fail 404 "日程不存在"))))
 
 
 (defn create-calendar
   [{:keys [oa-service]} request]
-  (wrap-err #(do (oa/calendar-create oa-service (:body-params request) (current-user request)) (ok nil))))
+  (wrap-err #(do (oa/calendar-create oa-service (:body-params request) (current-user request)) (common/ok nil))))
 
 
 (defn update-calendar
   [{:keys [oa-service]} request]
-  (wrap-err #(do (oa/calendar-update oa-service (assoc (:body-params request) :calendar_id (parse-id request)) (current-user request)) (ok nil))))
+  (wrap-err #(do (oa/calendar-update oa-service (assoc (:body-params request) :calendar_id (parse-id request)) (current-user request)) (common/ok nil))))
 
 
 (defn delete-calendar
   [{:keys [oa-service]} request]
-  (wrap-err #(do (oa/calendar-delete oa-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (oa/calendar-delete oa-service (parse-id request)) (common/ok nil))))
 
 
 ;; ── 会议 ──
 (defn list-meetings
   [{:keys [oa-service]} request]
-  (wrap-err #(ok (oa/meeting-list oa-service (bu/kquery request)))))
+  (wrap-err #(common/ok (oa/meeting-list oa-service (bu/kquery request)))))
 
 
 (defn get-meeting
   [{:keys [oa-service]} request]
   (wrap-err #(if-let [m (oa/meeting-get oa-service (parse-id request))]
-               (ok m) (fail 404 "会议不存在"))))
+               (common/ok m) (fail 404 "会议不存在"))))
 
 
 (defn create-meeting
   [{:keys [oa-service]} request]
-  (wrap-err #(do (oa/meeting-create oa-service (:body-params request) (current-user request)) (ok nil))))
+  (wrap-err #(do (oa/meeting-create oa-service (:body-params request) (current-user request)) (common/ok nil))))
 
 
 (defn update-meeting
   [{:keys [oa-service]} request]
-  (wrap-err #(do (oa/meeting-update oa-service (assoc (:body-params request) :meeting_id (parse-id request)) (current-user request)) (ok nil))))
+  (wrap-err #(do (oa/meeting-update oa-service (assoc (:body-params request) :meeting_id (parse-id request)) (current-user request)) (common/ok nil))))
 
 
 (defn delete-meeting
   [{:keys [oa-service]} request]
-  (wrap-err #(do (oa/meeting-delete oa-service (parse-id request)) (ok nil))))
+  (wrap-err #(do (oa/meeting-delete oa-service (parse-id request)) (common/ok nil))))

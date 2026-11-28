@@ -3,14 +3,8 @@
   (:require
     [com.ruoyi.domain.business.bpm-mgmt :as mgmt]
     [com.ruoyi.web.controllers.business.util :as bu]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
-
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (def wrap-err bu/wrap-err)
@@ -33,26 +27,26 @@
 
 (defn list-items
   [{:keys [mgmt-service]} request]
-  (wrap-err #(ok (mgmt/list-items mgmt-service (module-of request) (bu/kquery request)))))
+  (wrap-err #(common/ok (mgmt/list-items mgmt-service (module-of request) (bu/kquery request)))))
 
 
 (defn get-item
   [{:keys [mgmt-service]} request]
-  (wrap-err #(ok (mgmt/get-item mgmt-service (module-of request) (parse-id request)))))
+  (wrap-err #(common/ok (mgmt/get-item mgmt-service (module-of request) (parse-id request)))))
 
 
 (defn create-item
   [{:keys [mgmt-service]} request]
   (wrap-err #(do (mgmt/create-item mgmt-service (module-of request) (:body-params request) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn update-item
   [{:keys [mgmt-service]} request]
   (wrap-err #(do (mgmt/update-item mgmt-service (module-of request) (parse-id request) (:body-params request) (current-user request))
-                 (ok nil))))
+                 (common/ok nil))))
 
 
 (defn delete-item
   [{:keys [mgmt-service]} request]
-  (wrap-err #(do (mgmt/delete-item mgmt-service (module-of request) (parse-id request)) (ok nil))))
+  (wrap-err #(do (mgmt/delete-item mgmt-service (module-of request) (parse-id request)) (common/ok nil))))

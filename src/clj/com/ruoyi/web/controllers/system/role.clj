@@ -3,14 +3,9 @@
   (:require
     [clojure.string]
     [com.ruoyi.domain.system.role :as role-service]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -29,7 +24,7 @@
         params {:role_name (not-empty (get raw "role_name"))
                 :role_key (not-empty (get raw "role_key"))
                 :status (not-empty (get raw "status"))}]
-    (ok (role-service/list-roles role-service params))))
+    (common/ok (role-service/list-roles role-service params))))
 
 
 (defn get-role
@@ -37,7 +32,7 @@
   [{:keys [role-service]} request]
   (let [role-id (parse-long (get-in request [:path-params :id]))]
     (if-let [role (role-service/find-role-by-id role-service role-id)]
-      (ok role)
+      (common/ok role)
       (fail "角色不存在"))))
 
 
@@ -48,7 +43,7 @@
     (let [body (:body-params request)
           _ (role-service/check-role-unique! role-service body nil)
           role-id (role-service/create-role! role-service body)]
-      (ok (str "创建成功: " role-id)))
+      (common/ok (str "创建成功: " role-id)))
     (catch Exception e (fail e))))
 
 
@@ -61,7 +56,7 @@
       (role-service/check-role-allowed! role-service role-id)
       (role-service/check-role-unique! role-service params role-id)
       (role-service/update-role! role-service params)
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e (fail e))))
 
 
@@ -73,7 +68,7 @@
       (role-service/check-role-allowed! role-service role-id)
       (role-service/check-role-unused! role-service role-id)
       (role-service/delete-role! role-service role-id)
-      (ok "删除成功"))
+      (common/ok "删除成功"))
     (catch Exception e (fail e))))
 
 
@@ -85,7 +80,7 @@
           status (get-in request [:body-params :status])]
       (role-service/check-role-allowed! role-service role-id)
       (role-service/update-role! role-service {:role-id role-id :status status})
-      (ok "状态修改成功"))
+      (common/ok "状态修改成功"))
     (catch Exception e (fail e))))
 
 
@@ -110,14 +105,14 @@
                      (if (string? v) (remove clojure.string/blank? (clojure.string/split v #",")) v))]
       (role-service/check-role-allowed! role-service role-id)
       (role-service/update-data-scope! role-service role-id (:data_scope params) dept-ids)
-      (ok "数据权限设置成功"))
+      (common/ok "数据权限设置成功"))
     (catch Exception e (fail e))))
 
 
 (defn option-select
   "获取角色选项列表(下拉框用)."
   [{:keys [role-service]} _]
-  (ok (mapv #(select-keys % [:role_id :role_name :role_key :role_sort :status])
+  (common/ok (mapv #(select-keys % [:role_id :role_name :role_key :role_sort :status])
             (role-service/list-roles role-service {:limit 999 :offset 0}))))
 
 
@@ -128,7 +123,7 @@
         role-id (:role_id q)
         user-name (:user_name q)
         phonenumber (:phonenumber q)]
-    (ok (role-service/list-allocated-users role-service
+    (common/ok (role-service/list-allocated-users role-service
                                            {:role-id role-id
                                             :user-name user-name
                                             :phonenumber phonenumber}))))
@@ -141,7 +136,7 @@
         role-id (:role_id q)
         user-name (:user_name q)
         phonenumber (:phonenumber q)]
-    (ok (role-service/list-unallocated-users role-service
+    (common/ok (role-service/list-unallocated-users role-service
                                              {:role-id role-id
                                               :user-name user-name
                                               :phonenumber phonenumber}))))
@@ -156,7 +151,7 @@
           user-id (:user_id params)]
       (role-service/check-admin-assignment! role-service (:actor request) role-id [user-id])
       (role-service/cancel-auth-user! role-service {:role-id role-id :user-id user-id})
-      (ok "取消成功"))
+      (common/ok "取消成功"))
     (catch Exception e (fail e))))
 
 
@@ -169,7 +164,7 @@
           user-ids (parse-user-ids (:user_ids q))]
       (role-service/check-admin-assignment! role-service (:actor request) role-id user-ids)
       (role-service/cancel-auth-user-all! role-service {:role-id role-id :user-ids user-ids})
-      (ok "批量取消成功"))
+      (common/ok "批量取消成功"))
     (catch Exception e (fail e))))
 
 
@@ -182,7 +177,7 @@
           user-ids (parse-user-ids (:user_ids q))]
       (role-service/check-admin-assignment! role-service (:actor request) role-id [])
       (role-service/select-auth-user-all! role-service {:role-id role-id :user-ids user-ids})
-      (ok "批量授权成功"))
+      (common/ok "批量授权成功"))
     (catch Exception e (fail e))))
 
 
@@ -190,4 +185,4 @@
   "获取角色部门树."
   [{:keys [dept-service role-service]} request]
   (let [role-id (parse-long (get-in request [:path-params :id]))]
-    (ok (role-service/dept-tree-by-role role-service role-id))))
+    (common/ok (role-service/dept-tree-by-role role-service role-id))))

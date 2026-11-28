@@ -2,14 +2,9 @@
   "参数配置控制器."
   (:require
     [com.ruoyi.domain.system.config :as config-service]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -28,7 +23,7 @@
   [{:keys [config-service]} request]
   (let [q (:query-params request)
         param (fn [k] (not-empty (str (or (get q k) (get q (keyword k)) ""))))]
-    (ok (config-service/list-configs config-service {:config_name (param "config_name")
+    (common/ok (config-service/list-configs config-service {:config_name (param "config_name")
                                                      :config_key (param "config_key")
                                                      :config_type (param "config_type")}))))
 
@@ -37,7 +32,7 @@
   [{:keys [config-service]} request]
   (let [config-id (parse-long (get-in request [:path-params :id]))]
     (if-let [cfg (config-service/find-config-by-id config-service config-id)]
-      (ok cfg)
+      (common/ok cfg)
       (fail "配置不存在"))))
 
 
@@ -46,7 +41,7 @@
   (try
     (let [params (assoc (:body-params request) :create_by (current-user-name request))
           config-id (config-service/create-config! config-service params)]
-      (ok (str "创建成功: " config-id)))
+      (common/ok (str "创建成功: " config-id)))
     (catch Exception e (fail (.getMessage e)))))
 
 
@@ -58,7 +53,7 @@
                      (assoc :config_id config-id)
                      (assoc :update_by (current-user-name request)))]
       (config-service/update-config! config-service params)
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e (fail (.getMessage e)))))
 
 
@@ -66,4 +61,4 @@
   [{:keys [config-service]} request]
   (let [config-id (parse-long (get-in request [:path-params :id]))]
     (config-service/delete-config! config-service config-id)
-    (ok "删除成功")))
+    (common/ok "删除成功")))

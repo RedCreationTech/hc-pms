@@ -3,6 +3,7 @@
   (:require
     [clojure.data.json :as json]
     [clojure.string :as str]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
 
@@ -28,13 +29,6 @@
 
 (defonce cache-data
   (atom (seed-cache)))
-
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- total-memory-bytes
@@ -74,7 +68,7 @@
 (defn cache-info
   "获取缓存整体信息."
   [_ _]
-  (ok {:name "Memory Cache"
+  (common/ok {:name "Memory Cache"
        :type "Clojure Atom"
        :keysCount (total-keys)
        :memoryUsed (memory-used-mb)
@@ -90,7 +84,7 @@
 (defn cache-names
   "获取缓存名称列表."
   [_ _]
-  (ok {:cacheNames (vec (keys @cache-data))}))
+  (common/ok {:cacheNames (vec (keys @cache-data))}))
 
 
 (defn cache-keys
@@ -99,7 +93,7 @@
   (let [ks (for [[cache-name entries] @cache-data
                  k (keys entries)]
              (str cache-name "::" (name k)))]
-    (ok {:keys (vec ks)
+    (common/ok {:keys (vec ks)
          :count (count ks)})))
 
 
@@ -108,7 +102,7 @@
   [_ request]
   (let [cache-name (get-in request [:path-params :cacheName])
         entries (get @cache-data cache-name {})]
-    (ok {:cacheName cache-name
+    (common/ok {:cacheName cache-name
          :keys (mapv name (keys entries))
          :count (count entries)})))
 
@@ -123,7 +117,7 @@
     (if (some? val)
       (swap! cache-stats update :hit inc)
       (swap! cache-stats update :miss inc))
-    (ok {:cacheName cache-name
+    (common/ok {:cacheName cache-name
          :cacheKey cache-key
          :value (if (some? val) (json/write-str val) "")})))
 
@@ -135,7 +129,7 @@
   [_ _]
   (reset! cache-data (seed-cache))
   (swap! cache-stats update :clear inc)
-  (ok "缓存已清空"))
+  (common/ok "缓存已清空"))
 
 
 (defn clear-cache-name
@@ -144,7 +138,7 @@
   (let [cache-name (get-in request [:path-params :cacheName])]
     (swap! cache-data assoc cache-name {})
     (swap! cache-stats update :clear inc)
-    (ok "缓存已清空")))
+    (common/ok "缓存已清空")))
 
 
 (defn clear-cache-key
@@ -154,7 +148,7 @@
         cache-key (get-in request [:path-params :cacheKey])]
     (swap! cache-data update cache-name dissoc cache-key)
     (swap! cache-stats update :clear inc)
-    (ok "缓存键已清除")))
+    (common/ok "缓存键已清除")))
 
 
 (defn clear-cache-all
@@ -162,4 +156,4 @@
   [_ _]
   (reset! cache-data (seed-cache))
   (reset! cache-stats {:get 0 :hit 0 :miss 0 :clear 0})
-  (ok "所有缓存已清空"))
+  (common/ok "所有缓存已清空"))

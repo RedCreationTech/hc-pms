@@ -6,14 +6,9 @@
     [com.ruoyi.infra.cron :as cron]
     [com.ruoyi.infra.db :as db]
     [com.ruoyi.infra.scheduler :as scheduler-core]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -34,7 +29,7 @@
 
 (defn list-jobs
   [{:keys [query-fn]} request]
-  (ok (query-fn :list-jobs (merge {:job_name nil :job_group nil :status nil}
+  (common/ok (query-fn :list-jobs (merge {:job_name nil :job_group nil :status nil}
                                   (:query-params request)))))
 
 
@@ -42,7 +37,7 @@
   [{:keys [query-fn]} request]
   (let [job-id (parse-long (get-in request [:path-params :id]))]
     (if-let [job (query-fn :find-job-by-id {:job_id job-id})]
-      (ok job)
+      (common/ok job)
       (fail "任务不存在"))))
 
 
@@ -65,7 +60,7 @@
           id (db/insert-and-get-id! query-fn db :create-job! params :last-insert-job-id :job_id)]
       (when-let [job (query-fn :find-job-by-id {:job_id id})]
         (scheduler-core/schedule-job! job))
-      (ok {:job_id id}))
+      (common/ok {:job_id id}))
     (catch Exception e
       (fail (.getMessage e)))))
 
@@ -83,7 +78,7 @@
       (query-fn :update-job! params)
       (when-let [job (query-fn :find-job-by-id {:job_id job-id})]
         (scheduler-core/reschedule-job! job))
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e
       (fail (.getMessage e)))))
 
@@ -96,7 +91,7 @@
       (query-fn :delete-job! {:job_id job-id})
       (when job
         (scheduler-core/unschedule-job! job-id (:job_group job)))
-      (ok "删除成功"))
+      (common/ok "删除成功"))
     (catch Exception e
       (fail (.getMessage e)))))
 
@@ -115,7 +110,7 @@
                        (-> norm
                            (dissoc :page_num :page_size)
                            (assoc :offset offset :page_size page-size)))]
-    (ok {:rows (query-fn :list-job-logs filters)
+    (common/ok {:rows (query-fn :list-job-logs filters)
          :total (-> (query-fn :count-job-logs filters) first :total)})))
 
 
@@ -124,7 +119,7 @@
   (try
     (let [job-id (parse-long (get-in request [:path-params :id]))]
       (query-fn :execute-job! {:job_id job-id})
-      (ok "执行成功"))
+      (common/ok "执行成功"))
     (catch Exception e
       (fail (.getMessage e)))))
 
@@ -143,7 +138,7 @@
       (if (= "0" status)
         (scheduler-core/resume-job! job-id (:job_group job))
         (scheduler-core/pause-job! job-id (:job_group job))))
-    (ok "状态修改成功")))
+    (common/ok "状态修改成功")))
 
 
 (defn run-once
@@ -152,11 +147,11 @@
   (let [job-id (parse-long (get-in request [:path-params :id]))
         job (when query-fn (query-fn :find-job-by-id {:job_id job-id}))]
     (scheduler-core/trigger-job! job-id (or (not-empty (:job_group job)) "DEFAULT"))
-    (ok (str "任务 " job-id " 已触发执行"))))
+    (common/ok (str "任务 " job-id " 已触发执行"))))
 
 
 (defn clean-logs
   "清空任务日志."
   [{:keys [query-fn]} _]
   (query-fn :clean-job-logs! {})
-  (ok "日志已清空"))
+  (common/ok "日志已清空"))

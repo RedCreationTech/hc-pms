@@ -11,7 +11,8 @@
 (def resource-dir "resources/public/")
 
 
-(defn- ok
+(defn ok
+  "构造成功响应. 各控制器共用, 避免每个 ns 重复同一份响应装配."
   ([data] (ok 200 "操作成功" data))
   ([code msg data]
    (-> (response/response {:code code :msg msg :data data})

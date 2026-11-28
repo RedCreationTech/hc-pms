@@ -5,14 +5,9 @@
     [com.ruoyi.domain.system.user :as user-service]
     [com.ruoyi.infra.online :as online]
     [com.ruoyi.infra.security :as security]
+    [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
 
-
-(defn- ok
-  ([data] (ok 200 "操作成功" data))
-  ([code msg data]
-   (-> (response/response {:code code :msg msg :data data})
-       (response/content-type "application/json"))))
 
 
 (defn- fail
@@ -27,7 +22,7 @@
   (let [identity (:identity request)
         user-id (:user-id identity)]
     (if-let [user (user-service/find-user-by-id user-service user-id)]
-      (ok (select-keys user [:user_id :user_name :nick_name :avatar :email :phonenumber :sex]))
+      (common/ok (select-keys user [:user_id :user_name :nick_name :avatar :email :phonenumber :sex]))
       (fail "用户不存在"))))
 
 
@@ -41,7 +36,7 @@
           params (merge (select-keys (:body-params request) [:nick_name :email :phonenumber :sex])
                         {:user-id user-id :update_by (:user-name identity "")})]
       (user-service/update-user! user-service params)
-      (ok "更新成功"))
+      (common/ok "更新成功"))
     (catch Exception e
       (fail (.getMessage e)))))
 
@@ -70,7 +65,7 @@
           avatar-url (when avatarfile (save-avatar! avatarfile))]
       (when avatar-url
         (user-service/update-user! user-service {:user-id user-id :avatar avatar-url}))
-      (ok {:avatar avatar-url}))
+      (common/ok {:avatar avatar-url}))
     (catch Exception e
       (fail (.getMessage e)))))
 
@@ -90,7 +85,7 @@
               (user-service/update-user! user-service {:user-id user-id :password new_password})
               ;; 改密后此前签发的全部令牌失效 (含当前会话), 前端提示重新登录
               (online/revoke-user! user-id (:user_name user))
-              (ok 200 "密码修改成功, 请重新登录" {:relogin true}))
+              (common/ok 200 "密码修改成功, 请重新登录" {:relogin true}))
             (fail "旧密码错误")))))
     (catch Exception e
       (fail (.getMessage e)))))
