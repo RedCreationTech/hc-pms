@@ -697,8 +697,8 @@
     key))
 
 
-(defn- model-row
-  "新模型入库行: 未传字段补默认值, BPMN 缺省用骨架, 版本从 1 起."
+(defn- model-defaults
+  "新模型的基础字段: 未传时补默认值(BPMN 缺省用骨架, 版本从 1 起, 开关默认 '1')."
   [params key user]
   {:model_key key :model_name (or (:model_name params) key)
    :category_id (or (:category_id params) 0) :version 1
@@ -706,23 +706,30 @@
    :form_id (or (:form_id params) 0)
    :form_custom_create_path (or (:form_custom_create_path params) "")
    :form_custom_view_path (or (:form_custom_view_path params) "")
-   :form_json (:form_json params) :fields_permission (:fields_permission params)
    :bpmn_xml (or (:bpmn_xml params) (default-model-bpmn key))
-   :deployment_id (:deployment_id params) :status (or (:status params) "1")
+   :status (or (:status params) "1")
    :icon (or (:icon params) "")
    :order_num (or (:order_num params) 0)
-   :start_user_ids (:start_user_ids params)
-   :start_dept_ids (:start_dept_ids params)
-   :manager_user_ids (:manager_user_ids params)
-   :process_id_rule (:process_id_rule params)
    :auto_approval_type (or (:auto_approval_type params) "NONE")
-   :name_rule (:name_rule params) :summary_fields (:summary_fields params)
    :print_template_enable (or (:print_template_enable params) "0")
-   :webhooks (:webhooks params)
-   :print_template_html (:print_template_html params)
    :allow_cancel (or (:allow_cancel params) "1")
    :allow_withdraw (or (:allow_withdraw params) "1")
    :create_by (or user "") :remark (or (:remark params) "")})
+
+
+(def ^:private model-passthrough-keys
+  "原样取自请求的模型字段(缺省时 nil, 由 SQL 层处理)."
+  [:form_json :fields_permission :deployment_id :start_user_ids :start_dept_ids
+   :manager_user_ids :process_id_rule :name_rule :summary_fields :webhooks
+   :print_template_html])
+
+
+(defn- model-row
+  "新模型入库行: 基础字段补默认, 其余字段原样透传.
+   透传字段即使缺省也显式保留为 nil(HugSQL 要求所有命名参数都存在)."
+  [params key user]
+  (merge (model-defaults params key user)
+         (into {} (map (fn [k] [k (get params k)])) model-passthrough-keys)))
 
 
 (defn model-create
