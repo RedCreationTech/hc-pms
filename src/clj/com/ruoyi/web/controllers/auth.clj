@@ -110,31 +110,50 @@
         (error 403 "用户已被停用"))))
 
 
+(defn- captcha-gate
+  "验证码前置校验: 未开启验证码直接放行; 开启时要求 uuid 与未过期且匹配的验证码.
+   无论通过与否都消费该 uuid(一次性)."
+  [q body]
+  (let [{:keys [uuid captcha]} body
+        ok? (or (not (captcha-enabled? q)) (and (seq uuid) (captcha-valid? uuid captcha)))]
+    (when (seq uuid) (swap! captcha/captcha-store dissoc uuid))
+    ok?))
+
+
+(defn- locked-response
+  "账号已锁定: 记失败日志并返回锁定提示."
+  [user-service username login-ip]
+  (login-log! user-service username login-ip "1" (login-guard/lock-message))
+  (error 400 (login-guard/lock-message)))
+
+
+(defn- verify-and-sign-in
+  "校验凭据: 通过则按账号状态签发令牌, 否则计失败并提示."
+  [user-service username password login-ip]
+  (let [user (user-service/find-user-by-name user-service username)]
+    (if (verify-credentials? password user)
+      (authenticate! user-service user login-ip)
+      (reject-bad-password user-service username login-ip))))
+
+
 (defn login
   "用户登录: 按参数校验验证码, 失败锁定, 统一的用户名或密码错误提示, 签发带会话编号的令牌并登记在线会话."
   [{:keys [user-service]} request]
-  (let [{:keys [username password captcha uuid]} (:body-params request)
+  (let [{:keys [username password]} (:body-params request)
         username (some-> username str str/trim)
-        login-ip (get-in request [:headers "x-forwarded-for"] (:remote-addr request "127.0.0.1"))
-        need-captcha? (captcha-enabled? (:query-fn user-service))
-        captcha-ok? (or (not need-captcha?) (and (seq uuid) (captcha-valid? uuid captcha)))]
-    (when (seq uuid) (swap! captcha/captcha-store dissoc uuid))
+        login-ip (get-in request [:headers "x-forwarded-for"] (:remote-addr request "127.0.0.1"))]
     (cond
-      (not captcha-ok?)
+      (not (captcha-gate (:query-fn user-service) (:body-params request)))
       (error 400 "验证码错误或已过期")
 
       (or (str/blank? username) (str/blank? password))
       (error 400 "用户名和密码不能为空")
 
       (login-guard/locked? username)
-      (do (login-log! user-service username login-ip "1" (login-guard/lock-message))
-          (error 400 (login-guard/lock-message)))
+      (locked-response user-service username login-ip)
 
       :else
-      (let [user (user-service/find-user-by-name user-service username)]
-        (if (verify-credentials? password user)
-          (authenticate! user-service user login-ip)
-          (reject-bad-password user-service username login-ip))))))
+      (verify-and-sign-in user-service username password login-ip))))
 
 
 (defn get-info
