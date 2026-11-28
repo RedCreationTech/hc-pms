@@ -25,27 +25,21 @@
 ;;   4 = 授权    5 = 导出    6 = 导入    7 = 强退
 ;;   9 = 清空
 
+(def ^:private type-rules
+  "HTTP 方法 → [[URI 正则 业务类型] ... 缺省类型]; 按顺序取第一条命中, 末项为缺省."
+  {:post [[#"\/auth\/logout" 7] [#"\/import" 6] 1]
+   :put [[#"\/run" 0] [#"\/changeStatus" 2] [#"\/resetPwd" 2]
+         [#"\/dataScope" 4] [#"\/authUser" 4] 2]
+   :delete [[#"\/clear" 9] [#"\/api\/system\/oper-log$" 9] [#"\/api\/system\/login-log$" 9] 3]})
+
+
 (defn- infer-business-type
   "根据 HTTP 方法和 URI 推测业务类型."
   [method uri]
-  (case method
-    :post (or (some (fn [[re t]] (when (re-find re uri) t))
-                    [[#"\/auth\/logout" 7]
-                     [#"\/import" 6]])
-              1)                                    ; 新增
-    :put  (or (some (fn [[re t]] (when (re-find re uri) t))
-                    [[#"\/run" 0]
-                     [#"\/changeStatus" 2]
-                     [#"\/resetPwd" 2]
-                     [#"\/dataScope" 4]
-                     [#"\/authUser" 4]])
-              2)                                    ; 修改
-    :delete (or (some (fn [re] (when (re-find re uri) 9))
-                      [#"\/clear"
-                       #"\/api\/system\/oper-log$"
-                       #"\/api\/system\/login-log$"])
-                3)                                  ; 删除
-    0)) ; 默认其他
+  (if-some [rules (get type-rules method)]
+    (or (some (fn [[re t]] (when (re-find re uri) t)) (butlast rules))
+        (peek rules))
+    0))
 
 
 (defn- infer-title
