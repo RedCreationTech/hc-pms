@@ -59,21 +59,32 @@
                            (if (:pms-error (ex-data e)) [(.getMessage e)] (throw e))))])))
 
 
+(def ^:private read-models
+  "持久化对象类型 -> 列表行派生函数; 未列出的类型只脱去正文原样返回."
+  {"risk" reviews/risk-read-model
+   "action" collab/action-read-model
+   "issue" collab/issue-read-model
+   "comm-plan" stakeholders/comm-plan-read-model
+   "stakeholder" stakeholders/stakeholder-read-model
+   "change" approval/change-read-model
+   "gate" gates/gate-read-model})
+
+
+(defn- section-rows
+  "取某工作台集合的全部记录, 脱去附件正文后按类型派生."
+  [q project kind]
+  (let [read-model (get read-models kind)]
+    (mapv #(cond-> (dissoc % :content) read-model read-model)
+          (store/records q project kind))))
+
+
 (defn workspace
   "返回当前项目治理对象版本列表及需求追踪矩阵,附件正文须经独立下载接口读取."
   [svc actor id]
   (k/read! svc actor id "pms:project:query"
            (fn [q project]
              (let [data (into {} (for [[section kind] sections]
-                                   [section (mapv #(cond-> (dissoc % :content)
-                                                     (= kind "risk") reviews/risk-read-model
-                                                     (= kind "action") collab/action-read-model
-                                                     (= kind "issue") collab/issue-read-model
-                                                     (= kind "comm-plan") stakeholders/comm-plan-read-model
-                                                     (= kind "stakeholder") stakeholders/stakeholder-read-model
-                                                     (= kind "change") approval/change-read-model
-                                                     (= kind "gate") gates/gate-read-model)
-                                                  (store/records q project kind))]))
+                                   [section (section-rows q project kind)]))
                    actions-by-meeting (group-by :meeting_id (:actions data))
                    raci-loads (stakeholders/raci-r-loads (:raci data))
                    owner-loads (collab/owner-workloads (:issues data) (:risks data) (:actions data))
