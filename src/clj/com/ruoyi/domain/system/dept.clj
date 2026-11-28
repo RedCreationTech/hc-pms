@@ -91,6 +91,36 @@
     dept-id))
 
 
+(defn- check-parent!
+  "校验上级部门合法: 不能是自己, 移动时不能挂到自己的下级之下."
+  [query-fn dept-id parent-id moving?]
+  (when (= parent-id dept-id)
+    (throw (bad-request "上级部门不能是自己")))
+  (when moving?
+    (let [below (data-scope/descendant-ids (query-fn :list-all-depts {}) dept-id)]
+      (when (contains? below parent-id)
+        (throw (bad-request "上级部门不能是自己的下级部门"))))))
+
+
+(defn- check-disable!
+  "停用部门前要求其下级部门均已停用."
+  [query-fn dept-id existing params]
+  (when (and (= "1" (str (:status params))) (not= "1" (str (:status existing)))
+             (pos? (long (or (:total (query-fn :count-enabled-child-depts {:dept_id dept-id})) 0))))
+    (throw (bad-request "该部门包含未停用的下级部门, 不能停用"))))
+
+
+(defn- dept-update-row
+  "更新部门静态 SQL 行: 未提交字段置 nil, 移动时才改父级与祖级."
+  [params dept-id moving? parent-id ancestors]
+  (merge {:parent_id nil :ancestors nil :dept_name nil :order_num nil
+          :leader nil :phone nil :email nil :status nil :update_by nil}
+         (select-keys params [:dept_name :order_num :phone :email :status :update_by])
+         {:dept_id dept-id
+          :parent_id (when moving? parent-id)
+          :ancestors ancestors}))
+
+
 (defn update-dept!
   "更新部门. 移动时校验不能挂到自己或下级之下, 并级联更新下级祖级; 停用时要求下级部门均已停用."
   [{:keys [query-fn]} params]
@@ -98,26 +128,13 @@
         existing (query-fn :find-dept-by-id {:dept_id dept-id})
         _ (when-not existing (throw (ex-info "部门不存在" {:status 404})))
         parent-id (->long (:parent_id params))
-        moving? (and (some? parent-id) (not= parent-id (->long (:parent_id existing))))]
-    (when (= parent-id dept-id)
-      (throw (bad-request "上级部门不能是自己")))
-    (when moving?
-      (let [below (data-scope/descendant-ids (query-fn :list-all-depts {}) dept-id)]
-        (when (contains? below parent-id)
-          (throw (bad-request "上级部门不能是自己的下级部门")))))
-    (check-name-unique! query-fn (or parent-id (->long (:parent_id existing)))
-                        (or (:dept_name params) (:dept_name existing)) dept-id)
-    (when (and (= "1" (str (:status params))) (not= "1" (str (:status existing)))
-               (pos? (long (or (:total (query-fn :count-enabled-child-depts {:dept_id dept-id})) 0))))
-      (throw (bad-request "该部门包含未停用的下级部门, 不能停用")))
-    (let [ancestors (when moving? (ancestors-for query-fn parent-id))
-          row (merge {:parent_id nil :ancestors nil :dept_name nil :order_num nil
-                      :leader nil :phone nil :email nil :status nil :update_by nil}
-                     (select-keys params [:dept_name :order_num :phone :email :status :update_by])
-                     {:dept_id dept-id
-                      :parent_id (when moving? parent-id)
-                      :ancestors ancestors})]
-      (query-fn :update-dept! row)
+        moving? (and (some? parent-id) (not= parent-id (->long (:parent_id existing))))
+        effective-parent (or parent-id (->long (:parent_id existing)))]
+    (check-parent! query-fn dept-id parent-id moving?)
+    (check-name-unique! query-fn effective-parent (or (:dept_name params) (:dept_name existing)) dept-id)
+    (check-disable! query-fn dept-id existing params)
+    (let [ancestors (when moving? (ancestors-for query-fn parent-id))]
+      (query-fn :update-dept! (dept-update-row params dept-id moving? parent-id ancestors))
       (when (contains? params :leader_id)
         (query-fn :update-dept-leader! (assoc (leader-fields query-fn (:leader_id params)) :dept_id dept-id)))
       (when moving?
