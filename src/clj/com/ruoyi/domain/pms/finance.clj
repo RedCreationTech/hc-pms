@@ -142,15 +142,17 @@
   "税相关派生: 仅当可算且税率口径一致(taxable)时给出税额/税率/税后净利与净利率."
   [v rev computable tax-file]
   (let [same-tax (and tax-file (or (nil? (:currency v)) (= (:currency v) (:base_currency tax-file))))
-        taxable (boolean (and computable same-tax))
-        vat-minor (when taxable (taxable-minor rev (:vat_rate tax-file)))
-        net-rate-minor (when taxable (taxable-minor rev (:net_rate tax-file)))
-        net-minor (when taxable (- (- rev vat-minor) net-rate-minor))]
-    {:taxable taxable
-     :vat_rate (when taxable (:vat_rate tax-file))
-     :tax_amount (when taxable (money/money vat-minor))
-     :net_margin (when taxable (money/money net-minor))
-     :net_margin_pct (when taxable (rm/pct rev net-minor))}))
+        taxable (boolean (and computable same-tax))]
+    (if-not taxable
+      {:taxable false :vat_rate nil :tax_amount nil :net_margin nil :net_margin_pct nil}
+      (let [vat-minor (taxable-minor rev (:vat_rate tax-file))
+            net-rate-minor (taxable-minor rev (:net_rate tax-file))
+            net-minor (- (- rev vat-minor) net-rate-minor)]
+        {:taxable true
+         :vat_rate (:vat_rate tax-file)
+         :tax_amount (money/money vat-minor)
+         :net_margin (money/money net-minor)
+         :net_margin_pct (rm/pct rev net-minor)}))))
 
 
 (defn- margin-row
