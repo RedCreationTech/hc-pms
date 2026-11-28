@@ -562,6 +562,16 @@
       (when child-node (emit child-node el-id)))))
 
 
+(defn- condition-flow-specs
+  "条件分支节点的各条件出线: 先展开子节点拿到目标 id, 再按条件表达式生成出线描述."
+  [el-id condition-nodes emit]
+  (mapv (fn [cn]
+          (let [cid (emit (:child-node cn) nil)]
+            {:src el-id :tgt cid :cond? true
+             :expr (or (:expression cn) "${approved == true}")}))
+        condition-nodes))
+
+
 (defn- emit-node
   "把一棵节点树展开为元素 XML 与出线: 先递归子节点拿到网关 default 目标 id, 再写本体."
   [node parent-id {:keys [parts flows gw-counter users groups emit]}]
@@ -572,21 +582,17 @@
         branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
         cand (config->candidate-attrs config users groups)
         ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
-        cond-flows (when branch?
-                     (mapv (fn [cn]
-                             (let [cid (emit (:child-node cn) nil)]
-                               {:src el-id :tgt cid :cond? true
-                                :expr (or (:expression cn) "${approved == true}")}))
-                           condition-nodes))
+        cond-flows (when branch? (condition-flow-specs el-id condition-nodes emit))
         default-cid (when (and branch? child-node) (emit child-node nil))
         multi-el (when (contains? user-task-types type) (multi-instance-el el-id config))
-        {:keys [element timeout]} (element-xml tag el-id node cand multi-el router? default-cid)]
+        {:keys [element timeout]} (element-xml tag el-id node cand multi-el router? default-cid)
+        add-flow! (fn [flow] (swap! flows conj flow))]
     (swap! parts conj element)
     (when timeout (swap! parts conj timeout))
     (when parent-id
-      (swap! flows conj {:src parent-id :tgt el-id :cond? false}))
+      (add-flow! {:src parent-id :tgt el-id :cond? false}))
     (emit-children emit el-id branch? router? cond-flows default-cid config child-node
-                   #(swap! flows conj %))
+                   add-flow!)
     el-id))
 
 
