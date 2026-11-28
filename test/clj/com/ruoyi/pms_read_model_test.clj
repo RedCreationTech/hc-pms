@@ -298,3 +298,21 @@
         (is (= [{:level "a" :count 2} {:level "b" :count 1} {:level "c" :count 0}]
                (rm/count-rows catalog :level (fn [k] (count (filterv #(= k (:k %)) rows)))))))
       (is (= [] (rm/count-rows [] :type (fn [_] 0)))))))
+
+
+;; ---------- Batch 11: lowest-bucket 数值分档阶梯收敛门 ----------
+
+(deftest lowest-bucket-picks-first-satisfied-floor
+  (let [floors [[:high 100] [:moderate 50] [:major 10]]]
+    (testing "命中最高满足档, 边界取 >= 闭区间"
+      (is (= :high (rm/lowest-bucket 100 floors :minor)))
+      (is (= :high (rm/lowest-bucket 999 floors :minor)))
+      (is (= :moderate (rm/lowest-bucket 99 floors :minor)))
+      (is (= :moderate (rm/lowest-bucket 50 floors :minor)))
+      (is (= :major (rm/lowest-bucket 49 floors :minor)))
+      (is (= :major (rm/lowest-bucket 10 floors :minor))))
+    (testing "低于全部门槛落到其余档"
+      (is (= :minor (rm/lowest-bucket 9 floors :minor)))
+      (is (= :minor (rm/lowest-bucket 0 floors :minor))))
+    (testing "空门槛表直接返回其余档"
+      (is (= :minor (rm/lowest-bucket 5 [] :minor))))))

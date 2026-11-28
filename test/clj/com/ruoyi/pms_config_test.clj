@@ -267,6 +267,21 @@
     (is (fn? q))))
 
 
+(deftest enforce-guards-only-on-enforced-published-rule
+  (let [rule {:kind "coding-rule" :object_type "task" :status "published" :enforced true
+              :pattern "T-{YYYY}-{SEQ:3}" :published_at "2026-01-01"}
+        q-of (fn [rules] (fn [id & _] (when (= id :config/list) rules)))]
+    (testing "无规则或规则未强制时原值放行"
+      (is (= "任意值" (config/enforce! (q-of []) "task" "任意值")))
+      (is (= "任意值" (config/enforce! (q-of [(assoc rule :enforced false)]) "task" "任意值"))))
+    (testing "其他对象类型的强制规则不拦截"
+      (is (= "任意值" (config/enforce! (q-of [(assoc rule :object_type "project")]) "task" "任意值"))))
+    (testing "强制规则下不合规编号 400, 合规编号原值返回"
+      (let [q (q-of [rule])]
+        (is (= 400 (error-status #(config/enforce! q "task" "BAD-X"))))
+        (is (re-matches (re-pattern "T-[0-9]{4}-[0-9]{3}") (config/enforce! q "task" "T-2026-007")))))))
+
+
 ;; batch49 (mutator 方向: cover the uncovered): 模板实例化的执行锁与节点编号占用两门.
 ;; batch51 (mutator 方向: cover the uncovered): config 剩余缺口 — strings! 上限, 模板 delivery 两门, 目录导入/列举, sequence-count 三分支.
 (deftest config-template-arrays-delivery-gates-and-code-counts
