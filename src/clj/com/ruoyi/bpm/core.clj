@@ -1380,6 +1380,14 @@
   (move-to-activity! engine (.getProcessInstanceId t) (.getTaskDefinitionKey t) return-node))
 
 
+(defn- reject-by-gateway!
+  "无条件驳回到网关: 完成任务并写入 approved=false, 由网关条件分流."
+  [^ProcessEngine engine task-id user comment sign-pic-url]
+  (complete* engine task-id user (cond-> {:approved false}
+                                   comment (assoc :comment comment)
+                                   sign-pic-url (assoc :sign-pic-url sign-pic-url))))
+
+
 (defn reject!
   "审批驳回:完成任务,写入 approved=false.
    若显式传入 return-node-id(前端从 return-list 选择)或任务节点配置了
@@ -1390,17 +1398,14 @@
   ([^ProcessEngine engine task-id user comment return-node-id]
    (reject! engine task-id user comment return-node-id nil))
   ([^ProcessEngine engine task-id user comment return-node-id sign-pic-url]
-   (let [ts (.getTaskService engine)
-         t (some-> (.taskId (.createTaskQuery ts) task-id) .singleResult)
-         node-config (when t (node-config-of engine t))
-         return-node (reject-return-node return-node-id node-config)]
+   (let [t (some-> (.taskId (.createTaskQuery (.getTaskService engine)) task-id) .singleResult)
+         return-node (when t
+                       (reject-return-node return-node-id (node-config-of engine t)))]
      (cond
        (and t (= reject-to-start-marker return-node)) (reject-to-start! engine t comment)
        (and t return-node) (reject-to-node! engine t comment return-node)
        ;; 终止流程(FINISH_PROCESS)或无条件: complete + approved=false 走网关
-       :else (complete* engine task-id user (cond-> {:approved false}
-                                              comment (assoc :comment comment)
-                                              sign-pic-url (assoc :sign-pic-url sign-pic-url))))
+       :else (reject-by-gateway! engine task-id user comment sign-pic-url))
      true)))
 
 
@@ -1605,27 +1610,45 @@
         true))))
 
 
+(defn- start-activity-id
+  "历史中最早一次 startEvent 的活动 id, 无则 nil."
+  [^ProcessEngine engine process-instance-id]
+  (some-> (.createHistoricActivityInstanceQuery (.getHistoryService engine))
+          (.processInstanceId process-instance-id)
+          (.activityType "startEvent")
+          (.orderByHistoricActivityInstanceStartTime)
+          (.asc)
+          .list first (.getActivityId)))
+
+
+(defn- move-all-to-activity!
+  "把若干活动节点一次性迁移到目标活动."
+  [^ProcessEngine engine process-instance-id activity-ids target-id]
+  (let [builder (.createChangeActivityStateBuilder (.getRuntimeService engine))]
+    (.processInstanceId builder process-instance-id)
+    (doseq [act activity-ids]
+      (.moveActivityIdTo builder act target-id))
+    (.changeState builder)))
+
+
+(defn- check-withdraw-to-start!
+  "撤回到起始节点的入口校验: 流程未结束且能找到起始节点."
+  [process-instance-id active start-act]
+  (when (empty? active)
+    (throw (conflict! "流程已结束，无法撤回" {:process-instance-id process-instance-id})))
+  (when-not start-act
+    (throw (not-found! "找不到流程起始节点" {:process-instance-id process-instance-id})))
+  start-act)
+
+
 (defn withdraw-to-start!
   "发起人撤回到起始节点:把所有活动迁移回 startEvent,流程重新走线."
   [^ProcessEngine engine process-instance-id]
-  (let [hs (.getHistoryService engine)
-        start-act (some-> (.createHistoricActivityInstanceQuery hs)
-                          (.processInstanceId process-instance-id)
-                          (.activityType "startEvent")
-                          (.orderByHistoricActivityInstanceStartTime)
-                          (.asc)
-                          .list first (.getActivityId))
-        active (active-activity-ids-safe engine process-instance-id)]
-    (when (empty? active)
-      (throw (conflict! "流程已结束，无法撤回" {:process-instance-id process-instance-id})))
-    (when-not start-act
-      (throw (not-found! "找不到流程起始节点" {:process-instance-id process-instance-id})))
-    (let [rt (.getRuntimeService engine)
-          builder (.createChangeActivityStateBuilder rt)]
-      (.processInstanceId builder process-instance-id)
-      (doseq [act active]
-        (.moveActivityIdTo builder act start-act))
-      (.changeState builder))
+  (let [active (active-activity-ids-safe engine process-instance-id)
+        start-act (check-withdraw-to-start!
+                    process-instance-id active
+                    (start-activity-id engine process-instance-id))]
+    (move-all-to-activity! engine process-instance-id active start-act)
     true))
 
 
