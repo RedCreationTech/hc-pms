@@ -6,6 +6,7 @@
     [com.ruoyi.domain.pms.delivery :as delivery]
     [com.ruoyi.domain.pms.delivery.fieldwork :as fieldwork]
     [com.ruoyi.domain.pms.delivery.materials :as materials]
+    [com.ruoyi.domain.pms.delivery.shipping :as shipping]
     [com.ruoyi.domain.pms.delivery.store :as dstore]
     [com.ruoyi.domain.pms.governance :as gov]
     [com.ruoyi.domain.pms.planning :as planning]
@@ -900,3 +901,80 @@
         (is (= 0 (:unresolved (tw))))
         (is (= 1 (:total (tw))))
         (is (= 100 (:closure-pct (:service_closure (delivery/workspace *service* (actor 9501) id)))))))))
+
+
+;; ── shipping-ready!: 发运前核对的三类 409 与放行, 纯桩不依赖数据库 ──────
+
+(defn- shipping-q
+  "构造 shipping-ready! 所需的罐头查询: issues 为阻塞问题行, config 为执行链配置,
+   assemblies 为装配 id->记录, tests 为 [装配 id 类型 状态] 三元组."
+  [{:keys [issues config assemblies tests]}]
+  (fn [name params]
+    (case name
+      (:gov/list :delivery/list) (case (:kind params)
+                  "issue" (or issues [])
+                  "configuration" (when config [{:record_id "cfg" :payload (json/generate-string config)}])
+                  "assembly" (mapv (fn [a] {:record_id (:id a) :payload "{}" :status (:status a)})
+                                   (or assemblies []))
+                  "test" (mapv (fn [[aid type status]]
+                                 {:record_id (str aid "-" type)
+                                  :payload (json/generate-string
+                                             (cond-> {}
+                                               (#{"FAT" "SAT"} type)
+                                               (assoc :prerequisite_test_ids
+                                                      (into {} (for [pre (if (= type "FAT") ["SIT"] ["SIT" "FAT"])]
+                                                                 [pre (str aid "-" pre)])))))
+                                  :assembly_id aid
+                                  :test_type type :status status})
+                               (or tests []))
+                  [])
+      :delivery/record (let [id (:record_id params)]
+                         (when-let [a (first (filter #(= id (:id %)) (or assemblies [])))]
+                           {:record_id (:id a) :kind "assembly" :payload "{}" :status (:status a)}))
+      nil)))
+
+(defn- shipping-error
+  "求 shipping-ready! 结果: 通过返回 true, 被拒返回 [状态 消息]."
+  [stub shipment]
+  (try
+    (shipping/shipping-ready! (shipping-q stub) {:project_id 1} shipment)
+    (catch clojure.lang.ExceptionInfo e [(:status (ex-data e)) (.getMessage e)])))
+
+(deftest shipping-ready-guards-and-pass
+  (let [cfg {:required_stages ["materials" "assembly" "quality" "shipment"]
+             :required_test_types ["SIT" "FAT" "SAT"]}
+        ship {:assembly_ids ["A1"] :preconditions {}}]
+    (testing "仍有未关闭的阻塞问题时拒绝发运"
+      (is (= [409 "仍有未独立关闭的阻塞问题,不能发运"]
+             (shipping-error {:config cfg
+                              :issues [{:id "I1" :severity "blocker" :status "open"}]
+                              :assemblies [{:id "A1" :status "approved"}]
+                              :tests [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]]}
+                             ship))))
+    (testing "阻塞问题已关闭则放行该检查"
+      (is (true? (shipping-error {:config cfg
+                                  :issues [{:id "I1" :severity "blocker" :status "closed"}]
+                                  :assemblies [{:id "A1" :status "approved"}]
+                                  :tests [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]]}
+                                 ship))))
+    (testing "装配未交检通过时拒绝 (状态门)"
+      (is (= 409 (first (shipping-error {:config cfg
+                                         :assemblies [{:id "A1" :status "draft"}]
+                                         :tests [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]]}
+                                        ship)))))
+    (testing "质量环节启用且缺少已批准试验时拒绝并指明类型"
+      (is (= [409 "发运范围缺少已批准试验: FAT"]
+             (shipping-error {:config cfg
+                              :assemblies [{:id "A1" :status "approved"}]
+                              :tests [["A1" "SIT" "approved"]]}
+                             ship))))
+    (testing "未启用质量环节时不查试验, 直接放行"
+      (is (true? (shipping-error {:config (assoc cfg :required_stages ["materials" "assembly"])
+                                  :assemblies [{:id "A1" :status "approved"}]
+                                  :tests []}
+                                 ship))))
+    (testing "全部条件满足时放行"
+      (is (true? (shipping-error {:config cfg
+                                  :assemblies [{:id "A1" :status "approved"}]
+                                  :tests [["A1" "SIT" "approved"] ["A1" "FAT" "approved"]]}
+                                 ship))))))
