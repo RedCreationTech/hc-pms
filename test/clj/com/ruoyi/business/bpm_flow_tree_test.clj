@@ -172,3 +172,23 @@
         (is (= "" (run {:candidate-strategy s})) s)))
     (testing "无策略返回空串"
       (is (= "" (run {}))))))
+
+
+;; ── node-shape: 节点 BPMN 形态推导 ─────────────────────────────────────
+
+(deftest node-shape-derives-tag-router-and-branch
+  (let [shape #'bpm-flow/node-shape]
+    (testing "路由分支节点渲染为排他网关"
+      (is (= {:router? true :tag "exclusiveGateway" :branch? false}
+             (shape {:type "ROUTER_BRANCH_NODE"}))))
+    (testing "普通用户任务按类型映射标签且非分支"
+      (is (= {:router? false :tag "userTask" :branch? false}
+             (shape {:type "USER_TASK_NODE"}))))
+    (testing "条件分支必须有子条件节点才成立"
+      (is (true? (:branch? (shape {:type "CONDITION_BRANCH_NODE"
+                                   :condition-nodes [{:child-node {:id "a"}}]}))))
+      (is (false? (:branch? (shape {:type "CONDITION_BRANCH_NODE" :condition-nodes []}))))
+      (is (false? (:branch? (shape {:type "CONDITION_BRANCH_NODE"})))))
+    (testing "非 BRANCH 类型无论有无子节点都不是分支"
+      (is (false? (:branch? (shape {:type "USER_TASK_NODE"
+                                    :condition-nodes [{:child-node {:id "a"}}]})))))))

@@ -572,14 +572,21 @@
         condition-nodes))
 
 
+(defn- node-shape
+  "树节点的 BPMN 形态: 路由分支渲染为排他网关, 条件分支需有子条件节点才成立."
+  [{:keys [type condition-nodes]}]
+  (let [router? (= type "ROUTER_BRANCH_NODE")]
+    {:router? router?
+     :tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
+     :branch? (boolean (and (str/includes? (or type "") "BRANCH") (seq condition-nodes)))}))
+
+
 (defn- emit-node
   "把一棵节点树展开为元素 XML 与出线: 先递归子节点拿到网关 default 目标 id, 再写本体."
   [node parent-id {:keys [parts flows gw-counter users groups emit]}]
   (let [{:keys [id type child-node condition-nodes config]} node
-        router? (= type "ROUTER_BRANCH_NODE")
-        tag (if router? "exclusiveGateway" (tree-node-type->bpmn type))
+        {:keys [router? tag branch?]} (node-shape node)
         el-id (element-id id type gw-counter)
-        branch? (and (str/includes? (or type "") "BRANCH") (seq condition-nodes))
         cand (config->candidate-attrs config users groups)
         ;; 先递归子节点拿到出线目标 id(网关 default 属性需要默认线 id)
         cond-flows (when branch? (condition-flow-specs el-id condition-nodes emit))
