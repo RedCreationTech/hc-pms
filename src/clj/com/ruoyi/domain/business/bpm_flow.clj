@@ -257,6 +257,28 @@
   (str " flowable:candidateGroups=\"" (escape-xml (group-ids prefix ids)) "\""))
 
 
+(def ^:private candidate-groups
+  "候选策略 → [分组前缀, 取值参数字段]; 同类策略共用一种分组落地方式."
+  {"ROLE" ["role" :role-ids]
+   "DEPT_MEMBER" ["dept" :dept-ids]
+   "DEPT_LEADER" ["dept-leader" :dept-ids]
+   "MULTI_LEVEL_DEPT_LEADER" ["dept-leader" :dept-ids]
+   "POST" ["post" :post-ids]})
+
+
+(def ^:private candidate-users
+  "候选策略 → 从 (candidate-param, groups) 取用户 id 序列的函数 (用户名在渲染时解析)."
+  {"USER" (fn [param _] (or (:user-ids param) []))
+   "USER_GROUP" (fn [param groups]
+                  (mapcat #(get groups (str %) []) (map str (:user-group-ids param))))})
+
+
+(defn- candidate-attrs
+  "按 user-ids 类策略生成 candidateUsers; 用户名未知的不写出."
+  [users id-fn param groups]
+  (users-attr (str/join "," (keep #(get users (str %)) (id-fn param groups)))))
+
+
 (defn- config->candidate-attrs
   "节点 config → Flowable 候选人属性(审批人设置落地为运行时可用).
    候选策略映射:
@@ -269,26 +291,16 @@
                           → 不生成静态候选,由 TaskListener create 事件解析(nodeConfig 保存配置)"
   [config users groups]
   (let [{:keys [candidate-strategy candidate-param copy-user-ids copy-role-ids]} config
-        param (or candidate-param {})
-        ids (fn [k] (or (get param k) []))
-        unames (fn [k] (str/join "," (keep #(get users (str %)) (ids k))))
-        group-unames (fn []
-                       (str/join "," (keep users
-                                           (distinct (mapcat #(get groups (str %) [])
-                                                             (map str (:user-group-ids param)))))))]
+        param (or candidate-param {})]
     (cond
       (seq copy-user-ids) (users-attr (str/join "," (keep #(get users (str %)) copy-user-ids)))
       (seq copy-role-ids) (groups-attr "role" copy-role-ids)
-      :else
-      (case candidate-strategy
-        "USER" (users-attr (unames :user-ids))
-        "USER_GROUP" (users-attr (group-unames))
-        "ROLE" (groups-attr "role" (ids :role-ids))
-        "DEPT_MEMBER" (groups-attr "dept" (ids :dept-ids))
-        "DEPT_LEADER" (groups-attr "dept-leader" (ids :dept-ids))
-        "MULTI_LEVEL_DEPT_LEADER" (groups-attr "dept-leader" (ids :dept-ids))
-        "POST" (groups-attr "post" (ids :post-ids))
-        ""))))
+      (contains? candidate-users candidate-strategy)
+      (candidate-attrs users (get candidate-users candidate-strategy) param groups)
+      (contains? candidate-groups candidate-strategy)
+      (let [[prefix key] (get candidate-groups candidate-strategy)]
+        (groups-attr prefix (or (get param key) [])))
+      :else "")))
 
 
 (defn- delay-iso
