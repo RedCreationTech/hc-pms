@@ -39,6 +39,35 @@
            :kind baseline)))
 
 
+(defn- usage-ratio
+  "本期占用率百分比(整数); 无法比较(无预算或预算非正)时 nil."
+  [projected budget-total]
+  (when (and budget-total (pos? budget-total))
+    (long (Math/round (double (/ (* 100 projected) budget-total))))))
+
+
+(defn- triggered-rules
+  "触发规则: 同基线且占用率已达其阈值门槛; 占用率不可比时不触发."
+  [rules baseline ratio]
+  (filterv (fn [r] (and (= baseline (:baseline r)) (some? ratio) (>= ratio (:threshold_pct r))))
+           rules))
+
+
+(def ^:private action-decision
+  "触发规则动作 → 决策, 按严重度从高到低取第一条命中(规则顺序无关)."
+  [["block" :block] ["require_approval" :require_approval]])
+
+
+(defn- decision-of
+  "由已触发规则得出决策: 有阻断即 block, 其次需审批, 仅其余告警即 warn, 否则 ok."
+  [triggered]
+  (if (empty? triggered)
+    :ok
+    (if-let [[_ action] (some (fn [[a d]] (when (some #(= a (:action %)) triggered) [a d])) action-decision)]
+      action
+      :warn)))
+
+
 (defn evaluate
   "给定承诺基线口径和本次本位金额, 汇总预算, 实际, 已承诺, 计算占用率, 返回决策上下文."
   [q project-id baseline committed-this]
@@ -47,13 +76,8 @@
         consumed (long (or (:committed_minor (q :finance/commitment-consumed {:project_id project-id})) 0))
         projected (+ consumed committed-this)
         budget-total (when-let [t (:total_minor budget)] (long t))
-        ratio (when (and budget-total (pos? budget-total))
-                (long (Math/round (double (/ (* 100 projected) budget-total)))))
-        rules (active-rules q project-id)
-        triggered (filterv (fn [r]
-                             (and (= baseline (:baseline r))
-                                  (some? ratio)
-                                  (>= ratio (:threshold_pct r)))) rules)]
+        ratio (usage-ratio projected budget-total)
+        triggered (triggered-rules (active-rules q project-id) baseline ratio)]
     {:baseline baseline
      :comparable (boolean (and budget-total (pos? budget-total)))
      :currency (:currency budget)
@@ -65,11 +89,7 @@
      :remaining_minor (when budget-total (- budget-total projected))
      :ratio_pct ratio
      :triggered (mapv (fn [r] (select-keys r [:rule_id :threshold_pct :action])) triggered)
-     :decision (cond
-                 (some #(= "block" (:action %)) triggered) :block
-                 (some #(= "require_approval" (:action %)) triggered) :require_approval
-                 (seq triggered) :warn
-                 :else :ok)}))
+     :decision (decision-of triggered)}))
 
 
 (defn summary
