@@ -196,7 +196,51 @@ pnpm exec playwright test --project=chromium
 单测之所以没发现, 是因为 `pms_config_test.clj` 的 `req` 直接塞了字符串键的
 `:query-params`, **把 bug 的形状当成了契约**. 修法是处理器改读 keyword 键, 测试
 同步改成 keyword 键, 并新增 `next-code` 的透传测试. 用变异验证过: 把处理器改回
-字符串键, 新测试立刻失败.
+字符串键, 新测试立刻失败 (`84bc7b6`).
+
+### 陷阱: 同名按钮与"看得见但有前缀"的行
+
+三类选择器在这套页面上会**静默命中错误元素**, 断言仍然通过, 属于假通过:
+
+- **顶部全局搜索图标与表单搜索按钮同名.** `layout.cljs` 先渲染 `Layout.Header`
+  再渲染 `Layout.Content`, 所以 `getByRole('button', {name: /搜\s*索/}).first()`
+  落在顶栏图标上, 表单筛选从未生效; 断言之所以过, 是因为未筛选的表格本来就有那行.
+  统一改成 `page.locator('button.ant-btn-primary').filter({hasText: /搜\s*索/})`,
+  在 config/dict/role/user 四页都恰好 1 个. 另外可访问名是 `"search 搜索"`
+  (图标文字 + 标签), 所以 `name: '搜索', exact: true` 匹配 0.
+- **结项页的准入检查面板会把未完成事项写成 `尚未完成: <标题>`**, 按文本取
+  `.first()` 会命中这行只读文本, 它没有操作按钮. 定位"带操作按钮的那一行":
+  `rows.filter({has: button}).first()`.
+- **`hasText` 是子串匹配且会跨列**: 抽屉顶部的汇总卡片也含 `3/3` 这类计数, 需要
+  精确到单元格 `locator('.ant-table-cell').filter({hasText: /^3\/3$/})`.
+
+### 共享库上的两条稳态
+
+全量跑期间库里必须同时满足:
+
+1. **没有生效的 `cost-version` 审批策略.** 有 published 策略时, 费用版本提交会
+   自动开审批流, 之后 `/review` 直批被 `guard-legacy-decision!` 拒绝 (`409`).
+   相关 spec 的 `afterAll` 只**退役**, 绝不重新发布.
+2. **没有 locked 的 `period-lock`.** `config.clj` 的 `retire!` 对 locked 记录即
+   "解锁封期", 而 locked 期间所有 cost-version / commitment / time 写入都是
+   `409 期间 YYYY-MM 已封账`. h13a / h13c 在 `afterAll` 里无条件解锁, 并用变异
+   验证过: 去掉 guard 后库中残留 `2026-09` locked.
+
+### 数据形状假设
+
+- **内置 BPM 模型不可达**: `biz_bpm_model` 有 2000+ 行测试残留, 内置
+  `leaveApproval` / `reimburseApproval` 的 `order_num` 与测试模型同为 0, 列表按
+  `model_id DESC` 分页后落在第一页之外; `/office/bpm/model` 与 `/office/bpm/start`
+  **都没有搜索框**. spec 侧暂用 API 的 `model_name` 过滤定位 (后端支持 INSTR 子串),
+  UX 缺口与测试残留未处理.
+- **进度快照按日期幂等**: `scan.clj` 的 `snapshot!` 以日期为 `code`, 同日重跑是
+  `gov/change!` 覆盖而非新增, 所以"条数从 0 涨到 1"只在干净库首次运行成立;
+  断言应写成"该项目当天恰好一条".
+- **定时任务接口只投递触发**: `PUT /api/system/job/9001/run` 立即返回"已触发",
+  全库扫描在活库要 60-95 秒. 需要在本 spec 时间预算内拿到结果时, 用
+  `POST /api/pms/scan` 带 `project_id` 只扫描本项目 (`dd2fc39`).
+- **API 写完要重开抽屉**: 通过接口完成派生检查项会推进项目版本, 界面仍持旧
+  `version`, 随后在界面上保存会 `409 项目已被其他操作更新`.
 
 ### 覆盖缺口: 路由没有 spec
 
@@ -230,6 +274,8 @@ pnpm exec playwright test --project=chromium
 
 按时间倒序. 每一条都可 `git show <hash>` 查看为什么/做了什么/怎么证明三段.
 
+- `e942469` E2E 演示全流程恢复通过, 修掉同名按钮假通过等一批选择器与稳态问题
+- `dd2fc39` 进度扫描支持单项目, 演示流程可在本项目内实时验证
 - `c50b700` bpm/core 状态异常与分发器转发收敛
 - `401d9d1` 抽取系统模块 CRUD 装配, 消去 92 处结构重复
 - `245a822` 直接测试代理 DataSource 的热切换
