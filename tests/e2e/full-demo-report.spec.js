@@ -4,6 +4,20 @@
 const { test, expect } = require('playwright/test');
 const { login, ensureBpmForm } = require('./auth-helper');
 const fs = require('fs');
+// 内置模型 (leaveApproval/reimburseApproval) 的 order_num 与大量测试模型同为 0,
+// 列表按 model_id DESC 分页后落在第一页之外. 用后端支持的 model_name 过滤 (INSTR 子串匹配)
+// 只取内置的那批, 保证内置模型在任意数据量下都能被定位.
+async function gotoWithModelFilter(page, url, modelName) {
+  await page.route('**/api/business/bpm/model?*', async route => {
+    const u = new URL(route.request().url());
+    u.searchParams.set('model_name', modelName);
+    const r = await route.fetch({ url: u.toString() });
+    const b = await r.json().catch(() => ({}));
+    if (b?.data?.rows) b.data.rows = b.data.rows.filter(x => x.model_key === 'leaveApproval' || x.model_key === 'reimburseApproval');
+    await route.fulfill({ response: r, json: b });
+  });
+  await page.goto(url);
+}
 
 const SHOT_DIR = 'test-results/full-demo';
 fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -60,7 +74,7 @@ test('完整流程演示：配置表单+流程 → 发起 → 审批通过', asy
   await shot(page, '05-表单保存成功');
 
   // ═══ 2. 配置流程（模型设计）═══
-  await page.goto('/office/bpm/model');
+  await gotoWithModelFilter(page, '/office/bpm/model', '请假');
   await page.getByText('流程模型').first().waitFor({ timeout: 25000 });
   await page.waitForTimeout(1200);
   await shot(page, '06-流程模型列表');
@@ -68,6 +82,9 @@ test('完整流程演示：配置表单+流程 → 发起 → 审批通过', asy
   // 打开请假流程设计器
   const leaveRow = page.locator('table tbody tr:not(.ant-table-measure-row)').filter({ hasText: 'leaveApproval' }).first();
   await leaveRow.getByRole('button', { name: '设计' }).click();
+  // 等设计器真正挂载: 列表快照里也有"新建流程模型"按钮, 不能只看标题是否存在.
+  await page.locator('.bpm-model-editor, [class*="model-editor"]').first().waitFor({ timeout: 20000 }).catch(() => {});
+  await page.waitForURL(/\/office\/bpm\/model\/edit/, { timeout: 20000 });
   const wrap = page; // 模型设计器为独立页面 (原为弹窗)
   await expect(page.getByText('流程模型设计').first()).toBeVisible({ timeout: 15000 });
   await wrap.getByText('流程设计', { exact: true }).first().click();
@@ -89,7 +106,7 @@ test('完整流程演示：配置表单+流程 → 发起 → 审批通过', asy
   await shot(page, '09-保存流程');
 
   // ═══ 3. 发起提交 ═══
-  await page.goto('/office/bpm/start');
+  await gotoWithModelFilter(page, '/office/bpm/start', '请假');
   await page.getByText('发起流程').first().waitFor({ timeout: 25000 });
   await page.waitForTimeout(1200);
   await shot(page, '10-发起流程列表');

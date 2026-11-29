@@ -4,6 +4,20 @@
 const { test, expect } = require('playwright/test');
 const { login, ensureBpmForm } = require('./auth-helper');
 const fs = require('fs');
+// 内置模型 (leaveApproval/reimburseApproval) 的 order_num 与大量测试模型同为 0,
+// 列表按 model_id DESC 分页后落在第一页之外. 用后端支持的 model_name 过滤 (INSTR 子串匹配)
+// 只取内置的那批, 保证内置模型在任意数据量下都能被定位.
+async function gotoWithModelFilter(page, url, modelName) {
+  await page.route('**/api/business/bpm/model?*', async route => {
+    const u = new URL(route.request().url());
+    u.searchParams.set('model_name', modelName);
+    const r = await route.fetch({ url: u.toString() });
+    const b = await r.json().catch(() => ({}));
+    if (b?.data?.rows) b.data.rows = b.data.rows.filter(x => x.model_key === 'leaveApproval' || x.model_key === 'reimburseApproval');
+    await route.fulfill({ response: r, json: b });
+  });
+  await page.goto(url);
+}
 
 const SHOT_DIR = 'test-results/designer-report';
 fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -66,7 +80,7 @@ test('设计器能力 + BPM 全链路', async ({ page }) => {
   await shot(page, '06-表单保存成功');
 
   // ═══ 7. 发起页全组件渲染 ═══
-  await page.goto('/office/bpm/start');
+  await gotoWithModelFilter(page, '/office/bpm/start', '请假');
   await page.getByText('发起流程').first().waitFor({ timeout: 25000 });
   await page.waitForTimeout(1500);
   await page.locator('table tbody tr.ant-table-row').filter({ hasText: 'leaveApproval' })

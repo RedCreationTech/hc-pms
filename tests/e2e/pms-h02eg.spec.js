@@ -134,7 +134,10 @@ test.describe('H02 延伸 干系人参与态度可选枚举浏览器验收', () 
     await open(page, id, '需求与治理', '干系人与沟通');
     await expect(row(page, supporterCode).locator('.ant-table-cell').filter({ hasText: /^支持$/ })).toBeVisible();
     await expect(row(page, resistorCode).locator('.ant-table-cell').filter({ hasText: /^抵制$/ })).toBeVisible();
-    await expect(row(page, plainCode).locator('.ant-table-cell').filter({ hasText: /^未设定$/ })).toBeVisible();
+    // "参与态度" 与 "期望态度" 两列都会渲染 "未设定", 需按列头定位到参与态度列.
+    const engagementCol = await drawer(page).locator('thead th').filter({ hasText: /^参与态度$/ }).first()
+      .evaluate(th => Array.from(th.parentElement.children).indexOf(th));
+    await expect(row(page, plainCode).locator('.ant-table-cell').nth(engagementCol)).toHaveText(/^未设定$/);
     const table = row(page, supporterCode).locator('xpath=ancestor::table[1]');
     await table.scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);

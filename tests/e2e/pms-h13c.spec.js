@@ -173,4 +173,19 @@ test.describe('H13c 承诺会计期间封期门控浏览器验收', () => {
 
     expect(errors, `未捕获的浏览器JS错误: ${errors.join('; ')}`).toEqual([]);
   });
+
+  // 解锁是测试体内的第 5 步, 中途失败会把 2026-08 留在 locked 状态, 共享库里该期间的
+  // 承诺与费用写入都会被门控 409. 收尾必须无条件解锁, 否则污染后续 spec.
+  test.afterAll(async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const page = await context.newPage();
+    try {
+      await login(page);
+      for (const lock of (await api(page, 'GET', '/api/pms/config/period-lock')).rows) {
+        if (lock.status === 'locked') await api(page, 'POST', `/api/pms/config/period-lock/${lock.id}/retire`, { reason: 'E2E 清理残留封期' });
+      }
+    } finally {
+      await context.close();
+    }
+  });
 });

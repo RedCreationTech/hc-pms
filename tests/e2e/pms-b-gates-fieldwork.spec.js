@@ -172,7 +172,8 @@ test.describe('B/D/E 节 关口阻断, DQ, 启动会, 局部暂停, 工勘, 齐�
     await mutate(f.reviewer, id, `/governance/dqs/${dq.id}/decision`, { decision: 'approved', reason: '签认' });
     await open(page, id, '需求与治理', 'DQ与局部暂停');
     await expect(row(page, 'DQ-1').getByText('版本有效')).toBeVisible();
-    await expect(row(page, 'DQ-1').getByText('2/2')).toBeVisible();
+    // 抽屉上方汇总卡片也含 '2/2' 文本, row() 的 hasText 是子串匹配会跨行命中, 需精确定位该行单元格.
+    await expect(row(page, 'DQ-1').locator('.ant-table-cell').filter({ hasText: /^2\/2$/ })).toBeVisible();
     await mutate(page, id, `/governance/documents/${f.evidence.id}/revisions`, { code: 'FW-EV', title: '现场闭环证据', filename: 'fw.txt', content: '新版本' });
     await open(page, id, '需求与治理', 'DQ与局部暂停');
     await expect(row(page, 'DQ-1').getByText('交付件已更新')).toBeVisible();

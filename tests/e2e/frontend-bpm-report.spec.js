@@ -4,6 +4,20 @@
 const { test, expect } = require('playwright/test');
 const { login } = require('./auth-helper');
 const fs = require('fs');
+// 内置模型 (leaveApproval/reimburseApproval) 的 order_num 与大量测试模型同为 0,
+// 列表按 model_id DESC 分页后落在第一页之外. 用后端支持的 model_name 过滤 (INSTR 子串匹配)
+// 只取内置的那批, 保证内置模型在任意数据量下都能被定位.
+async function gotoWithModelFilter(page, url, modelName) {
+  await page.route('**/api/business/bpm/model?*', async route => {
+    const u = new URL(route.request().url());
+    u.searchParams.set('model_name', modelName);
+    const r = await route.fetch({ url: u.toString() });
+    const b = await r.json().catch(() => ({}));
+    if (b?.data?.rows) b.data.rows = b.data.rows.filter(x => x.model_key === 'leaveApproval' || x.model_key === 'reimburseApproval');
+    await route.fulfill({ response: r, json: b });
+  });
+  await page.goto(url);
+}
 
 const SHOT_DIR = 'test-results/frontend-report';
 fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -18,7 +32,7 @@ test('BPM 发起流程 + 流程详情截图', async ({ page }) => {
   await login(page);
 
   // 1. 发起流程页（模型列表）
-  await page.goto('/office/bpm/start');
+  await gotoWithModelFilter(page, '/office/bpm/start', '请假');
   await expect(page.getByText('发起流程').first()).toBeVisible();
   await page.waitForTimeout(1500);
   await shot(page, '18-发起流程列表');
@@ -61,7 +75,7 @@ test('BPM 流程设计器：条件规则编辑器 + 字段权限截图', async (
   await login(page);
 
   // 1. 流程模型列表
-  await page.goto('/office/bpm/model');
+  await gotoWithModelFilter(page, '/office/bpm/model', '报销');
   await expect(page.getByText('流程模型').first()).toBeVisible();
   await page.waitForTimeout(1000);
   await shot(page, '24-流程模型列表');

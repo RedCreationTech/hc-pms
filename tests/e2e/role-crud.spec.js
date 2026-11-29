@@ -29,7 +29,7 @@ test.describe('角色管理 CRUD', () => {
 
     // 搜索管理员角色
     await roleNameInput.fill('管理');
-    await page.getByRole('button', { name: '搜索' }).first().click();
+    await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
     await page.waitForTimeout(500);
 
     // 表格应有结果（排除 antd 隐藏的 measure row）
@@ -61,7 +61,7 @@ test.describe('角色管理 CRUD', () => {
 
     // 角色较多时新记录可能不在第一页: 按名称检索后再确认（排除 antd 隐藏的 measure row）
     await page.locator('.ant-form, form, body').first().getByPlaceholder('请输入角色名称').first().fill(roleName);
-    await page.getByRole('button', { name: /搜\s*索/ }).click();
+    await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
     const newRow = page.locator('table tbody tr:not(.ant-table-measure-row)', { hasText: roleName });
     await expect(newRow).toBeVisible({ timeout: 10000 });
 
@@ -154,7 +154,7 @@ test.describe('角色管理 CRUD', () => {
     const roleId = (await call('GET', `/api/system/role?role_key=tree_${stamp}`)).find(r => r.role_key === `tree_${stamp}`).role_id;
 
     await page.getByPlaceholder('请输入角色名称').first().fill(`菜单树${stamp}`);
-    await page.getByRole('button', { name: /搜\s*索/ }).click();
+    await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
     const row = page.locator('table tbody tr:not(.ant-table-measure-row)', { hasText: `tree_${stamp}` });
     await row.locator('button').filter({ hasText: '更多' }).click();
     await page.locator('.ant-dropdown-menu').getByText('分配权限').click();

@@ -111,7 +111,7 @@ async function createReviewer(page, browser, id, suffix) {
   await api(page, 'POST', '/api/system/user', { user_name: username, nick_name: '独立基线审核人', password, dept_id: deptId, roles: [roleId], posts: [], status: '0', remark: 'E2E' });
   const userId = (await api(page, 'GET', '/api/pms/options')).users.find(item => item.user_name === username).user_id;
   await api(page, 'POST', base(id) + '/members', { user_id: userId, role: 'viewer' });
-  const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3100', viewport: { width: 1600, height: 1000 } });
+  const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3000', viewport: { width: 1600, height: 1000 } });
   const reviewer = await context.newPage();
   await login(reviewer, username, password);
   const command = (suffix2, data) => mutate(reviewer, id, suffix2, data).then(r => r.result);

@@ -70,7 +70,7 @@ test('部门经理按 "本部门及以下" 只管理本部门用户, 菜单收�
 
   await page.goto('/system/role');
   await page.getByPlaceholder('请输入权限字符').fill(roleKey);
-  await page.getByRole('button', { name: /搜\s*索/ }).click();
+  await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
   const roleRow = page.locator('tbody tr').filter({ hasText: roleKey }).first();
   await roleRow.getByRole('button', { name: '更多' }).hover();
   await page.getByRole('menuitem', { name: '数据权限' }).click();
@@ -90,6 +90,8 @@ test('部门经理按 "本部门及以下" 只管理本部门用户, 菜单收�
   const mgr = await browser.newPage();
   await login(mgr, mgrName, 'Pass-1234');
   const sider = mgr.locator('.ant-layout-sider');
+  // 侧边栏父级菜单默认折叠, 二级项展开后才在 DOM 中可见.
+  await sider.getByText('系统管理').first().click();
   await expect(sider.getByText('用户管理')).toBeVisible();
   await expect(sider.getByText('角色管理')).toHaveCount(0);
   await mgr.goto('/system/user');

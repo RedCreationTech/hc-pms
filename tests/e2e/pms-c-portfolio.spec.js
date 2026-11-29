@@ -127,7 +127,8 @@ test.describe('C/F/G 节 追踪偏差, 文档下钻与密级, 追溯升级, 待�
   test.setTimeout(300000);
   test.use({ viewport: { width: 1600, height: 1000 } });
 
-  // 本组直接走 /cost-versions/:id/review 直批, 需要费用版本上没有生效的逐级审批策略; 收尾恢复内置默认.
+  // 本组直接走 /cost-versions/:id/review 直批, 需要费用版本上没有生效的逐级审批策略.
+  // 稳态是 "没有生效的费用版本策略": 收尾只退役, 不重新发布, 否则后续按直批写的 spec 会连锁 409.
   test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
     const page = await context.newPage();
@@ -145,10 +146,8 @@ test.describe('C/F/G 节 追踪偏差, 文档下钻与密级, 追溯升级, 待�
       await login(page);
       const rows = (await api(page, 'GET', '/api/pms/config/approval-policy')).rows;
       for (const r of rows.filter(x => x.code === 'cost-version' && x.status === 'published')) {
-        await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 恢复内置默认' });
+        await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 恢复无生效策略' });
       }
-      const imported = await api(page, 'POST', '/api/pms/config/approval-policy/import', { code: 'cost-version' });
-      await api(page, 'POST', `/api/pms/config/approval-policy/${imported.id}/publish`, { reason: 'E2E 恢复内置默认' });
     } finally {
       await context.close();
     }

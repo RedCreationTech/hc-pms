@@ -41,7 +41,7 @@ test.describe('用户管理 CRUD', () => {
     await searchInput.fill('admin');
 
     // 点击搜索按钮
-    await page.getByRole('button', { name: '搜索' }).first().click();
+    await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
 
     // 等待表格刷新 - 应该至少有一个结果（排除 antd 隐藏的 measure row）
     await page.waitForTimeout(500);
@@ -79,7 +79,7 @@ test.describe('用户管理 CRUD', () => {
 
     // 用户较多时新记录可能不在第一页: 按用户名检索后再确认（排除 antd 隐藏的 measure row）
     await page.getByPlaceholder('请输入用户名称').first().fill(userName);
-    await page.getByRole('button', { name: /搜\s*索/ }).click();
+    await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
     const newRow = page.locator('table tbody tr:not(.ant-table-measure-row)', { hasText: userName });
     await expect(newRow).toBeVisible({ timeout: 10000 });
 

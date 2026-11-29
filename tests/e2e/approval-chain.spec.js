@@ -37,7 +37,9 @@ async function pick(page, select, text) {
 
 test.describe.configure({ mode: 'serial' });
 
-// 用例中途失败也必须把费用版本策略恢复为内置默认, 否则共享库残留三级 reject 策略会让后续费用审批 409.
+// 用例中途失败也必须把费用版本策略退役, 否则共享库残留三级 reject 策略会让后续费用审批 409.
+// 稳态是 "没有生效的费用版本策略": 有策略时提交会自动开审批流, /review 直批会被
+// guard-legacy-decision! 拒绝, 其余按直批写的 spec 就会连锁失败.
 test.afterAll(async ({ browser }) => {
   const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
   const page = await context.newPage();
@@ -45,10 +47,8 @@ test.afterAll(async ({ browser }) => {
     await login(page);
     const list = await api(page, 'GET', '/api/pms/config/approval-policy');
     for (const r of list.rows.filter(x => x.code === 'cost-version' && x.status === 'published')) {
-      await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 恢复内置默认' });
+      await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 恢复无生效策略' });
     }
-    const imported = await api(page, 'POST', '/api/pms/config/approval-policy/import', { code: 'cost-version' });
-    await api(page, 'POST', `/api/pms/config/approval-policy/${imported.id}/publish`, { reason: 'E2E 恢复内置默认' });
   } finally {
     await context.close();
   }

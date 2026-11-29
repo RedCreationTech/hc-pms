@@ -4,7 +4,7 @@ const { login } = require('./auth-helper');
 async function searchDict(page, name) {
   const searchInput = page.locator('input[placeholder="请输入字典名称"]').first();
   await searchInput.fill(name);
-  await page.getByRole('button', { name: '搜索' }).first().click();
+  await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
   await page.waitForTimeout(500);
 }
 

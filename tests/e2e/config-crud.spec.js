@@ -5,7 +5,7 @@ const { fillInput, clickOk } = require('./dom-helper');
 // 参数较多时新记录可能不在第一页: 按名称检索 (新增/修改/删除后的刷新沿用检索条件)
 async function searchByName(page, name) {
   await page.getByPlaceholder('请输入参数名称').first().fill(name);
-  await page.getByRole('button', { name: /搜\s*索/ }).click();
+  await page.locator('button.ant-btn-primary').filter({ hasText: /搜\s*索/ }).click();
 }
 
 test.describe('参数配置 CRUD', () => {

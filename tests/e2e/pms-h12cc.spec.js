@@ -178,7 +178,7 @@ test.describe('H12cc 承诺成本闭环汇总只读验收', () => {
       kind: 'purchase', code: `CC-E-${suffix}`, supplier: '供应商-E', currency: 'CNY', gross: '100.00', reviewer_id: reviewerId })).result;
     await command(page, 'POST', `${base(id)}/commitments/${e.id}/submit`, { version: (await api(page, 'GET', base(id))).version, baseline: 'budget' });
 
-    const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3100', viewport: { width: 1600, height: 1000 } });
+    const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3000', viewport: { width: 1600, height: 1000 } });
     const reviewer = await context.newPage();
     reviewer.on('pageerror', error => errors.push(error.message));
     await login(reviewer, reviewerName, reviewerPwd);

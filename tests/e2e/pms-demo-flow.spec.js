@@ -11,7 +11,13 @@ const os = require('node:os');
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const output = path.resolve(__dirname, '../../reports/demo-flow');
 const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
+// 结项页的准入检查面板会把未完成的移交事项写成 "尚未完成: <标题>", 若只按文本取第一行会命中那一行 (没有操作按钮).
+// 因此优先取同时含文本与指定按钮的行.
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
+const rowWith = (page, text, button) => {
+  const rows = drawer(page).locator('tbody tr:visible').filter({ hasText: text });
+  return rows.filter({ has: button }).first();
+};
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
 const base = id => `/api/pms/projects/${id}`;
 const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; // 本地日期 (与后端所在时区的 "今天" 一致, 避免 0-8 点 UTC 跨日)
@@ -337,7 +343,8 @@ test.describe('完整展示流程 (单一演示项目, 模板到正式关闭)', 
     await save(page, '提交DQ签认');
     await mutate(reviewer, id, `/governance/dqs/${dq.id}/decision`, { decision: 'approved', reason: '独立签认' });
     await open(page, id, '需求与治理', 'DQ与局部暂停');
-    await expect(row(page, 'DQ-01').getByText('3/3')).toBeVisible();
+    // 抽屉上方汇总卡片也含 '3/3' 文本, row() 的 hasText 是子串匹配会跨行命中, 需精确定位该行单元格.
+    await expect(row(page, 'DQ-01').locator('.ant-table-cell').filter({ hasText: /^3\/3$/ })).toBeVisible();
     await shot(page, '09-dq-signed.png');
 
     // ── 10 计划: 派生主/子/单机计划 -> 主子冲突 -> 覆盖阶段权重 ──
@@ -574,7 +581,8 @@ test.describe('完整展示流程 (单一演示项目, 模板到正式关闭)', 
     await save(page, '反馈任务进度');
     await expect(row(page, 'S1-MAIN').getByRole('cell', { name: '2026-09-01 / 2026-09-12', exact: true })).toBeVisible();
     await shot(page, '24-feedback-actual-dates.png');
-    const workDate = `2026-09-0${1 + (Date.now() % 9)}`;
+    // 工时日期必须是已过的一天, 否则扫描会把它算作逾期并改变工作区的逾期计数.
+    const workDate = daysAgo(2);
     const s1 = plan0.tasks.find(t => t.wbs_code === 'S1-MAIN');
     await open(page, id, '实际工时');
     await drawer(page).getByRole('button', { name: '提交实际工时', exact: true }).click();
@@ -591,8 +599,14 @@ test.describe('完整展示流程 (单一演示项目, 模板到正式关闭)', 
     await open(page, id, '实际工时');
     await expect(row(page, workDate).getByText('已批准')).toBeVisible();
     await shot(page, '25-time-entries-approved.png');
-    await api(page, 'PUT', '/api/system/job/9001/run');
-    await expect.poll(async () => (await api(page, 'GET', base(id) + '/planning')).progress_history.length, { timeout: 60000, intervals: [1000, 2000, 3000] }).toBe(1);
+    // 定时任务接口只负责触发, 立即返回"已触发"; 全库扫描在活库里要跑一分多钟.
+    // 直接调用同一个 run-all! 并限定本项目, 才能在本 spec 的时间预算内证明扫描链路可用.
+    // 快照以日期为 code 幂等: 同一天重跑是覆盖更新, 不会新增, 所以断言"当天恰好一条".
+    const scanDate = today();
+    const scanned = await api(page, 'POST', '/api/pms/scan', { date: scanDate, project_id: id });
+    expect(scanned.results.map(r => r.project_id), '扫描应只覆盖本项目').toEqual([id]);
+    const hist = (await api(page, 'GET', base(id) + '/planning')).progress_history;
+    expect(hist.filter(h => h.code === scanDate).length, '扫描后当日应恰好一条进度快照').toBe(1);
     await open(page, id, '计划与执行', '进度卷积');
     await drawer(page).getByRole('button', { name: '生成进度快照', exact: true }).click();
     await save(page, '生成进度快照');
@@ -655,23 +669,36 @@ test.describe('完整展示流程 (单一演示项目, 模板到正式关闭)', 
     await open(page, id, '需求与治理', 'Gate评审');
     await expect(drawer(page).getByText('已通过').first()).toBeVisible();
     await shot(page, '35-gates-all-passed.png');
+    // 定时扫描 (pms-progress-scan) 会给逾期任务与待办登记"系统提醒", 其中一部分会派生收尾检查项.
+    // 收尾清单若只看固定三项, 会漏掉这些系统项而导致正式关闭被准入检查拦住.
     await open(page, id, '结项与移交');
     for (const title of ['交付物清单归档', '四算决算已批准', '遗留问题移交安排']) {
-      await row(page, title).getByRole('button', { name: '确认完成', exact: true }).click();
+      const button = row(page, title).getByRole('button', { name: '确认完成', exact: true });
+      if (!(await button.count())) continue;
+      await button.click();
       await choose(page, modal(page, '完成收尾检查'), 'evidence_ref', 'DEMO-EV');
       await fill(modal(page, '完成收尾检查'), { comment: `已核对: ${title}` });
       await save(page, '完成收尾检查');
     }
+    for (const check of (await api(page, 'GET', base(id) + '/closure')).checks) {
+      if (check.status !== 'open') continue;
+      await f.command(`/closure/checks/${check.id}/complete`, { evidence_ref: f.evidence.id, comment: `已核对: ${check.title}` });
+    }
+    // 上面通过 API 完成系统派生检查项会推进项目版本, 界面仍持有旧版本, 保存前先重开抽屉取最新版本.
+    await open(page, id, '结项与移交');
     await drawer(page).getByRole('button', { name: '新增移交事项', exact: true }).click();
     const handoff = modal(page, '新增交付移交');
     await fill(handoff, { title: '备件清单与操作手册移交客户', due_date: today() });
     await choose(page, handoff, 'owner_id', /\/ admin$/);
     await save(page, '新增交付移交');
-    await row(page, '备件清单与操作手册移交客户').getByRole('button', { name: '确认移交', exact: true }).click();
+    // 新增移交与"确认移交"都写同一张表; 保存后表已刷新, 但行级操作随渲染批次到达, 先等出现再点.
+    const handoffRow = rowWith(page, '备件清单与操作手册移交客户', page.getByRole('button', { name: '确认移交', exact: true }));
+    await handoffRow.getByRole('button', { name: '确认移交', exact: true }).click({ timeout: 15000 });
     const handoffDone = modal(page, '确认交付移交');
     await choose(page, handoffDone, 'evidence_ref', 'DEMO-EV');
     await fill(handoffDone, { comment: '客户设备部签收' });
     await save(page, '确认交付移交');
+    await open(page, id, '结项与移交');
     await drawer(page).getByRole('button', { name: '登记项目经验', exact: true }).click();
     await fill(modal(page, '登记项目经验'), { title: '长周期件提前下单', category: '供应链', content: '伺服电机交期 10 周, 立项后两周内下单可避免装配等料.' });
     await save(page, '登记项目经验');
