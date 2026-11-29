@@ -99,6 +99,7 @@ CRAP = 复杂度的平方 x (1 - 覆盖率) 的三次方 + 复杂度.
 - 全量: 1054 tests / 9640 assertions / 0 failures
 - 行覆盖 93.77%, forms 覆盖 97.67% (`target/coverage/lcov.info`)
 - 函数总数 2103, CRAP >= 10 为 0 (最高 9.49 `resolve-form-user`)
+- dryer >= 0.9 重复对: 343 -> 248
 
 ### 一轮收敛的代表性成果
 
