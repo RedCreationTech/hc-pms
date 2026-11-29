@@ -44,22 +44,28 @@
 ;;   409: 与当前状态冲突(任务已被他人处理, 流程已结束)
 
 
+(defn- status-error!
+  "构造带 HTTP 状态的业务异常."
+  [status msg data]
+  (ex-info msg (assoc data :status status)))
+
+
 (defn invalid!
   "参数或输入非法 -> 400."
   [msg data]
-  (ex-info msg (assoc data :status 400)))
+  (status-error! 400 msg data))
 
 
 (defn not-found!
   "对象不存在 -> 404."
   [msg data]
-  (ex-info msg (assoc data :status 404)))
+  (status-error! 404 msg data))
 
 
 (defn conflict!
   "与当前状态冲突 -> 409."
   [msg data]
-  (ex-info msg (assoc data :status 409)))
+  (status-error! 409 msg data))
 
 
 
@@ -459,22 +465,25 @@
                                     process-instance-id))))
 
 
+(defn- fire!
+  "把事件交给已注册的分发器, 未注册或抛异常都不影响主流程."
+  [dispatcher label event x]
+  (when-let [f @dispatcher]
+    (try (f event x)
+         (catch Exception e
+           (log/error label "触发失败:" event (.getMessage e))))))
+
+
 (defn- fire-webhook!
   "转发 Webhook 事件(忽略未注册与异常,绝不影响主流程)."
   [event info]
-  (when-let [f @webhook-dispatcher]
-    (try (f event info)
-         (catch Exception e
-           (log/error "[bpm-webhook] 触发失败:" event (.getMessage e))))))
+  (fire! webhook-dispatcher "[bpm-webhook]" event info))
 
 
 (defn- fire-node-listener!
   "转发节点监听器事件(create/assign/complete)."
   [event-name ^org.flowable.task.service.delegate.DelegateTask task]
-  (when-let [f @node-listener-dispatcher]
-    (try (f event-name task)
-         (catch Exception e
-           (log/error "[bpm-node-listener] 触发失败:" event-name (.getMessage e))))))
+  (fire! node-listener-dispatcher "[bpm-node-listener]" event-name task))
 
 
 (defonce ^:private node-create-handler (atom nil))
