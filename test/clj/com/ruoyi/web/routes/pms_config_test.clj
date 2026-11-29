@@ -111,7 +111,18 @@
     (let [seen (atom nil)
           h (handler "/scan" :post)
           resp (with-redefs-fn (hash-map (=>var 'com.ruoyi.domain.pms.scan/run-all!)
-                                         (fn [_ _ date] (reset! seen date) {:scanned 0}))
+                                         (fn [_ _ date _opts] (reset! seen date) {:scanned 0}))
                                #(h (req nil nil {})))]
       (is (= 200 (:status resp)))
       (is (= (str (java.time.LocalDate/now)) @seen)))))
+
+
+(deftest scan-maps-keyword-params-test
+  (testing "扫描把入口已解析的 keyword 键 date/project_id 透传给领域 (解析后查询串是关键字键)"
+    (let [seen (atom nil)
+          h (handler "/scan" :post)
+          resp (with-redefs-fn (hash-map (=>var 'com.ruoyi.domain.pms.scan/run-all!)
+                                         (fn [_ _ date opts] (reset! seen {:date date :opts opts}) {:results []}))
+                               #(h {:identity who :path-params {} :body-params {:date "2026-11-30" :project_id "p1"}}))]
+      (is (= 200 (:status resp)))
+      (is (= {:date "2026-11-30" :opts {:project-id "p1"}} @seen)))))

@@ -113,13 +113,18 @@
 
 (defn run-all!
   "扫描全部执行中项目并为本扫描执行人投递本地通知 (已有通知不重复).
-   手动触发须具备平台配置权限, 定时任务以系统身份调用."
-  ([svc actor] (run-all! svc actor (str (LocalDate/now))))
-  ([svc actor date]
+   手动触发须具备平台配置权限, 定时任务以系统身份调用.
+   opts 的 :project-id 用于只扫描单个项目 (界面上该项目的立即扫描, 实时反馈),
+   不传则扫描全部执行中项目 (定时任务)."
+  ([svc actor] (run-all! svc actor (str (LocalDate/now)) nil))
+  ([svc actor date] (run-all! svc actor date nil))
+  ([svc actor date {:keys [project-id]}]
    (rules/permit! actor "pms:config:edit")
    (let [q (:query-fn svc)
-         projects (q :pms/projects-in-status {:status "execution"})
-         notifications (notify/deliver! q actor date)]
+         projects (if project-id
+                    (filter #(= project-id (:project_id %)) (q :pms/projects-in-status {:status "execution"}))
+                    (q :pms/projects-in-status {:status "execution"}))
+         notifications (if project-id [] (notify/deliver! q actor date))]
      {:date date :project_count (count projects)
       :notifications notifications
       :results (mapv #(scan-project! svc actor (:project_id %) date) projects)})))

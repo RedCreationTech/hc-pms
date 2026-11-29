@@ -102,3 +102,6 @@ __pycache__/
 /reports/g18a11y/
 /reports/s3-approval/
 /reports/h2-backup/
+
+# 本地临时笔记 (不入库)
+doc/.local/

@@ -626,3 +626,18 @@
   (let [result (scan/run-all! *service* (actor 9901))]
     (is (map? result))
     (is (vector? (:results result)))))
+
+;; 单项目扫描 (opts :project-id): 界面在本项目上点"立即扫描"要能实时拿到结果,
+;; 不能等全库扫描 (活库里 119 个执行中项目要跑一分多钟).
+(deftest scan-run-all-narrows-to-one-project
+  (let [id (project!)
+        _ (execution! id)
+        date "2026-09-26"
+        narrowed (scan/run-all! *service* (actor 9901) date {:project-id id})
+        other (scan/run-all! *service* (actor 9901) date {:project-id "no-such-project"})]
+    (is (= 1 (:project_count narrowed)) "只扫描指定的执行中项目")
+    (is (= [id] (mapv :project_id (:results narrowed))))
+    (is (string? (:snapshot_id (first (:results narrowed)))))
+    (is (= [] (:notifications narrowed)) "单项目扫描不广播全库通知")
+    (is (= 0 (:project_count other)) "项目不存在时不扫描任何东西")
+    (is (= [] (:results other)))))
