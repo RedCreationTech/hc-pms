@@ -37,6 +37,23 @@ async function pick(page, select, text) {
 
 test.describe.configure({ mode: 'serial' });
 
+// 用例中途失败也必须把费用版本策略恢复为内置默认, 否则共享库残留三级 reject 策略会让后续费用审批 409.
+test.afterAll(async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+  const page = await context.newPage();
+  try {
+    await login(page);
+    const list = await api(page, 'GET', '/api/pms/config/approval-policy');
+    for (const r of list.rows.filter(x => x.code === 'cost-version' && x.status === 'published')) {
+      await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 恢复内置默认' });
+    }
+    const imported = await api(page, 'POST', '/api/pms/config/approval-policy/import', { code: 'cost-version' });
+    await api(page, 'POST', `/api/pms/config/approval-policy/${imported.id}/publish`, { reason: 'E2E 恢复内置默认' });
+  } finally {
+    await context.close();
+  }
+});
+
 test('审批策略可视化配置并逐级审批, 末级通过后费用版本生效', async ({ page, browser }) => {
   test.setTimeout(240000);
   const tag = serial();

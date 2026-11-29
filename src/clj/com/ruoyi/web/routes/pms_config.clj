@@ -44,20 +44,20 @@
 (defn- next-code
   [svc request]
   (let [params (:query-params request)]
-    (http/invoke svc request #(config/next-code %1 %2 (get params "object_type") (not-empty (get params "project_id")) (not-empty (get params "type"))))))
+    (http/invoke svc request #(config/next-code %1 %2 (:object_type params) (not-empty (:project_id params)) (not-empty (:type params))))))
 
 
 (defn- search
   [svc request]
   (let [params (:query-params request)]
-    (http/invoke svc request #(portfolio/search %1 %2 {:q (get params "q") :classification (get params "classification")}))))
+    (http/invoke svc request #(portfolio/search %1 %2 {:q (:q params) :classification (:classification params)}))))
 
 
 (defn- knowledge
   [svc request]
   (let [params (:query-params request)]
-    (http/invoke svc request #(portfolio/knowledge %1 %2 {:q (get params "q") :stage (get params "stage")
-                                                          :category (get params "category")}))))
+    (http/invoke svc request #(portfolio/knowledge %1 %2 {:q (:q params) :stage (:stage params)
+                                                          :category (:category params)}))))
 
 
 (defn- report-csv
@@ -92,8 +92,8 @@
    ["/projects/:id/approvals" {:get {:handler (fn [request]
                                                 (let [params (:query-params request)]
                                                   (http/invoke svc request #(chain/project-flows %1 %2 (http/project-id request)
-                                                                                                 {:biz_type (not-empty (get params "biz_type"))
-                                                                                                  :biz_id (not-empty (get params "biz_id"))}))))}}]
+                                                                                                 {:biz_type (not-empty (:biz_type params))
+                                                                                                  :biz_id (not-empty (:biz_id params))}))))}}]
    ["/scan" {:post {:handler (fn [request]
                                (http/invoke svc request (fn [svc actor]
                                                           (scan/run-all! svc actor (or (get-in request [:body-params :date]) (str (java.time.LocalDate/now)))))))}}]

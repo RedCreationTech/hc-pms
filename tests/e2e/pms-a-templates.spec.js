@@ -72,6 +72,22 @@ test.describe('A 节 模板/编码规则/项目类别/项目网络实例化', ()
   test.setTimeout(240000);
   test.use({ viewport: { width: 1600, height: 1000 } });
 
+  // 用例中途失败也必须退役强制规则, 否则共享库残留会让后续建项目全部 400.
+  test.afterAll(async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const page = await context.newPage();
+    try {
+      await login(page);
+      for (const r of (await api(page, 'GET', '/api/pms/config/coding-rule')).rows) {
+        if (r.object_type === 'project' && r.status === 'published' && r.enforced) {
+          await api(page, 'POST', `/api/pms/config/coding-rule/${r.id}/retire`, { reason: 'E2E 收尾退役强制项目编号规则' });
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
   test('模板页导入发布, 编码规则生成编号, 项目应用模板生成结构/Gate/计划容器并卷积进度, 研发类模板阶段不同, 重复应用409', async ({ page }) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -187,8 +203,9 @@ test.describe('A 节 模板/编码规则/项目类别/项目网络实例化', ()
     const rdExisting = (await api(page, 'GET', '/api/pms/config/project-template')).rows.filter(r => r.code === 'TPL-NEW-PRODUCT');
     if (rdExisting.length === 0) await api(page, 'POST', '/api/pms/config/project-template/import', { code: 'TPL-NEW-PRODUCT' });
     const rdTemplate = await publishLatest(page, 'project-template', 'TPL-NEW-PRODUCT');
+    // 研发项目用自由编号, 先退役强制规则, 否则按规则校验会 400.
     for (const r of (await api(page, 'GET', '/api/pms/config/coding-rule')).rows) {
-      if (r.code === ruleCode && r.status === 'published') await api(page, 'POST', `/api/pms/config/coding-rule/${r.id}/retire`, { reason: 'E2E 结束强制' });
+      if (r.object_type === 'project' && r.status === 'published') await api(page, 'POST', `/api/pms/config/coding-rule/${r.id}/retire`, { reason: 'E2E 研发项目用自由编号' });
     }
     await page.goto('/pms/project');
     await page.getByRole('button', { name: /创建项目|新建项目/ }).first().click();

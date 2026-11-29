@@ -29,7 +29,12 @@ async function newProject(page, suffix, name) {
   const deptId = options.depts.find(d => d.dept_name === '研发部门').dept_id;
   const project = await api(page, 'POST', '/api/pms/projects', { project_no: `H15KB-${suffix}`, name,
     project_type: 'equipment', manager_id: options.currentUserId, dept_id: deptId, start_date: '2026-09-22', end_date: '2026-12-31' });
-  return { id: project.project_id, ownerId: options.users.find(u => u.user_id !== options.currentUserId)?.user_id || options.currentUserId };
+  const ownerId = options.users.find(u => u.user_id !== options.currentUserId)?.user_id || options.currentUserId;
+  // 经验跟进责任人必须是项目成员, 先把候选责任人加为成员.
+  if (ownerId !== options.currentUserId) {
+    await api(page, 'POST', `/api/pms/projects/${project.project_id}/members`, { user_id: ownerId, role: 'viewer' });
+  }
+  return { id: project.project_id, ownerId };
 }
 
 async function lesson(page, id, body) {

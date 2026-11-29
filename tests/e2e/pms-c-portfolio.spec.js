@@ -127,6 +127,33 @@ test.describe('C/F/G 节 追踪偏差, 文档下钻与密级, 追溯升级, 待�
   test.setTimeout(300000);
   test.use({ viewport: { width: 1600, height: 1000 } });
 
+  // 本组直接走 /cost-versions/:id/review 直批, 需要费用版本上没有生效的逐级审批策略; 收尾恢复内置默认.
+  test.beforeAll(async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const page = await context.newPage();
+    await login(page);
+    const rows = (await api(page, 'GET', '/api/pms/config/approval-policy')).rows;
+    for (const r of rows.filter(x => x.code === 'cost-version' && x.status === 'published')) {
+      await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 直批复核' });
+    }
+    await context.close();
+  });
+  test.afterAll(async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const page = await context.newPage();
+    try {
+      await login(page);
+      const rows = (await api(page, 'GET', '/api/pms/config/approval-policy')).rows;
+      for (const r of rows.filter(x => x.code === 'cost-version' && x.status === 'published')) {
+        await api(page, 'POST', `/api/pms/config/approval-policy/${r.id}/retire`, { reason: 'E2E 恢复内置默认' });
+      }
+      const imported = await api(page, 'POST', '/api/pms/config/approval-policy/import', { code: 'cost-version' });
+      await api(page, 'POST', `/api/pms/config/approval-policy/${imported.id}/publish`, { reason: 'E2E 恢复内置默认' });
+    } finally {
+      await context.close();
+    }
+  });
+
   test('治理侧: 追踪阶段/偏差与覆盖率, 文档多层下钻与机密文档403, 逾期问题追溯升级, 过程看板', async ({ page, browser }) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -157,7 +184,7 @@ test.describe('C/F/G 节 追踪偏差, 文档下钻与密级, 追溯升级, 待�
     // 2. C04/C05: 机密文档登记 -> 多层下钻树; 无密级权限审核人读正文 403, 管理员 200.
     const secret = await f.command('/governance/documents', { code: 'PF-SEC', title: '机密工艺文件', filename: 's.txt', content: '机密内容', classification: 'confidential', stage: 'design', structure_node: 'U1' });
     await open(page, id, '需求与治理', '证据版本');
-    await expect(drawer(page).getByText('文档多层下钻')).toBeVisible();
+    await expect(drawer(page).getByRole('heading', { name: '文档多层下钻' })).toBeVisible();
     await expect(drawer(page).getByText(/机密 1/).first()).toBeVisible();
     await expect(drawer(page).getByText(/PF-SEC V1 · 机密工艺文件 · 已登记/)).toBeVisible();
     await shot(page, 'c-2-document-tree.png');

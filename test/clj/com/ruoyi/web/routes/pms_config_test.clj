@@ -41,7 +41,7 @@
           h (handler "/search" :get)
           resp (with-redefs-fn (hash-map (=>var 'com.ruoyi.domain.pms.portfolio/search)
                                          (fn [_ _ params] (reset! seen params) {:hits []}))
-                               #(h (req nil {"q" "alpha" "classification" "product"} nil)))]
+                               #(h (req nil {:q "alpha" :classification "product"} nil)))]
       (is (= 200 (:status resp)))
       (is (= {:q "alpha" :classification "product"} @seen)))))
 
@@ -52,9 +52,23 @@
           h (handler "/knowledge" :get)
           resp (with-redefs-fn (hash-map (=>var 'com.ruoyi.domain.pms.portfolio/knowledge)
                                          (fn [_ _ params] (reset! seen params) {:items []}))
-                               #(h (req nil {"q" "x" "stage" "执行" "category" "风险"} nil)))]
+                               #(h (req nil {:q "x" :stage "执行" :category "风险"} nil)))]
       (is (= 200 (:status resp)))
       (is (= {:q "x" :stage "执行" :category "风险"} @seen)))))
+
+
+(deftest next-code-maps-query-params-test
+  (testing "预览下一编号把 keyword 键的 object_type/project_id/type 透传给领域"
+    (let [seen (atom nil)
+          h (handler "/coding-rules/next" :get)
+          resp (with-redefs-fn (hash-map (=>var 'com.ruoyi.domain.pms.config/next-code)
+                                         (fn [_ _ ot pid ty]
+                                           (reset! seen {:object_type ot :project_id pid :type ty})
+                                           {:object_type ot :code "HCE-2026-0001"}))
+                               #(h (req nil {:object_type "project" :project_id "p1" :type "equipment"} nil)))]
+      (is (= 200 (:status resp)))
+      (is (= {:object_type "project" :project_id "p1" :type "equipment"} @seen))
+      (is (= "HCE-2026-0001" (get-in resp [:body :data :code]))))))
 
 
 (deftest report-csv-builds-utf8-download-test

@@ -108,7 +108,7 @@ CRAP = 复杂度的平方 x (1 - 覆盖率) 的三次方 + 复杂度.
 | `pms-http/invoke` | 28% 行覆盖, 无直接测试 | 5 测试, 变异验证 |
 | `pms-planning` 控制器 | 62.2% | 22 入口全部触达 |
 | `pms-delivery` 控制器 | 42.9% | 100% |
-| `pms-config` 路由 | 79.7% | search/knowledge/csv/scan 全覆盖 |
+| `pms-config` 路由 | 79.7% | search/knowledge/csv/scan 全覆盖 (但测试用字符串键, 掩盖了参数键类型的 bug, 见 9.5) |
 | 报销内置模型部署保障 | 38.75%, CRAP 10.74 | 98.7%, CRAP 5.0 |
 
 ## 9. 用工具找缺口, 而不是靠猜
@@ -131,6 +131,91 @@ CRAP = 复杂度的平方 x (1 - 覆盖率) 的三次方 + 复杂度.
 - mutator 会启动 JVM 占用 9000/7000 之类端口. 被中断后要清理本轮产生的
   JVM, 否则后续 clojure 启动报 Address already in use. 清理前先用
   `ps -o command` 确认进程用的是本仓库的 classpath.
+
+## 9.5 端到端测试 (Playwright)
+
+`tests/e2e/` 下 216 个 spec / 272 个 `test(`, 覆盖 68 个页面. `playwright.config.js`
+里 `workers: 1`、`fullyParallel: false`, 因为所有 spec 共用同一个后端库.
+
+### 环境启动顺序
+
+后端与前端都要先起来, 且后端必须用 `:dev` alias (它的 main-opts 会带 `env/dev/clj`):
+
+```bash
+clojure -M:dev -m com.ruoyi.core          # 不要用 -M, 会报 env__init.class not found
+pnpm exec shadow-cljs release app         # 改了 cljs 必须重构建 resources/public/js
+pnpm exec playwright test --project=chromium
+```
+
+### 两个环境坑
+
+- **Playwright 浏览器半装**: `icudtl.dat not found in bundle` + `SIGTRAP` 说明
+  `chromium_headless_shell-1228` 是上次超时中断的残留. 删掉该目录与 `__dirlock`
+  后重装: `pnpm exec playwright install chromium-headless-shell`.
+- **前端 bundle 滞后**: `app.js` 不跟随源码, cljs 改动不重新 release 时, E2E 测的
+  是旧前端.
+
+### 端口
+
+`baseURL` 是 3000. 另有 7 个 spec 硬编码 `localhost:3100`, 那是第二个实例; 没起
+时会报 `ERR_CONNECTION_REFUSED`.
+
+### 陷阱: 共享库的测试污染
+
+这是全套跑下来最大的失败来源 (一轮 90 个失败里 56 个是同一个原因).
+
+某些 spec 会把**全局配置**改成测试需要的形状, 却只在**用例末尾**恢复. 一旦用例
+中途失败, 清理代码永远不执行, 污染就固化进库, 后续所有 spec 连锁失败:
+
+| spec | 改了什么 | 后果 |
+|---|---|---|
+| `pms-a-templates` | 发布一条 `enforced` 的项目编码规则 `HCE-{YYYY}-{SEQ:4}` | 之后所有用自由编号建项目的 spec 全部 `400 编号不符合生效的编码规则` |
+| `approval-chain` | 修订共享的 `cost-version` 审批策略为三级 `on_empty=reject` | 之后费用版本提交 `409 审批级别"部门负责人审批"没有可用审批人` |
+| `pms-c-portfolio` | 依赖 `cost-version` 上没有逐级审批策略 | 策略复原后 `/review` 直批 `409`, 需在 `beforeAll` 显式退役并在 `afterAll` 复原 |
+
+**规则: 任何修改全局配置的 spec 都必须放在 `test.afterAll` 里恢复, 不要放在用例
+体内.** 恢复逻辑本身用独立 `browser.newContext()` 登录, 这样用例失败也能跑.
+
+### 陷阱: spec 假设与库的真实数据形状
+
+`pms-h15kb` 选了一个非项目成员当经验跟进责任人, 服务端 `kernel/user!` 要求责任人
+必须是项目成员或项目经理, 于是 `400`. 这类问题不是产品 bug, 是 spec 假设的存量数据
+形状与实际不符; 修法是让 spec 先把该用户加为成员再登记.
+
+### 已查实的真实产品 bug (E2E 发现, 单测漏掉)
+
+`pms_config.clj` 的 `next-code` / `search` / `knowledge` / `projects/:id/approvals`
+四个处理器用**字符串键**读 `:query-params` (`(get params "q")`), 但 `/pms` 路由组
+声明了 `:params/parse? true`, 中间件 `wrap-parse-params` 会把查询参数统一转成
+**keyword 键**. 于是 `object_type` / `q` / `stage` / `category` / `biz_type` /
+`biz_id` 全部静默变 `nil`:
+
+- 全局检索任意关键字都返回 `400 检索内容不能为空或超出长度限制` (用户可见)
+- 知识检索、下一编号预览、审批进度按业务对象过滤全部失效
+
+单测之所以没发现, 是因为 `pms_config_test.clj` 的 `req` 直接塞了字符串键的
+`:query-params`, **把 bug 的形状当成了契约**. 修法是处理器改读 keyword 键, 测试
+同步改成 keyword 键, 并新增 `next-code` 的透传测试. 用变异验证过: 把处理器改回
+字符串键, 新测试立刻失败.
+
+### 覆盖缺口: 路由没有 spec
+
+56 条前端路由里, 有 10 条从未被任何 spec 导航:
+
+| 路由 | 判定 |
+|---|---|
+| `/system/operlog/operlog` `/system/operlog/logininfor` | 与已覆盖的 `/monitor/operlog` `/monitor/logininfor` 是同一页面的别名 |
+| `/monitor/integrant` `/system/user/profile` | 静态/个人页, 未补 |
+| `/office/bpm/user-group` `/office/bpm/listener` `/office/bpm/expression` `/office/bpm/settings` | 真实 CRUD 页, **已补** `bpm-admin.spec.js` |
+| `/office/bpm/instance-manager` `/office/bpm/task-manager` | 只读运维页, **已补**冒烟 |
+
+### 补测时发现的产品缺口
+
+`bpm_admin.cljs` 的表格只在 `module = "form"` 时装配操作列 (`on-edit` / `on-delete`),
+用户分组 / 监听器 / 表达式 / 设置四个模块既没有行内改删按钮, 也没有行选择; 而
+`on-delete` 又把模块名硬编码成 `"form"`. 结果是这四类配置在界面上只能新增和查看,
+修改与删除要直接调接口. 已记录在 `bpm-admin.spec.js` 顶部注释, spec 只断言真实存在的
+能力, 不把缺口当通过.
 
 ## 10. 变更记录
 
