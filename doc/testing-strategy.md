@@ -96,9 +96,9 @@ CRAP = 复杂度的平方 x (1 - 覆盖率) 的三次方 + 复杂度.
 
 ## 8. 当前基线
 
-- 全量: 1038 tests / 9576 assertions / 0 failures
-- 行覆盖 93.72%, forms 覆盖 97.61% (`target/coverage/lcov.info`)
-- 函数总数 2095, CRAP >= 10 为 0 (最高 9.49 `resolve-form-user`)
+- 全量: 1054 tests / 9640 assertions / 0 failures
+- 行覆盖 93.77%, forms 覆盖 97.67% (`target/coverage/lcov.info`)
+- 函数总数 2103, CRAP >= 10 为 0 (最高 9.49 `resolve-form-user`)
 
 ### 一轮收敛的代表性成果
 
@@ -110,10 +110,35 @@ CRAP = 复杂度的平方 x (1 - 覆盖率) 的三次方 + 复杂度.
 | `pms-config` 路由 | 79.7% | search/knowledge/csv/scan 全覆盖 |
 | 报销内置模型部署保障 | 38.75%, CRAP 10.74 | 98.7%, CRAP 5.0 |
 
-## 9. 变更记录
+## 9. 用工具找缺口, 而不是靠猜
+
+三个工具的分工与本项目的实测代价:
+
+| 工具 | 用途 | 代价 |
+|---|---|---|
+| `crapper` (`bb crap`) | 函数级 CRAP, 找复杂度与覆盖的组合风险 | 秒级, 复用 lcov |
+| `dryer -s src/clj` | 结构重复 (>=0.8 需处理) | 秒级 |
+| `mutator --scan <file>` | 列出变异站点, 标的覆盖率 | 秒级 |
+| `mutator --use-existing-coverage --mutate-all <file>` | 真正跑变异 | **14.4 分钟/文件** |
+
+一次变异等于跑一遍全量测试. 全项目 5755 个站点约需 10 天, 所以只对
+"改错了也不会有测试失败" 的关键路径定向跑.
+
+注意两点:
+- 变异前必须先跑 `clojure -M:cov --lcov`. 没有覆盖数据时 mutator 把全部站点
+  标为 uncovered, 快照会显示 0 survivors —— 那是假象, 不是"没有存活的变异".
+- mutator 会启动 JVM 占用 9000/7000 之类端口. 被中断后要清理本轮产生的
+  JVM, 否则后续 clojure 启动报 Address already in use. 清理前先用
+  `ps -o command` 确认进程用的是本仓库的 classpath.
+
+## 10. 变更记录
 
 按时间倒序. 每一条都可 `git show <hash>` 查看为什么/做了什么/怎么证明三段.
 
+- `c50b700` bpm/core 状态异常与分发器转发收敛
+- `401d9d1` 抽取系统模块 CRUD 装配, 消去 92 处结构重复
+- `245a822` 直接测试代理 DataSource 的热切换
+- `52e460a` cron 表达式校验与 misfire 策略
 - `b1c4c0d` 报销内置审批模型的三档部署保障
 - `320e3ee` 日志删除, 请假报销, 配置路由的未覆盖分支
 - `cd0b2fa` 规划与交付控制器的路由接线
