@@ -61,7 +61,7 @@
 
 
 (defn- columns-for
-  "构建列定义.form 模块附加操作列(设计/编辑/删除)."
+  "构建列定义. 任一动作回调存在时附加操作列; id 取 cfg 的 :id 列, 不再硬编码 form."
   [cfg {:keys [on-design on-edit on-delete on-copy]}]
   (let [base (mapv (fn [[title key w]]
                      (if (= key "status")
@@ -70,19 +70,23 @@
                        (clj->js {:title title :dataIndex key :key key :width w})))
                    (:columns cfg))]
     (into-array
-      (if on-design
+      (if (or on-design on-edit on-delete)
         (conj base
               (clj->js {:title "操作" :key "action" :width 200
                         :render (fn [_ record]
                                   (let [m (js->clj record :keywordize-keys true)
-                                        id (:form_id m)]
+                                        id (or (get m (keyword (:id cfg))) (get m (:id cfg)))]
                                     (r/as-element
                                       [antd/space {:size 2}
-                                       [antd/button {:type "link" :size "small" :on-click #(on-design m)} "设计"]
-                                       [antd/button {:type "link" :size "small" :on-click #(on-copy m)} "复制"]
-                                       [antd/button {:type "link" :size "small" :on-click #(on-edit m)} "编辑"]
-                                       [antd/button {:type "link" :size "small" :danger true
-                                                     :on-click #(on-delete id)} "删除"]])))}))
+                                       (when on-design
+                                         [antd/button {:type "link" :size "small" :on-click #(on-design m)} "设计"])
+                                       (when on-copy
+                                         [antd/button {:type "link" :size "small" :on-click #(on-copy m)} "复制"])
+                                       (when on-edit
+                                         [antd/button {:type "link" :size "small" :on-click #(on-edit m)} "编辑"])
+                                       (when on-delete
+                                         [antd/button {:type "link" :size "small" :danger true
+                                                       :on-click #(on-delete id)} "删除"])])))}))
         base))))
 
 
@@ -174,27 +178,28 @@
                                                 :on-click refresh}]]}]
      [antd/table {:rowKey (:id cfg)
                   :columns (columns-for cfg
-                                        (when (= module "form")
-                                          {:on-design set-designer-record!
-                                           :on-copy (fn [m]
-                                                      (api/bpmmgmt-get "form" (:form_id m)
-                                                                       (fn [res]
-                                                                         (let [d (:data res)]
-                                                                           (api/bpmmgmt-create "form"
-                                                                                               {:form_name (str (:form_name d) "_副本")
-                                                                                                :form_key (str (:form_key d) "_copy")
-                                                                                                :form_json (:form_json d)
-                                                                                                :status "0"}
-                                                                                               (fn [_] (antd/success! "复制成功") (refresh))
-                                                                                               (fn [e] (antd/error! (str "复制失败: " e))))))
-                                                                       (fn [_] (antd/error! "加载表单失败"))))
-                                           :on-edit #(rf/dispatch [:bpmmgmt/edit module %])
+                                        (merge
+                                          {:on-edit #(rf/dispatch [:bpmmgmt/edit module %])
                                            :on-delete (fn [id]
                                                         (antd/modal-confirm!
                                                           (fn []
-                                                            (api/bpmmgmt-delete "form" id
+                                                            (api/bpmmgmt-delete module id
                                                                                 (fn [_] (antd/success! "已删除") (refresh))
-                                                                                (fn [e] (antd/error! e))))))}))
+                                                                                (fn [e] (antd/error! e))))))}
+                                          (when (= module "form")
+                                            {:on-design set-designer-record!
+                                             :on-copy (fn [m]
+                                                        (api/bpmmgmt-get "form" (:form_id m)
+                                                                         (fn [res]
+                                                                           (let [d (:data res)]
+                                                                             (api/bpmmgmt-create "form"
+                                                                                                 {:form_name (str (:form_name d) "_副本")
+                                                                                                  :form_key (str (:form_key d) "_copy")
+                                                                                                  :form_json (:form_json d)
+                                                                                                  :status "0"}
+                                                                                                 (fn [_] (antd/success! "复制成功") (refresh))
+                                                                                                 (fn [e] (antd/error! (str "复制失败: " e))))))
+                                                                         (fn [_] (antd/error! "加载表单失败"))))})))
                   :dataSource (clj->js items) :loading loading?
                   :pagination {:total total :pageSize 10 :showSizeChanger true
                                :showTotal (fn [t] (str "共 " t " 条"))}}]

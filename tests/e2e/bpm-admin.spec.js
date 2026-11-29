@@ -3,10 +3,9 @@ const { login } = require('./auth-helper');
 
 // 补齐路由覆盖: office/bpm 的用户分组 / 监听器 / 表达式 / 设置四个管理页此前没有任何 spec 导航.
 //
-// 已知产品缺口 (本 spec 记录但不掩盖): bpm_admin.cljs 只在 module = "form" 时给表格装配
-// 操作列, 其余模块既没有行内 "编辑/删除" 按钮, 也没有行选择; 且 on-delete 把模块名
-// 硬编码成 "form". 所以这四个模块当前只有 "新增 + 查看 + 启用/停用状态展示",
-// 改删只能走接口. 这里只断言真实存在的能力.
+// 原先这四页只有 "新增 + 查看", 没有行内改删 (操作列仅在 module = "form" 时装配,
+// 且删除调用把模块名硬编码成 "form"). 现已改为按 cfg 的 :id 取主键, 有任一动作回调
+// 就装配操作列, 下面覆盖真实的新增 -> 编辑 -> 删除闭环.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 const modules = [
@@ -42,7 +41,8 @@ for (const m of modules) {
       await dialog.getByLabel(m.nameLabel, { exact: true }).fill(name);
       const created = page.waitForResponse(r => r.url().includes('/api/business/bpm/') && r.request().method() === 'POST');
       await dialog.getByRole('button', { name: /确\s*定|OK/ }).click();
-      const body = await (await created).json();
+      const createdResp = await created;
+      const body = await createdResp.json();
       expect(body.code, `新增${m.title}`).toBe(200);
 
       // 界面列表出现该行 (共享库分页, 用名称过滤).
@@ -51,9 +51,32 @@ for (const m of modules) {
       // 服务端确实落库: 走同一条后台列表接口按名称找.
       const module = m.path.split('/').pop();
       const token = await page.evaluate(() => localStorage.getItem('ruoyi_token'));
-      const list = await (await page.request.get(`/api/business/bpm/${module}`, { headers: { Authorization: `Bearer ${token}` } })).json();
-      const listRows = (list.data && list.data.rows) || [];
-      expect(listRows.some(r => r.name === name), `服务端回读 ${module}`).toBe(true);
+      const auth = { Authorization: `Bearer ${token}` };
+      const listOnce = async () => ((await (await page.request.get(`/api/business/bpm/${module}`, { headers: auth })).json()).data || {}).rows || [];
+      expect((await listOnce()).some(r => r.name === name), `服务端回读 ${module}`).toBe(true);
+
+      // 编辑: 行内 "编辑" 打开同一弹窗并回填, 改名后列表与服务端同步.
+      const renamed = `${name}-改`;
+      const row = rows(page).filter({ hasText: name }).first();
+      await row.getByRole('button', { name: /编\s*辑/ }).click();
+      const editDialog = page.getByRole('dialog').filter({ hasText: m.title }).last();
+      await expect(editDialog).toBeVisible();
+      await expect(editDialog.getByLabel(m.nameLabel, { exact: true })).toHaveValue(name);
+      await editDialog.getByLabel(m.nameLabel, { exact: true }).fill(renamed);
+      const updated = page.waitForResponse(r => r.url().includes('/api/business/bpm/') && ['PUT', 'POST'].includes(r.request().method()) && r.url() !== createdResp.url());
+      await editDialog.getByRole('button', { name: /确\s*定|OK/ }).click();
+      expect((await (await updated).json()).code, `编辑${m.title}`).toBe(200);
+      await expect(rows(page).filter({ hasText: renamed }).first()).toBeVisible({ timeout: 15000 });
+      expect((await listOnce()).some(r => r.name === renamed), `服务端回读改名 ${module}`).toBe(true);
+
+      // 删除: 行内 "删除" 经确认后从列表与服务端同时消失.
+      await rows(page).filter({ hasText: renamed }).first().getByRole('button', { name: /删\s*除/ }).click();
+      const confirmDel = page.getByRole('button', { name: /确\s*定|OK/ }).last();
+      const deleted = page.waitForResponse(r => r.url().includes('/api/business/bpm/') && r.request().method() === 'DELETE');
+      await confirmDel.click();
+      expect((await (await deleted).status()), `删除${m.title}`).toBe(200);
+      await expect(rows(page).filter({ hasText: renamed })).toHaveCount(0, { timeout: 15000 });
+      expect((await listOnce()).some(r => r.name === renamed), `服务端确认删除 ${module}`).toBe(false);
     });
   });
 }

@@ -209,13 +209,22 @@ pnpm exec playwright test --project=chromium
 | `/office/bpm/user-group` `/office/bpm/listener` `/office/bpm/expression` `/office/bpm/settings` | 真实 CRUD 页, **已补** `bpm-admin.spec.js` |
 | `/office/bpm/instance-manager` `/office/bpm/task-manager` | 只读运维页, **已补**冒烟 |
 
-### 补测时发现的产品缺口
+### 补测时发现并修复的产品缺口
 
-`bpm_admin.cljs` 的表格只在 `module = "form"` 时装配操作列 (`on-edit` / `on-delete`),
-用户分组 / 监听器 / 表达式 / 设置四个模块既没有行内改删按钮, 也没有行选择; 而
-`on-delete` 又把模块名硬编码成 `"form"`. 结果是这四类配置在界面上只能新增和查看,
-修改与删除要直接调接口. 已记录在 `bpm-admin.spec.js` 顶部注释, spec 只断言真实存在的
-能力, 不把缺口当通过.
+`bpm_admin.cljs` 原先只在 `module = "form"` 时装配表格操作列 (`on-edit` / `on-delete`),
+用户分组 / 监听器 / 表达式 / 设置四个模块既没有行内改删按钮, 也没有行选择; 且删除调用
+把模块名硬编码成 `"form"`, 主键也硬编码成 `:form_id`. 结果是这四类配置在界面上只能
+新增和查看.
+
+现在改为:
+
+- 操作列按"有没有任一动作回调"决定是否装配, 不再看模块名
+- 主键从 `cfg` 的 `:id` 取 (`"settings_id"` 是字符串, 而 `js->clj :keywordize-keys`
+  产出的键是 keyword, 所以要先 `(keyword (:id cfg))` 再查)
+- 删除调用传 `module` 而不是 `"form"`
+
+`bpm-admin.spec.js` 覆盖新增 -> 编辑 -> 删除的完整界面闭环, 并在每一步用后台列表接口
+回读核对. `form` 模块仍额外带 设计/复制 两个按钮.
 
 ## 10. 变更记录
 
