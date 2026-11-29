@@ -306,3 +306,90 @@
       (bpm-mgmt/list-items svc :user-group {:page "4" :size "25" :name "运维"})
       (is (= {:name "运维" :type nil :page_size 25 :offset 75}
              (second (call-of calls :bpmmgmt/group-list)))))))
+
+
+;; ── 控制器写接口: 每个 endpoint 必须打到对应 query 且参数正确 ─────────────
+;; 此前只测了 get-* 与 HRM 的增改, 列表/新建/更新/删除共 12 个入口从未执行.
+
+(deftest crm-controller-writes-test
+  (testing "列表透传分页参数"
+    (let [[svc calls] (recorder (fn [k _] (if (= k :crm/customer-count) {:total 3} [])))]
+      (is (= 3 (:total (:data (body-of (crm-web/list-customers {:crm-service svc} {:query-params {}}))))))
+      (is (= [0 10] ((juxt :offset :page_size) (second (call-of calls :crm/customer-list)))))))
+  (testing "新建写入 create_by 为当前登录人"
+    (let [[svc calls] (recorder default-handler)]
+      (crm-web/create-customer {:crm-service svc}
+                               {:body-params {:name "客户A" :phone "138"}
+                                :identity {:user-name "admin"}})
+      (is (= "admin" (:create_by (second (call-of calls :crm/insert-customer)))))))
+  (testing "更新把路径 id 覆盖进 body, 改的是 update_by"
+    (let [[svc calls] (recorder default-handler)]
+      (crm-web/update-customer {:crm-service svc}
+                               {:path-params {:id "42"}
+                                :body-params {:name "客户B"}
+                                :identity {:user-name "editor"}})
+      (let [[k p] (call-of calls :crm/update-customer)]
+        (is (= :crm/update-customer k))
+        (is (= 42 (:customer_id p)))
+        (is (= "editor" (:update_by p))))))
+  (testing "删除按路径 id"
+    (let [[svc calls] (recorder default-handler)]
+      (crm-web/delete-customer {:crm-service svc} {:path-params {:id "7"}})
+      (is (= {:customer_id 7} (second (call-of calls :crm/delete-customer)))))))
+
+
+(deftest oa-calendar-controller-writes-test
+  (testing "日程列表"
+    (let [[svc calls] (recorder (fn [k _] (if (= k :oa/calendar-count) {:total 2} [])))]
+      (is (= 2 (:total (:data (body-of (oa-web/list-calendars {:oa-service svc} {:query-params {}}))))))
+      (is (seq (call-of calls :oa/calendar-list)))))
+  (testing "新建日程补默认值并留痕"
+    (let [[svc calls] (recorder default-handler)]
+      (oa-web/create-calendar {:oa-service svc}
+                              {:body-params {:title "周会" :start_time "2026-11-29 09:00"}
+                               :identity {:user-name "admin"}})
+      (let [[_ p] (call-of calls :oa/insert-calendar)]
+        (is (= "周会" (:title p)))
+        (is (= "0" (:all_day p)) "all_day 缺省为 0")
+        (is (= "" (:content p)) "content 缺省为空串")
+        (is (= "admin" (:create_by p))))))
+  (testing "更新日程用路径 id 并写 update_by"
+    (let [[svc calls] (recorder default-handler)]
+      (oa-web/update-calendar {:oa-service svc}
+                              {:path-params {:id "9"}
+                               :body-params {:title "改期"}
+                               :identity {:user-name "editor"}})
+      (let [[_ p] (call-of calls :oa/update-calendar)]
+        (is (= 9 (:calendar_id p)))
+        (is (= "editor" (:update_by p))))))
+  (testing "删除日程"
+    (let [[svc calls] (recorder default-handler)]
+      (oa-web/delete-calendar {:oa-service svc} {:path-params {:id "5"}})
+      (is (= {:calendar_id 5} (second (call-of calls :oa/delete-calendar)))))))
+
+
+(deftest oa-meeting-controller-writes-test
+  (testing "会议列表透传主题过滤与分页"
+    (let [[svc calls] (recorder (fn [k _] (if (= k :oa/meeting-count) {:total 1} [])))]
+      (oa-web/list-meetings {:oa-service svc} {:query-params {"subject" "评审" "page" "2" "size" "5"}})
+      (is (= {:subject "评审" :page_size 5 :offset 5}
+             (second (call-of calls :oa/meeting-list))))))
+  (testing "新建会议缺省状态为 1"
+    (let [[svc calls] (recorder default-handler)]
+      (oa-web/create-meeting {:oa-service svc}
+                             {:body-params {:subject "评审会"}
+                              :identity {:user-name "admin"}})
+      (let [[_ p] (call-of calls :oa/insert-meeting)]
+        (is (= "1" (:status p)))
+        (is (= "admin" (:create_by p))))))
+  (testing "更新会议用路径 id"
+    (let [[svc calls] (recorder default-handler)]
+      (oa-web/update-meeting {:oa-service svc}
+                             {:path-params {:id "3"}
+                              :body-params {:subject "改期"}
+                              :identity {:user-name "editor"}})
+      (is (= 3 (:meeting_id (second (call-of calls :oa/update-meeting)))))))
+  (testing "删除会议"
+    (let [[svc calls] (recorder default-handler)]
+      (oa-web/delete-meeting {:oa-service svc} {:path-params {:id "4"}})
+      (is (= {:meeting_id 4} (second (call-of calls :oa/delete-meeting)))))))
