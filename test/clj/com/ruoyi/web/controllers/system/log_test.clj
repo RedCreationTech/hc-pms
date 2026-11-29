@@ -74,3 +74,30 @@
           body (:body response)]
       (is (= 200 (:status response)))
       (is (= "强退成功" (:data body))))))
+
+
+(deftest test-delete-oper-logs
+  (testing "按逗号分隔的 id 串解析并删除操作日志"
+    (let [seen (atom nil)
+          svc (assoc mock-log-service :query-fn (:query-fn mock-log-service))
+          request {:path-params {:ids "1, 2 ,,3"}}
+          response (with-redefs-fn
+                     (hash-map (ns-resolve 'com.ruoyi.domain.system.log 'delete-oper-logs!)
+                               (fn [_ ids] (reset! seen ids)))
+                     #(log/delete-oper-logs {:log-service svc} request))]
+      (is (= 200 (:status response)))
+      (is (= "删除成功" (:data (:body response))))
+      (is (= [1 2 3] @seen)))))
+
+
+(deftest test-delete-login-logs
+  (testing "按逗号分隔的 id 串解析并删除登录日志"
+    (let [seen (atom nil)
+          request {:path-params {:ids "7,8"}}
+          response (with-redefs-fn
+                     (hash-map (ns-resolve 'com.ruoyi.domain.system.log 'delete-login-logs!)
+                               (fn [_ ids] (reset! seen ids)))
+                     #(log/delete-login-logs {:log-service mock-log-service} request))]
+      (is (= 200 (:status response)))
+      (is (= "删除成功" (:data (:body response))))
+      (is (= [7 8] @seen)))))
