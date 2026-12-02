@@ -1690,9 +1690,34 @@
       k)))
 
 
+(defn- xml-escape-attr
+  "最小 XML 属性值转义(model key 正常只含字母数字下划线,这里只兜底)."
+  [s]
+  (-> (str s)
+      (str/replace "&" "&amp;")
+      (str/replace "<" "&lt;")
+      (str/replace ">" "&gt;")
+      (str/replace "\"" "&quot;")
+      (str/replace "'" "&apos;")))
+
+
+(defn- rewrite-process-key
+  "把 BPMN XML 里 <process> 的 id/key 改写为目标 key.
+   复制模型时必须重写:否则部署后流程定义 key 仍是原模型 key,按新 key 发起会报
+   No process definition found for key 'xxx_copy'."
+  [xml new-key]
+  (if (str/blank? (str xml))
+    xml
+    (let [k (xml-escape-attr new-key)
+          rewrite (fn [[_ p1 _ p3]] (str p1 k p3))]
+      (-> (str xml)
+          (str/replace #"(<process\b[^>]*?\bid=\")([^\"]*)(\")" rewrite)
+          (str/replace #"(<process\b[^>]*?\bkey=\")([^\"]*)(\")" rewrite)))))
+
+
 (defn model-copy!
   "复制模型:名称+“副本”,key+_copy(冲突时追加),BPMN/表单/规则配置一并复制.
-   deployment_id 不复制(新模型尚未部署),其余字段沿用 model-row 的缺省规则."
+   deployment_id 不复制(新模型尚未部署),BPMN 里 process id/key 同步改写为副本 key,保证部署后能按副本 key 发起,其余字段沿用 model-row 的缺省规则."
   [{:keys [query-fn]} id user]
   (let [m (query-fn :bpm/find-model-by-id {:model_id id})]
     (when-not m
@@ -1701,6 +1726,7 @@
       (query-fn :bpm/insert-model
                 (assoc (model-row m new-key user)
                        :model_name (str (:model_name m) "副本")
+                       :bpmn_xml (rewrite-process-key (:bpmn_xml m) new-key)
                        :version 1
                        :deployment_id nil
                        :status "1"))
