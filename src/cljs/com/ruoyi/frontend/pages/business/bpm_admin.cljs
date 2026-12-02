@@ -19,8 +19,9 @@
                 :id "form_id"
                 :columns [["ID" "form_id" 70] ["表单名称" "form_name"] ["表单Key" "form_key" 150]
                           ["状态" "status" 90] ["创建时间" "create_time" 170]]
+                ;; 表单字段由可视化设计器生成,新建时不暴露 JSON 文本框.
                 :fields [["表单名称" "form_name" "input"] ["表单Key" "form_key" "input"]
-                         ["表单JSON" "form_json" "textarea"] ["状态" "status" "select"]]}
+                         ["状态" "status" "select"]]}
    "category"  {:title "流程分类"
                 :id "category_id"
                 :columns [["ID" "category_id" 70] ["分类名称" "name"] ["编码" "code" 120]
@@ -87,18 +88,41 @@
 
 
 (defn- form-modal
-  [{:keys [module cfg]}]
+  [{:keys [module cfg on-form-created]}]
   (let [visible? @(rf/subscribe [:bpmmgmt/modal-visible? module])
         form-data @(rf/subscribe [:bpmmgmt/form-data module])
+        editing? (:form_id form-data)
         [form] (antd/form-use-form)]
     (hooks/use-effect
       (fn [] (when visible? (.setFieldsValue form (clj->js (merge {:status "0"} form-data)))) js/undefined)
       [visible? form-data])
     [antd/modal {:title (str (:title cfg)) :open visible?
+                 :okText (if editing? "保存" "创建并设计")
                  :onOk #(.submit form)
                  :onCancel #(rf/dispatch [:bpmmgmt/close module])}
      [antd/form {:form form :layout "vertical" :preserve false
-                 :onFinish (fn [v] (rf/dispatch [:bpmmgmt/submit module (js->clj v :keywordize-keys true)]))}
+                 :onFinish (fn [v]
+                             (let [values (js->clj v :keywordize-keys true)]
+                               (if (and (= module "form") (not editing?) on-form-created)
+                                 ;; 新建流程表单:补齐默认空 schema,提交后自动打开可视化设计器.
+                                 (api/bpmmgmt-create
+                                   module
+                                   (merge {:form_json "{\"conf\":{\"form\":{\"labelWidth\":100}},\"fields\":[]}"} values)
+                                   (fn [r]
+                                     (when (= 200 (:code r))
+                                       (rf/dispatch [:bpmmgmt/close module])
+                                       ;; 创建接口返回空 data,按 form_key 查回新记录拿 form_id.
+                                       (api/bpmmgmt-list
+                                         module
+                                         {:form_key (:form_key values) :page 1 :size 100}
+                                         (fn [lr]
+                                           (rf/dispatch [:bpmmgmt/fetch module {}])
+                                           (when-let [created (first (filter #(= (:form_key values) (:form_key %))
+                                                                             (get-in lr [:data :rows] [])))]
+                                             (on-form-created created)))
+                                         (fn [_] (rf/dispatch [:bpmmgmt/fetch module {}])))))
+                                   (fn [_] (antd/error! "创建表单失败")))
+                                 (rf/dispatch [:bpmmgmt/submit module values]))))}
       (doall
         (for [[label key ftype] (:fields cfg)]
           (if (= ftype "select")
@@ -198,7 +222,7 @@
                   :dataSource (clj->js items) :loading loading?
                   :pagination {:total total :pageSize 10 :showSizeChanger true
                                :showTotal (fn [t] (str "共 " t " 条"))}}]
-     [form-modal {:module module :cfg cfg}]
+     [form-modal {:module module :cfg cfg :on-form-created set-designer-record!}]
      (when (= module "form")
        [designer-modal {:record designer-record :set-record! set-designer-record!
                         :on-saved refresh}])]))

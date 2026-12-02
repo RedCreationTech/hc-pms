@@ -236,7 +236,7 @@
                       :borderBottom "1px solid #e8e8e8" :background "#fff"
                       :display "flex" :alignItems "center" :padding "0 16px" :gap 16}}
         ;; 左:返回 + 流程名
-        [:div {:style {:display "flex" :alignItems "center" :gap 4 :width 280 :minWidth 0}}
+        [:div {:style {:display "flex" :alignItems "center" :gap 4 :width 220 :minWidth 0}}
          [antd/button {:type "text" :size "small"
                        :icon (r/as-element [:> ArrowLeftOutlined])
                        :on-click back!}]
@@ -244,13 +244,13 @@
                          :overflow "hidden" :textOverflow "ellipsis"}}
           (:model_name detail)]]
         ;; 中:步骤条(编号圆点 + 标题,当前步高亮,可点击切换)
-        [:div {:style {:flex 1 :display "flex" :justifyContent "center" :gap 8}}
+        [:div {:style {:flex 1 :display "flex" :justifyContent "center" :gap 4 :minWidth 0 :whiteSpace "nowrap"}}
          (doall
            (for [{:keys [key label num]} steps]
              (let [active? (= key tab)]
                ^{:key key}
                [:div {:style {:display "flex" :alignItems "center" :gap 6 :cursor "pointer"
-                              :padding "0 16px" :height 48
+                              :padding "0 10px" :height 48 :whiteSpace "nowrap" :flexShrink 0
                               :borderBottom (if active? "2px solid #1677ff" "2px solid transparent")
                               :color (if active? "#1677ff" "#666")}
                       :on-click #(switch-tab! key)}
@@ -259,9 +259,9 @@
                                 :background (if active? "#1677ff" "#f0f0f0")
                                 :color (if active? "#fff" "#999")}}
                  num]
-                [:span {:style {:fontSize 14}} label]])))]
+                [:span {:style {:fontSize 14 :whiteSpace "nowrap"}} label]])))]
         ;; 右:保存 + 发布
-        [:div {:style {:width 280 :display "flex" :justifyContent "flex-end" :gap 8}}
+        [:div {:style {:width 220 :display "flex" :justifyContent "flex-end" :gap 8 :flexShrink 0}}
          [antd/button {:icon (r/as-element [:> SaveOutlined])
                        :loading saving?
                        :on-click #(save-model! nil)}
