@@ -1,8 +1,9 @@
 (ns com.ruoyi.web.controllers.system.notice
   "通知公告控制器."
   (:require
-    [com.ruoyi.web.controllers.common :as common]
-    [ring.util.response :as response]))
+   [clojure.string :as str]
+   [com.ruoyi.web.controllers.common :as common]
+   [ring.util.response :as response]))
 
 
 
@@ -51,8 +52,12 @@
                   :create_by   (or (:user-name identity) "")
                   :notice_content (or (:notice_content body) "")
                   :remark      (or (:remark body) "")}]
-      (query-fn :create-notice! params)
-      (common/ok "创建成功"))
+      ;; 标题只填空白 (如 "   ") 也不能落库, 与前端必填校验保持一致
+      (if (str/blank? (:notice_name body))
+        (common/fail "公告标题不能为空")
+        (do
+          (query-fn :create-notice! params)
+          (common/ok "创建成功"))))
     (catch Exception e (common/fail (.getMessage e)))))
 
 
@@ -69,8 +74,11 @@
                   :notice_content (or (:notice_content body) "")
                   :update_by   (or (get-in request [:identity :user-name]) "")
                   :remark      (or (:remark body) "")}]
-      (query-fn :update-notice! params)
-      (common/ok "更新成功"))
+      (if (and (contains? body :notice_name) (str/blank? (:notice_name body)))
+        (common/fail "公告标题不能为空")
+        (do
+          (query-fn :update-notice! params)
+          (common/ok "更新成功"))))
     (catch Exception e (common/fail (.getMessage e)))))
 
 

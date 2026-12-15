@@ -66,6 +66,16 @@
       (is (= "创建成功" (:data body))))))
 
 
+(deftest test-create-notice-blank-title
+  (testing "公告标题为空白时不落库"
+    (let [request {:body-params {:notice_name "   " :notice_type "2" :status "0"}
+                   :identity {:user-name "admin"}}
+          response (notice/create-notice mock-notice-service request)
+          body (:body response)]
+      (is (= 500 (:code body)))
+      (is (= "公告标题不能为空" (:msg body))))))
+
+
 (deftest test-update-notice
   (testing "更新通知公告"
     (let [request {:path-params {:id "1"}
