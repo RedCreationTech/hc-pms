@@ -85,9 +85,14 @@ test('审批人自选: 通过时选择下一节点审批人, 被选中者收到�
   await shot(page, '01-approve-modal-select-user.png');
 
   // 选择被选中用户
-  await modal.locator('.ant-select').first().click();
-  await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option:visible')
-    .filter({ hasText: picked }).last().click();
+  // 用户选择器已支持搜索: 搜索输入框在选择器内 (非下拉内), 输入即过滤并自动展开下拉.
+  // 虚拟滚动不渲染屏外选项, 上百用户时只能靠搜索定位.
+  const select = modal.locator('.ant-select').first();
+  await select.locator('input').fill(picked);
+  const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  await dropdown.locator('.ant-select-item-option:visible').filter({ hasText: picked }).first().click();
+  // 选中后下拉保持展开会遮挡"确定"按钮, 先按 Escape 关闭再点确定
+  await page.keyboard.press('Escape');
   await shot(page, '02-user-picked.png');
 
   await modal.getByRole('button', { name: /确\s*定|OK/i }).click();

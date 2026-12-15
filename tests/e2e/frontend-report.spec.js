@@ -59,7 +59,8 @@ test('前端功能截图报告', async ({ page }) => {
   const approveModal = page.getByRole('dialog', { name: /通过 · 部门经理审批/ });
   await expect(approveModal).toBeVisible();
   await shot(page, '08-审批通过弹窗');
-  await approveModal.locator('textarea').fill('同意');
+  // 审批弹窗内动态表单只读字段也渲染禁用 textarea -> 精确到审批意见输入框(#comment)
+  await approveModal.locator('#comment').fill('同意');
   await approveModal.getByRole('button', { name: /确\s*定/ }).click();
   await expect(approveModal).toBeHidden({ timeout: 10000 });
 

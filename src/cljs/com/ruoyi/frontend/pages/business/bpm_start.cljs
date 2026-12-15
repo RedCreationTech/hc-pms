@@ -243,14 +243,16 @@
                              [render-start-select {:users @users :sel-value @start-select-value
                                                    :set-value! #(reset! start-select-value (vec %))}])
                            [form-render/form-render {:schema schema
+                                                     :form-key (:model_id @start-model)
                                                      :values @values
                                                      :field-permissions @fields-perm
                                                      :layout (or (get-in schema [:conf :form :layout]) "vertical")
                                                      :on-change (fn [v] (reset! values v))}]
                            [:div {:style {:marginTop 8}}
                             [:div.bpm-f-label "业务备注"]
-                            [antd/input {:placeholder "业务备注(可选)" :value @business-key
-                                         :onChange (fn [e] (reset! business-key (-> e .-target .-value)))}]]]
+                            ;; 非受控 + blur 同步: IME 组字期间不 re-render
+                            [antd/input {:placeholder "业务备注(可选)" :defaultValue @business-key
+                                         :onBlur (fn [e] (reset! business-key (-> e .-target .-value)))}]]]
                           [:div {:style {:padding 48 :textAlign "center" :color "#909399"}}
                            (when (seq @start-select-nodes)
                              [render-start-select {:users @users :sel-value @start-select-value

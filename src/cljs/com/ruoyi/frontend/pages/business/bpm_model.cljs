@@ -190,11 +190,15 @@
   [:div {:style {:padding 16 :maxWidth 560}}
    [antd/form {:layout "vertical"}
     [antd/form-item {:label "流程名称"}
-     [antd/input {:value mname :disabled (boolean mdeployed)
-                  :onChange (fn [e] (set-mname! (-> e .-target .-value)))}]]
+     ;; 非受控 + blur 同步: 输入过程不 re-render, 中文输入法组字不被打断 (IME 安全);
+     ;; key 随外部值变化重挂载, 模型加载后的回显照常生效
+     ^{:key (str "mname-" mname)}
+     [antd/input {:defaultValue mname :disabled (boolean mdeployed)
+                  :onBlur (fn [e] (set-mname! (-> e .-target .-value)))}]]
     [antd/form-item {:label "流程Key"}
-     [antd/input {:value mkey :disabled (boolean mdeployed)
-                  :onChange (fn [e] (set-mkey! (-> e .-target .-value)))}]]
+     ^{:key (str "mkey-" mkey)}
+     [antd/input {:defaultValue mkey :disabled (boolean mdeployed)
+                  :onBlur (fn [e] (set-mkey! (-> e .-target .-value)))}]]
     [antd/form-item {:label "流程分类"}
      [antd/select {:value (when (seq (str mcat)) (js/Number mcat))
                    :style {:width "100%"} :allowClear true
@@ -228,8 +232,9 @@
       (when (seq (str micon))
         [antd/button {:type "link" :size "small" :on-click #(set-micon! "")} "移除"])]]
     [antd/form-item {:label "流程描述"}
-     [antd/text-area {:value mremark :rows 3 :placeholder "流程用途说明（存入备注）"
-                      :onChange (fn [e] (set-mremark! (-> e .-target .-value)))}]]
+     ^{:key (str "mremark-" mremark)}
+     [antd/text-area {:defaultValue mremark :rows 3 :placeholder "流程用途说明（存入备注）"
+                      :onBlur (fn [e] (set-mremark! (-> e .-target .-value)))}]]
     [antd/form-item {:label "谁可发起"}
      [antd/radio-group {:value mstart-type
                         :onChange (fn [e] (set-mstart-type! (-> e .-target .-value)))}
@@ -294,10 +299,12 @@
       (when (= mform-type "2")
         [:<>
          [antd/form-item {:label "表单提交路由"}
-          [antd/input {:value mcustom-create :placeholder "如 /bpm/oa/leave/create"
+          ^{:key (str "mcustom-create-" mcustom-create)}
+          [antd/input {:defaultValue mcustom-create :placeholder "如 /bpm/oa/leave/create"
                        :onChange (fn [e] (set-mcustom-create! (-> e .-target .-value)))}]]
          [antd/form-item {:label "表单查看地址"}
-          [antd/input {:value mcustom-view :placeholder "如 /bpm/oa/leave/detail"
+          ^{:key (str "mcustom-view-" mcustom-view)}
+          [antd/input {:defaultValue mcustom-view :placeholder "如 /bpm/oa/leave/detail"
                        :onChange (fn [e] (set-mcustom-view! (-> e .-target .-value)))}]]])
       (when (and (= mform-type "1") (seq (:fields schema)))
         [:div {:style {:border "1px solid #eee" :borderRadius 6 :padding 16 :marginTop 8}}

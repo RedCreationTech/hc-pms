@@ -178,8 +178,10 @@
 
 (defn- user-select
   [users]
+  ;; 可搜索: 用户数上百时虚拟滚动只渲染可视窗口, 不可搜索导致靠后的选项既点不到也测不到
   [antd/select {:mode "multiple" :style {:width "100%"}
                 :placeholder "请选择用户(可多选)"
+                :show-search true :option-filter-prop "label"
                 :options (clj->js (mapv (fn [u]
                                           {:value (:user_name u)
                                            :label (str (:nick_name u) " (" (:user_name u) ")")})
@@ -258,6 +260,7 @@
                   [:div {:style {:width 4 :height 16 :background "#409eff" :marginRight 8}}]
                   [:span {:style {:fontWeight 600}} "申请表单"]]
                  [fr/form-render {:schema schema :values values :disabled? true
+                                  :form-key (:task-id current)
                                   :field-permissions (:fields-permission form-data)}]]
                 [:div {:style {:color "#c0c4cc" :textAlign "center" :padding 12}}
                  "该流程未配置动态表单"]))
@@ -320,6 +323,7 @@
                          [:div {:style {:width 4 :height 16 :background "#409eff" :marginRight 8}}]
                          [:span {:style {:fontWeight 600}} "申请表单"]]
                         [fr/form-render {:schema schema :values values :disabled? true
+                                         :form-key (:task-id task)
                                          :field-permissions (:fields-permission form-data)}]]
                        [:div {:style {:color "#c0c4cc" :padding "12px 0"}} "该流程未配置动态表单"]))
         diagram-block (fn []

@@ -2,12 +2,17 @@
   "动态表单渲染器 -- 把 @form-create 风格 conf/fields 渲染为 antd 表单(预览/发起/详情复用).
    field: {:type :field :title :value :props :validate}
    type: input/textarea/number/date/time/radio/checkbox/select/switch/rate/user/dept
-   options: {:disabled? :values :on-change}(values 覆盖默认值,on-change 接收 {field value})"
+   options: {:disabled? :values :on-change}(values 覆盖默认值, on-change 接收 {field value})
+
+   标量控件的值由 antd Form 内部维护: 打字 (含中文输入法组字) 期间不 re-render 不打断,
+   变更经控件 onChange 链回父组件的 on-change; 复合控件 (date-range/subform/upload/editor)
+   仍由父组件受控管理. 传 :form-key 时, 其变化 (如每次打开发起弹窗) 触发以当前 values 重新初始化."
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.api :as api]
-    [reagent.core :as r]))
+    [reagent.core :as r]
+    [reagent.hooks :as hooks]))
 
 
 (def ^:private area-data
@@ -36,6 +41,7 @@
                                             {:label "厦门市" :value "350200"}]}
    {:label "山东省" :value "370000" :children [{:label "济南市" :value "370100"}
                                             {:label "青岛市" :value "370200"}]}])
+
 
 
 (defn- rich-text-editor
@@ -125,8 +131,17 @@
         :checkbox [antd/checkbox {:value (:value o)} (:label o)]))))
 
 
+(def ^:private composite-types
+  "复合控件: 值由父组件受控管理 (Form.Item 不注入 value/onChange, 也不绑定 name)."
+  #{"date-range" "subform" "upload" "editor"})
+
+
 (defn render-field
-  "渲染单个表单字段控件(不含 Form.Item)."
+  "渲染单个表单字段控件.
+   标量控件 (input/textarea/number/select/radio/checkbox/switch/rate/slider/cascader 等)
+   不带 :value: 值由外层 antd Form.Item 的 name 绑定注入, 输入过程不被 re-render 打断 (IME 安全),
+   onChange 仍经 rc-field-form 链式调用传给这里的回调.
+   复合控件 (date-range/subform/upload/editor) 仍用显式 value/on-change 受控渲染."
   [f disabled? value on-change]
   (let [props (merge (get default-props (:type f) {}) (:props f))
         opts (or (:options f) (get props :options))
@@ -134,35 +149,36 @@
         change (fn [v] (when on-change (on-change (:field f) v)))]
     (case (:type f)
       "textarea"
-      [antd/text-area {:value (or value "") :disabled disabled?
+      [antd/text-area {:disabled disabled?
                        :placeholder (:placeholder props) :rows (or (:rows props) 3)
                        :onChange (fn [e] (change (-> e .-target .-value)))}]
       "number"
-      [antd/input-number {:style {:width "100%"} :value value :disabled disabled?
+      [antd/input-number {:style {:width "100%"} :disabled disabled?
                           :min (:min props) :max (:max props) :step (or (:step props) 1)
                           :placeholder (:placeholder props) :onChange change}]
       "radio"
-      [antd/radio-group {:value value :disabled disabled? :onChange (fn [e] (change (-> e .-target .-value)))}
+      [antd/radio-group {:disabled disabled? :onChange (fn [e] (change (-> e .-target .-value)))}
        (render-options opts :radio)]
       "checkbox"
-      [antd/checkbox-group {:value value :disabled disabled? :onChange change}
+      [antd/checkbox-group {:disabled disabled? :onChange change}
        (render-options opts :checkbox)]
       "select"
-      [antd/select {:style {:width "100%"} :value value :disabled disabled?
+      [antd/select {:style {:width "100%"} :disabled disabled?
                     :allowClear true :placeholder (:placeholder props)
                     :mode (when (:multiple props) "multiple") :onChange change}
        (render-options opts :select)]
       "switch"
-      [antd/switch {:checked (boolean value) :disabled disabled? :onChange change}]
+      ;; 值由 Form.Item 的 valuePropName "checked" 注入
+      [antd/switch {:disabled disabled? :onChange change}]
       "rate"
-      [antd/rate {:value value :disabled disabled? :onChange change}]
+      [antd/rate {:disabled disabled? :onChange change}]
       "user"
-      [antd/select {:style {:width "100%"} :value value :disabled disabled?
+      [antd/select {:style {:width "100%"} :disabled disabled?
                     :allowClear true :placeholder (:placeholder props) :onChange change}
        (doall (for [u (or (:user-options props) [])]
                 ^{:key (:value u)} [antd/select-option {:value (:value u)} (:label u)]))]
       "dept"
-      [antd/select {:style {:width "100%"} :value value :disabled disabled?
+      [antd/select {:style {:width "100%"} :disabled disabled?
                     :allowClear true :placeholder (:placeholder props) :onChange change}
        (doall (for [d (or (:dept-options props) [])]
                 ^{:key (:value d)} [antd/select-option {:value (:value d)} (:label d)]))]
@@ -178,17 +194,16 @@
                       :placeholder "结束日期"
                       :onChange (fn [e] (change (str start "~" (-> e .-target .-value))))}]])
       "slider"
-      [antd/slider {:value (or value (:min props 0)) :disabled disabled?
+      [antd/slider {:disabled disabled?
                     :min (:min props 0) :max (or (:max props) 100) :step (or (:step props) 1)
                     :onChange change}]
       "cascader"
-      [antd/cascader {:style {:width "100%"} :value value :disabled disabled?
+      [antd/cascader {:style {:width "100%"} :disabled disabled?
                       :allowClear true :placeholder (:placeholder props)
                       :options (clj->js (or opts [])) :onChange change}]
       "tree-select"
-      [antd/select {:style {:width "100%"} :value value :disabled disabled?
-                    :allowClear true :placeholder (:placeholder props)
-                    :onChange change}
+      [antd/select {:style {:width "100%"} :disabled disabled?
+                    :allowClear true :placeholder (:placeholder props) :onChange change}
        (doall (for [{:keys [label value]} (flatten-tree-options (:tree-data props) 0)]
                 ^{:key value}
                 [antd/select-option {:value value} label]))]
@@ -199,7 +214,7 @@
          (when value [:span {:dangerouslySetInnerHTML {:__html value}}])]
         [rich-text-editor {:value value :on-change change}])
       "area"
-      [antd/cascader {:style {:width "100%"} :value value :disabled disabled?
+      [antd/cascader {:style {:width "100%"} :disabled disabled?
                       :allowClear true :placeholder "请选择省/市"
                       :options (clj->js area-data) :onChange change}]
       "subform"
@@ -231,7 +246,7 @@
                                (fn [v] (change (assoc-in rows [ri (:field sf)] v))))]))
               [antd/button {:size "small" :type "text" :danger true
                             :on-click #(change (vec (concat (subvec rows 0 ri) (subvec rows (inc ri)))))}
-               "✕"]]))
+               "X"]]))
          (when (seq sub-fields)
            [antd/button {:size "small" :type "dashed" :block true
                          :on-click #(change (conj rows {}))}
@@ -262,25 +277,29 @@
                                     (change (vec (remove #(= u %) files)))))
                       :onChange (fn [_] nil)}])
       "dict-select"
-      [antd/select {:style {:width "100%"} :value value :disabled disabled?
+      [antd/select {:style {:width "100%"} :disabled disabled?
                     :allowClear true :placeholder (:placeholder props)
                     :onChange change}
        (render-options opts :select)]
-      ;; input / date / time(字符串值模型,date/time 用文本框)
-      [antd/input {:value (or value "") :disabled disabled?
+      ;; input / date / time(字符串值模型, Form 管理的文本框)
+      [antd/input {:disabled disabled?
                    :placeholder (:placeholder props)
                    :onChange (fn [e] (change (-> e .-target .-value)))}])))
 
 
+(defn- ->js-values
+  "values map 转 js 对象: keyword 键转字符串, 供 antd Form initialValues/setFieldsValue."
+  [m]
+  (clj->js (into {} (map (fn [[k v]] [(if (keyword? k) (name k) (str k)) v])) m)))
+
+
 (defn form-render
-  "渲染动态表单.schema: {:conf {} :fields [...]}.
-   options: {:disabled? bool :values {field value} :on-change (fn [{field value}])
-             :field-permissions {field hidden|readonly|edit}}
-   values/on-change 由父组件管理(可编辑模式)."
-  [{:keys [schema disabled? values on-change layout field-permissions]}]
+  "渲染动态表单. props 同 ns docstring; form-key 变化时表单以当前 values 重新初始化."
+  [{:keys [schema disabled? values on-change layout field-permissions form-key]}]
   (let [fields (or (:fields schema) [])
         vals (or values {})
         perms (or field-permissions {})
+        [form-inst] (antd/form-use-form)
         on-field-change (fn [f v]
                           (when on-change
                             (let [oc (get-in f [:props :on-change])
@@ -288,7 +307,14 @@
                               (if (and oc (:set-field oc))
                                 (on-change (assoc base (:set-field oc) (:set-value oc)))
                                 (on-change base)))))]
-    [antd/form {:layout (or layout "vertical")}
+    (hooks/use-effect
+      (fn []
+        (.setFieldsValue form-inst (->js-values vals))
+        js/undefined)
+      [form-key])
+    [antd/form {:form form-inst
+                :layout (or layout "vertical")
+                :initialValues (->js-values vals)}
      [antd/row {:gutter 16}
       (doall
         (keep (fn [f]
@@ -301,8 +327,9 @@
                       relation-ok? (if (and relation (seq (:field relation)))
                                      (= (get vals (:field relation)) (:value relation))
                                      true)
-                      span (or (get-in f [:props :col-span]) 24)]
-                  (if (= "divider" (:type f))
+                      span (or (get-in f [:props :col-span]) 24)
+                      composite? (contains? composite-types (:type f))]
+                                    (if (= "divider" (:type f))
                     [antd/col {:span 24} (render-divider f)]
                     (when (and relation-ok?
                                (not (or (= perm "hidden") (get-in f [:props :hidden]))))
@@ -323,8 +350,12 @@
                                                         (str "长度不能超过" (get (first (filter :max v)) :max)))}))]
                         ^{:key (or field (str "f-" (random-uuid)))}
                         [antd/col {:span span}
-                         [antd/form-item {:label (if (str/blank? label) (:type f) label)
-                                          :rules (clj->js rules)}
+                         [antd/form-item (cond-> {:label (if (str/blank? label) (:type f) label)
+                                                  :rules (clj->js rules)}
+                                           (not composite?)
+                                           (assoc :name (str field))
+                                           (= "switch" (:type f))
+                                           (assoc :valuePropName "checked"))
                           (render-field f (or disabled? (= perm "readonly")) value
                                         (fn [field v] (on-field-change f v)))]])))))
               fields))]]))

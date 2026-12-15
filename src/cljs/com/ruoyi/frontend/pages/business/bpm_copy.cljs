@@ -75,7 +75,7 @@
                         [:div {:style {:display "flex" :alignItems "center" :marginBottom 8}}
                          [:div {:style {:width 4 :height 16 :background "#409eff" :marginRight 8}}]
                          [:span {:style {:fontWeight 600}} "表单数据"]]
-                        [form-render/form-render {:schema schema :values values :disabled? true}]]
+                        [form-render/form-render {:schema schema :values values :disabled? true :form-key pid}]]
                        nil))
         history-block (fn []
                         [:div {:style {:marginBottom 16}}
