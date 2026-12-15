@@ -3,6 +3,7 @@
   (:require
     ["@ant-design/icons" :refer [LockOutlined UserOutlined DashboardOutlined TeamOutlined SettingOutlined SafetyOutlined FileTextOutlined EditOutlined DeleteOutlined PlusOutlined DownloadOutlined EyeOutlined SearchOutlined ReloadOutlined UploadOutlined MoreOutlined]]
     ["antd" :refer [Alert App Button Card Cascader Checkbox ConfigProvider DatePicker Descriptions Divider Drawer Dropdown Empty Form Input InputNumber Layout Menu Modal Pagination Popconfirm Popover Progress Radio Rate Select Slider Space Spin Statistic Steps Switch Table Tabs Tag TimePicker Timeline Tooltip Tree TreeSelect Upload message Row Col]]
+    [com.ruoyi.frontend.components.sortable-columns :as sortable-columns]
     [reagent.core :as r]))
 
 
@@ -55,7 +56,13 @@
 (def space (r/adapt-react-class Space))
 (def spin (r/adapt-react-class Spin))
 (def switch (r/adapt-react-class Switch))
-(def table (r/adapt-react-class Table))
+(defn table
+  "antd Table 的函数包装: 自动给带 dataIndex 的列注入客户端排序函数,
+   让所有列表页「点表头排序」开箱可用(已有函数 sorter 的列不覆盖).
+   调用方式与 adapt-react-class 相同: [antd/table {:columns ... :dataSource ...}]."
+  [{:keys [columns] :as props}]
+  [:> Table (cond-> props
+              columns (assoc :columns (sortable-columns/add-sorters columns)))])
 (def tag (r/adapt-react-class Tag))
 (def alert (r/adapt-react-class Alert))
 (def tree (r/adapt-react-class Tree))
