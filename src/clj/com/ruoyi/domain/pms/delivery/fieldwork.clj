@@ -10,7 +10,12 @@
     [com.ruoyi.domain.pms.rules :as r])
   (:import
     (java.time
-      LocalDate)
+      LocalDate
+      LocalDateTime
+      ZoneId
+      ZoneOffset)
+    (java.time.format
+      DateTimeFormatter)
     (java.time.temporal
       ChronoUnit)))
 
@@ -399,11 +404,18 @@
 
 
 (defn- service-edate
-  "取售后遗留项的登记日期 (record :created_at 前 10 位), 缺省或不可解析返回 nil."
+  "取售后遗留项的登记日期. 数据库存储的 created_at 是 UTC 时间戳 (SQLite/MySQL 的 CURRENT_TIMESTAMP 均为 UTC), 而界面上所有日期口径 (due_date 与 LocalDate/now 的对比) 都是服务器本地时区; 先按 UTC 解析完整时间戳再换算到本地时区取日期, 避免本地零点至时区差小时内'当天登记'被算成已历时 1 天. 解析失败回退取前 10 位按本地日期解析, 再失败返回 nil."
   [service]
   (when-some [raw (:created_at service)]
-    (try (LocalDate/parse (subs (str raw) 0 (min 10 (count (str raw)))))
-         (catch Exception _ nil))))
+    (let [s (str raw)]
+      (or (try (-> (LocalDateTime/parse (subs s 0 (min 19 (count s)))
+                                        (DateTimeFormatter/ofPattern "yyyy-MM-dd HH:mm:ss"))
+                   (.atZone (ZoneOffset/UTC))
+                   (.withZoneSameInstant (ZoneId/systemDefault))
+                   (.toLocalDate))
+            (catch Exception _))
+          (try (LocalDate/parse (subs s 0 (min 10 (count s))))
+               (catch Exception _))))))
 
 
 (defn- service-turnaround
