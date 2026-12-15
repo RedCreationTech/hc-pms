@@ -135,7 +135,10 @@ test.describe('风险与问题双向来源关联只读洞察浏览器验收', ()
 
     // 截图1 + 界面断言: 问题台账"来源风险"geekblue 标签 = 风险标题; 风险台账"转出问题"cyan 标签 = 转出问题标题.
     await open(page, id, '需求与治理', '风险与问题');
-    await expect(row(page, materializedTitle).getByText(riskTitle, { exact: true })).toBeVisible();
+    // 问题台账"来源风险"列为截断单元格, 完整文本挂在 td 的 title 属性上, 直接断言可见文本会命中隐藏/截断节点
+    // -> 改为对 title 属性断言 (toHaveAttribute 不要求可见).
+    const sourceCell = row(page, materializedTitle).locator('td[title]', { hasText: riskTitle });
+    await expect(sourceCell.first()).toHaveAttribute('title', riskTitle);
     await expect(row(page, manualTitle).getByText('手工登记')).toBeVisible();
     await expect(row(page, riskTitle).getByText(materializedTitle, { exact: true })).toBeVisible();
     await shot(page, 'ri-1-bidirectional-source-link.png');

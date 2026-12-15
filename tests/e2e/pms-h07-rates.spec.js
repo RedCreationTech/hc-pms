@@ -106,6 +106,7 @@ test('费率表建立发布与人工成本面板按生效费率折算', async ({
   await page.waitForLoadState('networkidle');
   await expect(page.getByText('人工成本 (费率折算)')).toBeVisible();
   await expect(page.getByText(/已覆盖 \d+\.\d{2} CNY/)).toBeVisible();
-  await expect(page.getByRole('cell', { name: /P-ADMIN \(人员\)/ })).toBeVisible();
+  // 全量跑时库中可能残留历次运行的同码率行 -> 只要求存在, 取第一条
+  await expect(page.getByRole('cell', { name: /P-ADMIN \(人员\)/ }).first()).toBeVisible();
   await shot(page, 'h07-labor-cost-panel.png');
 });

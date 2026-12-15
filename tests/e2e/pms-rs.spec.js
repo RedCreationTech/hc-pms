@@ -8,6 +8,8 @@ const path = require('node:path');
 // ("待升级确认 / steering", 复审重评列清空为"—"). 批准后的进一步确认缓解处置沿用 H08 已覆盖路径, 本用例只证明重评闭环.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const output = path.resolve(__dirname, '../../reports/rs');
+const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAhead = n => { const d = new Date(); d.setDate(d.getDate() + n); return localDate(d); };
 const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
@@ -138,7 +140,8 @@ test.describe('风险复评重新评分并重算升级门控浏览器验收', ()
     await reviewForm.locator('#review_note').fill('季度复评发现供应商产能下滑, 需上调发生概率与影响程度.');
     await reviewForm.locator('#probability').fill('5');
     await reviewForm.locator('#impact').fill('5');
-    await reviewForm.locator('#next_review_date').fill('2026-11-01');
+    // 下一次复审日期必须晚于服务器当天, 用动态未来日期避免时间漂移后硬编码日期落入过去.
+    await reviewForm.locator('#next_review_date').fill(daysAhead(7));
     await choose(page, reviewForm, 'evidence_ids', `RS-${suffix}`);
     await choose(page, reviewForm, 'reviewer_id', approverName);
     const submitted = await save(page, '提交风险复评');

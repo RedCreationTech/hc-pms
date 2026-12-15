@@ -6,8 +6,14 @@ const path = require('node:path');
 // 数据来自 closure workspace 顶层 :progress; 逐条完成/提交/审批仍由服务端状态机与证据门控在写入时强制.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const output = path.resolve(__dirname, '../../reports/e10cp');
-const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
+// 抽屉关闭后 antd 可能保留隐藏 dialog 实例, filter 加 visible 只取当前可见的,
+ // 否则 tr:visible 在隐藏实例内恒为空, 定位符永远等不到.
+const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) }).filter({ visible: true }).last();
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
+// 行定位必须收进具体面板: 上方"归档就绪度"面板的阻塞行同时包含检查项与移交项标题,
+ // drawer 级 row().first() 会先命中阻塞摘要行 (里面没有操作按钮).
+const checklistRow = (page, text) => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: '收尾检查清单', exact: true }) })
+  .locator('tbody tr:visible').filter({ hasText: text }).first();
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
 const base = id => `/api/pms/projects/${id}`;
 const panel = page => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: '收尾闭环进度', exact: true }) }).first();
@@ -140,7 +146,7 @@ test.describe('E10 收尾清单闭环进度只读汇总', () => {
 
     // 完成检查项 (需绑定已登记证据版本 + 完成说明), 移交项保持未完成 (逾期).
     await open(page, id, '结项与移交');
-    await row(page, checkTitle).getByRole('button', { name: '确认完成', exact: true }).click();
+    await checklistRow(page, checkTitle).getByRole('button', { name: '确认完成', exact: true }).click();
     const cform = modal(page, '完成收尾检查');
     await choose(page, cform, 'evidence_ref', 'E10-EV');
     await fill(cform, { comment: '已核对交付证据.' });

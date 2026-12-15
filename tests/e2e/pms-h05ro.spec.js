@@ -91,6 +91,14 @@ test.describe('H05 资源超配项目级只读汇总浏览器验收', () => {
 
     const suffix = serial();
     const { id, adminId } = await newProject(page, suffix, 'overload');
+    // 人员超配按 user 跨项目聚合: 复用 admin 会被全库其他项目的派工污染 (worst-excess 逐次累积).
+    // 建专用账号, 保证同库可重复执行.
+    const engName = `h05eng${suffix}`;
+    await api(page, 'POST', '/api/system/user', { user_name: engName, nick_name: '超配验证工程师', password: 'E2e!h05ro' });
+    const engId = (await api(page, 'GET', '/api/system/user/options?page=1&size=1000'))
+      .find(u => u.user_name === engName).user_id;
+    // 人员资源须先加入项目成员, 否则资源登记报"资源成员必须是当前项目成员"
+    await api(page, 'POST', `/api/pms/projects/${id}/members`, { user_id: engId, role: 'viewer' });
 
     // 两条叶任务 (09-21 起 2 工作日: 09-21, 09-22).
     await leafTask(page, id, 'A', '装配A', adminId);
@@ -100,7 +108,7 @@ test.describe('H05 资源超配项目级只读汇总浏览器验收', () => {
     const taskB = t.tasks.find(x => x.wbs_code === 'B').task_id;
 
     // 人员资源(容量8): A 6h + B 6h -> 09-21/09-22 各 12h, 每天超 4h (人日 2 行).
-    await mutate(page, id, '/resources', { name: `工程师${suffix}`, resource_type: 'person', user_id: adminId, daily_capacity: 8 });
+    await mutate(page, id, '/resources', { name: `工程师${suffix}`, resource_type: 'person', user_id: engId, daily_capacity: 8 });
     // 设备资源(容量8): A 10h; 09-22 放宽到 12 -> 仅 09-21 超 2h (设备日 1 行).
     await mutate(page, id, '/resources', { name: `机床${suffix}`, resource_type: 'equipment', daily_capacity: 8 });
     const m = await planModel(page, id);

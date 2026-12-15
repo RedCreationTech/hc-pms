@@ -130,10 +130,11 @@ test.describe('C01 延伸 需求验证方式与验证关联对齐只读洞察浏
     await expect(alignCard(page).getByText(/缺验证关联\s*1/)).toBeVisible();
     await shotPage(page, 'c01va-1-gap-panel.png');
 
-    // 3) 台账"验证对齐"列: 声明方式缺关联 -> "声明方式·缺验证关联"; 未声明方式 -> "未声明方式".
-    const colG = reqRow(page, codeG).getByText(/声明方式·缺验证关联/);
-    await expect(colG).toBeVisible();
-    await expect(reqRow(page, codeN).getByText('未声明方式', { exact: true })).toBeVisible();
+    // 3) 台账"验证对齐"列(第 8 列, td 索引 7): 声明方式缺关联 -> "声明方式·缺验证关联"; 未声明方式 -> "未声明方式".
+    //    "验证证据"列对未声明方式同样显示"未声明方式"标签, 必须按列定位单元格, 避免 getByText 命中两处触发 strict mode.
+    const alignCell = code => reqRow(page, code).locator('td').nth(7);
+    await expect(alignCell(codeG)).toContainText('声明方式·缺验证关联');
+    await expect(alignCell(codeN)).toContainText('未声明方式');
     await expect(reqCard(page).getByRole('columnheader', { name: '验证对齐', exact: true })).toBeVisible();
     await shotCard(page, reqCard(page), 'c01va-2-gap-column.png');
 
@@ -156,8 +157,8 @@ test.describe('C01 延伸 需求验证方式与验证关联对齐只读洞察浏
     await expect(alignCard(page).getByText(/已配验证关联\s*100%/)).toBeVisible();
     await expect(alignCard(page).getByText(/对齐\s*1/)).toBeVisible();
     await expect(alignCard(page).getByText(/缺验证关联\s*\d+/)).toHaveCount(0);
-    await expect(reqRow(page, codeG).getByText('已配验证关联', { exact: true })).toBeVisible();
-    await expect(reqRow(page, codeN).getByText('未声明方式', { exact: true })).toBeVisible();
+    await expect(alignCell(codeG)).toContainText('已配验证关联');
+    await expect(alignCell(codeN)).toContainText('未声明方式');
     await shotCard(page, reqCard(page), 'c01va-3-aligned-column.png');
     await shotPage(page, 'c01va-4-aligned-panel.png');
 

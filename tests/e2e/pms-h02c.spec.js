@@ -6,6 +6,8 @@ const path = require('node:path');
 // 并写入可审计沟通留痕 -> 台账徽标转为"N 天后沟通". 复用既有 comm-plan 类型与只读读模型, 免迁移.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const output = path.resolve(__dirname, '../../reports/h02c');
+const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAhead = n => { const d = new Date(); d.setDate(d.getDate() + n); return localDate(d); };
 const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
@@ -93,11 +95,14 @@ test.describe('H02 沟通节奏标记已沟通浏览器验收', () => {
     // 界面标记已沟通: 记录实际沟通日期与纪要.
     await row(page, objective).getByRole('button', { name: '标记已沟通', exact: true }).click();
     const logForm = modal(page, '标记已沟通');
-    await logForm.locator('#on').fill('2026-09-22');
+    // 实际沟通日期取服务器当天, 服务端按周频顺延 on+7; 硬编码日期漂移后又会落入过去导致徽标仍"沟通已到期".
+    const onDate = localDate(new Date());
+    const nextDate = daysAhead(7);
+    await logForm.locator('#on').fill(onDate);
     await logForm.locator('#note').fill('已召开周会同步设备到货与装配进展, 确认下周继续.');
     const logged = await save(page, '标记已沟通');
-    expect(logged.result.next_date, '按周频顺延下次沟通日期').toBe('2026-09-29');
-    expect(logged.result.last_communicated_on).toBe('2026-09-22');
+    expect(logged.result.next_date, '按周频顺延下次沟通日期').toBe(nextDate);
+    expect(logged.result.last_communicated_on).toBe(onDate);
     expect(logged.result.last_communication_note).toContain('已召开周会');
     expect(logged.result.communication_log.length).toBe(1);
 
@@ -110,7 +115,7 @@ test.describe('H02 沟通节奏标记已沟通浏览器验收', () => {
     // 服务端读模型二次确认.
     const gov = await api(page, 'GET', base(id) + '/governance');
     const after = gov.comm_plans.find(c => c.id === pid);
-    expect(after.next_date).toBe('2026-09-29');
+    expect(after.next_date).toBe(daysAhead(7));
     expect(after.comm_overdue, '顺延后不再到期').toBe(false);
 
     expect(errors, `未捕获的浏览器JS错误: ${errors.join('; ')}`).toEqual([]);

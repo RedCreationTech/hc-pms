@@ -4,8 +4,12 @@ const path = require('node:path');
 // E10 收尾清单闭环进度只读汇总 - 演示录像: 真实浏览器操作 (建项目 -> 空态面板 -> 界面新增必需检查/逾期移交/经验
 // -> 完成检查绑定证据 -> 面板聚合刷新), 录制 webm 后转 mp4 供端到端报告内嵌.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
+// 抽屉关闭后 antd 可能保留隐藏 dialog 实例, 只取可见的.
+const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) }).filter({ visible: true }).last();
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
+// 行定位收进"收尾检查清单"面板: 归档就绪度面板的阻塞行也含检查项标题, drawer 级 first() 会先命中它.
+const checklistRow = (page, text) => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: '收尾检查清单', exact: true }) })
+  .locator('tbody tr:visible').filter({ hasText: text }).first();
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
 const base = id => `/api/pms/projects/${id}`;
 const panel = page => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: '收尾闭环进度', exact: true }) }).first();
@@ -101,7 +105,7 @@ test.describe('E10 收尾闭环进度 演示', () => {
     await page.waitForTimeout(500);
 
     await open(page, id, '结项与移交');
-    await row(page, checkTitle).getByRole('button', { name: '确认完成', exact: true }).click();
+    await checklistRow(page, checkTitle).getByRole('button', { name: '确认完成', exact: true }).click();
     const cform = modal(page, '完成收尾检查');
     await choose(page, cform, 'evidence_ref', 'E10-EV');
     await fill(page, cform, { comment: '已核对交付证据.' });
@@ -114,7 +118,8 @@ test.describe('E10 收尾闭环进度 演示', () => {
     await page.waitForTimeout(2500);
 
     const dest = path.resolve(__dirname, '../../reports/e10cp/e10cp-demo.webm');
+    // saveAs 等待录制落盘, 须先关闭 page 结束录制, 否则挂到用例超时
+    await page.close();
     await page.video().saveAs(dest);
-    await page.waitForTimeout(300);
   });
 });

@@ -6,6 +6,9 @@ const path = require('node:path');
 // 行动转真实任务后从"未完成"计数中扣除, 全部闭环显示"行动已全部闭环". 复用既有 action 类型与只读读模型, 免迁移.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const output = path.resolve(__dirname, '../../reports/b05b');
+const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return localDate(d); };
+const daysAhead = n => { const d = new Date(); d.setDate(d.getDate() + n); return localDate(d); };
 const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
@@ -114,9 +117,9 @@ test.describe('B05 会议行动闭环浏览器验收', () => {
     await open(page, id, '需求与治理', '会议行动');
     await expect(row(page, meetingTitle).getByText('无行动')).toBeVisible();
 
-    // 界面形成两条行动: 一条到期日已过(逾期), 一条未来到期(未完成但未逾期).
-    const overdueAction = await addAction(page, meetingTitle, '补充接口安全性说明', '2026-09-15');
-    const futureAction = await addAction(page, meetingTitle, '更新装配工艺文件', '2026-10-10');
+    // 界面形成两条行动: 一条到期日已过(逾期), 一条未来到期(未完成但未逾期). 动态日期, 硬编码日期漂移后会双双逾期.
+    const overdueAction = await addAction(page, meetingTitle, '补充接口安全性说明', daysAgo(1));
+    const futureAction = await addAction(page, meetingTitle, '更新装配工艺文件', daysAhead(7));
 
     await open(page, id, '需求与治理', '会议行动');
     await expect(row(page, meetingTitle).getByText('未完成 2/2')).toBeVisible();

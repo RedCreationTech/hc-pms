@@ -20,6 +20,8 @@ const rowWith = (page, text, button) => {
 };
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
 const base = id => `/api/pms/projects/${id}`;
+// "检查 x/y" 与 "例外 n" 标签在 Gate进展汇总面板与 Gate检查与评审表 (检查就绪度列) 同语义多处展示, 抽屉级 getByText 会命中多处触发 strict mode violation; scope 到 Gate进展汇总面板 section.
+const gateProgress = page => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: 'Gate进展汇总', exact: true }) }).first();
 const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; // 本地日期 (与后端所在时区的 "今天" 一致, 避免 0-8 点 UTC 跨日)
 const today = () => localDate(new Date());
 const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return localDate(d); };
@@ -32,9 +34,10 @@ async function login(page, user = 'admin', password = 'admin123') {
   await expect.poll(() => page.evaluate(() => localStorage.getItem('ruoyi_token'))).toBeTruthy();
 }
 
-async function api(page, method, url, data, expected = 200) {
+async function api(page, method, url, data, expected = 200, timeout) {
   const token = await page.evaluate(() => localStorage.getItem('ruoyi_token'));
-  const response = await page.request.fetch(url, { method, headers: { Authorization: `Bearer ${token}` }, data });
+  // 进度扫描即使是单项目, 对全生命周期大项目也要几十秒, 调用方可显式传更大 timeout
+  const response = await page.request.fetch(url, { method, headers: { Authorization: `Bearer ${token}` }, data, timeout });
   const body = await response.json();
   expect(body.code, `${method} ${url}: ${body.msg}`).toBe(expected);
   return body.data;
@@ -482,7 +485,7 @@ test.describe('完整展示流程 (单一演示项目, 模板到正式关闭)', 
     await choose(page, atChecks, 'passed_AT-4', '例外放行 (需说明)');
     await fill(atChecks, { 'waiver_AT-4': '测试工装下周到位, 接收责任人同意先行交接' });
     await save(page, '填写Gate检查结果');
-    await expect(drawer(page).getByText('例外 1', { exact: true })).toBeVisible();
+    await expect(gateProgress(page).getByText('例外 1', { exact: true })).toBeVisible();
     await shot(page, '19-gate-waiver.png');
     const atGate = (await api(page, 'GET', base(id) + '/governance')).gates.find(g => g.title === '装配与测试交接检查');
     await f.command(`/governance/gates/${atGate.id}/submit`, {});
@@ -603,7 +606,7 @@ test.describe('完整展示流程 (单一演示项目, 模板到正式关闭)', 
     // 直接调用同一个 run-all! 并限定本项目, 才能在本 spec 的时间预算内证明扫描链路可用.
     // 快照以日期为 code 幂等: 同一天重跑是覆盖更新, 不会新增, 所以断言"当天恰好一条".
     const scanDate = today();
-    const scanned = await api(page, 'POST', '/api/pms/scan', { date: scanDate, project_id: id });
+    const scanned = await api(page, 'POST', '/api/pms/scan', { date: scanDate, project_id: id }, 200, 180000);
     expect(scanned.results.map(r => r.project_id), '扫描应只覆盖本项目').toEqual([id]);
     const hist = (await api(page, 'GET', base(id) + '/planning')).progress_history;
     expect(hist.filter(h => h.code === scanDate).length, '扫描后当日应恰好一条进度快照').toBe(1);

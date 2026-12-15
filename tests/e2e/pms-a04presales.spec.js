@@ -91,6 +91,17 @@ test.describe('A04 售前资料交接', () => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await login(page);
+
+    // default 产品线清单是全局配置且按产品线回退匹配: 其他流程 (演示录制等) 发布的 default
+    // 清单会让"无清单产品线项目"断言失真. 登录后先退役遗留 default 清单, 保证同库可重复执行.
+    {
+      const rows = (await api(page, '/api/pms/config/presales-checklist')).rows || [];
+      for (const c of rows) {
+        if (c.product_line === 'default' && ['draft', 'published'].includes(c.status)) {
+          await api(page, `/api/pms/config/presales-checklist/${c.id}/retire`, { method: 'POST', data: { reason: 'E2E 清理' } });
+        }
+      }
+    }
     // 每次运行使用独立产品线编码, 避免与历史配置冲突.
     const line = `E2E-LINE-${Date.now()}`;
 

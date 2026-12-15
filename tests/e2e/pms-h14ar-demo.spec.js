@@ -5,7 +5,12 @@ const path = require('node:path');
 // -> 界面新增必需检查项 -> 完成检查绑定证据 -> 刷新 -> 收尾清单类翻就绪, 归档就绪度 0%->20%), 录制 webm 后转 mp4 供报告内嵌.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
-const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
+// 结项页准入面板会把未完成事项写成 "尚未完成: <标题>", 按文本取第一行可能命中那行只读文本.
+// 收尾类用例都点行内 "确认完成", 因此优先取带该按钮的行.
+const row = (page, text) => {
+  const rows = drawer(page).locator('tbody tr:visible').filter({ hasText: text });
+  return rows.filter({ has: page.getByRole('button', { name: '确认完成', exact: true }) }).first();
+};
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
 const base = id => `/api/pms/projects/${id}`;
 const panel = page => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: '收尾归档就绪度', exact: true }) }).first();
@@ -62,7 +67,8 @@ async function save(page, title) {
 test.use({ viewport: { width: 1600, height: 1000 }, video: { mode: 'on', size: { width: 1600, height: 1000 } } });
 
 test.describe('H14 收尾归档就绪度 演示', () => {
-  test.setTimeout(600000);
+  // 演示用例要等到 video.saveAs 落盘才算结束, 服务繁忙时 10 分钟不够 (曾因超时把已通过的断言判失败).
+  test.setTimeout(1200000);
 
   test('演示: 五类全阻塞 0% -> 新增并完成必需检查 -> 收尾清单翻就绪 20%', async ({ page }, testInfo) => {
     await login(page);
@@ -85,9 +91,9 @@ test.describe('H14 收尾归档就绪度 演示', () => {
     await page.waitForTimeout(600);
 
     await open(page, id, '结项与移交');
-    await drawer(page).getByRole('button', { name: '确认完成', exact: true }).first().scrollIntoViewIfNeeded();
+    await row(page, checkTitle).getByRole('button', { name: '确认完成', exact: true }).scrollIntoViewIfNeeded();
     await page.waitForTimeout(400);
-    await drawer(page).getByRole('button', { name: '确认完成', exact: true }).first().click();
+    await row(page, checkTitle).getByRole('button', { name: '确认完成', exact: true }).click();
     const cform = modal(page, '完成收尾检查');
     await choose(page, cform, 'evidence_ref', 'H14-EV');
     await fill(page, cform, { comment: '已核对交付证据, 收尾清单已具备.' });
@@ -100,7 +106,11 @@ test.describe('H14 收尾归档就绪度 演示', () => {
     await expect(panel(page).getByText('就绪类别 1 / 5', { exact: true })).toBeVisible();
     await page.waitForTimeout(3000); // 终点: 收尾清单类翻就绪, 归档就绪度 0%->20%
 
+    // 录制中的 video.saveAs 会等待 page 关闭才落盘; 测试夹具的 page 在用例结束前不会关闭,
+    // 直接 await saveAs 会挂到用例超时. 先显式关闭 page 结束录制, 再另存演示视频.
     const dest = path.resolve(__dirname, '../../reports/h14ar/h14ar-demo.webm');
-    await page.video().saveAs(dest);
+    const video = page.video();
+    await page.close();
+    if (video) await video.saveAs(dest);
   });
 });

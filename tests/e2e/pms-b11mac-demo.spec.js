@@ -171,7 +171,10 @@ test.describe('B11/B08 交付物料审批闭环只读汇总 — 完整功能演�
     await caption(page, '演示结束 · B11/B08 交付物料审批闭环只读汇总 (免迁移 / 无门控 / 无新命令 / 无新路由)');
     await pause(page, 1000);
 
+    // 录制中的 video.saveAs 会等待 page 关闭才落盘; 测试夹具的 page 在用例结束前不会关闭,
+    // 直接 await saveAs 会挂到用例超时. 先显式关闭 page 结束录制, 再另存演示视频.
     const video = page.video();
+    await page.close();
     if (video) {
       const target = path.join(output, 'b11mac-demo.webm');
       await video.saveAs(target);

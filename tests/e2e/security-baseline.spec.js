@@ -75,6 +75,8 @@ test('普通角色只看到办公自助菜单, 系统接口按权限拒绝', asy
 
   await login(page, user, 'Pass-1234');
   const sider = page.locator('.ant-layout-sider');
+  // 侧边栏子菜单懒渲染: 先展开 "办公" 分组再断言子项可见
+  await sider.getByText('办公', { exact: true }).click();
   await expect(sider.getByText('我的待办').first()).toBeVisible();
   await expect(sider.getByText('系统管理')).toHaveCount(0);
   const info = await api(page, 'GET', '/api/auth/getInfo');

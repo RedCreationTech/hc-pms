@@ -13,6 +13,8 @@ const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('ta
 const row = (page, text) => drawer(page).locator('tbody tr:visible').filter({ hasText: text }).first();
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
 const base = id => `/api/pms/projects/${id}`;
+// "检查 x/y" 与 "例外 n" 标签在 Gate进展汇总面板与 Gate检查与评审表 (检查就绪度列) 同语义多处展示, 抽屉级 getByText 命中 2 处触发 strict mode violation; scope 到 Gate进展汇总面板 section.
+const gateProgress = page => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: 'Gate进展汇总', exact: true }) }).first();
 const localDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; // 本地日期 (与后端所在时区的 "今天" 一致, 避免 0-8 点 UTC 跨日)
 const today = () => localDate(new Date());
 const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return localDate(d); };
@@ -344,8 +346,8 @@ test.describe('E 节 增量6 计划与进度深化', () => {
     await choose(page, checks, 'passed_AT-4', '例外放行 (需说明)');
     await fill(checks, { 'waiver_AT-4': '测试工装下周到位, 接收责任人同意先行交接' });
     await save(page, '填写Gate检查结果');
-    await expect(drawer(page).getByText('例外 1', { exact: true })).toBeVisible();
-    await expect(drawer(page).getByText('检查 4/4', { exact: true })).toBeVisible();
+    await expect(gateProgress(page).getByText('例外 1', { exact: true })).toBeVisible();
+    await expect(gateProgress(page).getByText('检查 4/4', { exact: true })).toBeVisible();
     await drawer(page).getByText('Gate进展汇总', { exact: true }).scrollIntoViewIfNeeded();
     await shot(page, 'e-8-gate-waiver.png');
     const gate = (await api(page, 'GET', base(id) + '/governance')).gates.find(g => g.title === '装配测试交接检查');

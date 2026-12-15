@@ -2,10 +2,13 @@ const { test, expect } = require('@playwright/test');
 const path = require('node:path');
 
 // H13a 会计期间封期 -> 费用版本门控 浏览器验收 (免迁移, 复用平台级 period-lock 配置):
-//  admin 在项目费用页新建 2026-09 成本版本草稿并添加真实条目 ->
-//  经真实 HTTP 锁定 2026-09 会计期间 (config period-lock) ->
+//  admin 在项目费用页新建成本版本草稿 (期间取运行日 +2 个月的未来月) 并添加真实条目 ->
+//  经真实 HTTP 锁定该会计期间 (config period-lock) ->
 //  界面刷新后: 成本版本台账出现"已封账"徽标与警告横幅 (真实可见), 提交该期间草稿命中门控 409 (弹窗内联告警, 抓拍) ->
 //  经真实 HTTP 解锁期间 -> 徽标消失, 提交草稿成功 (读模型 status 回显 submitted).
+//  期间取运行日 +2 个月的未来月: 后端仅校验 YYYY-MM 格式 (允许封未来期间),
+//  且与其他封期 spec (h13c 固定 2026-08, c-portfolio 随机 2026-01..08) 及历次运行残留不重叠.
+//  警告横幅按升序列出库里全部已封期间, 故横幅断言用包含匹配而非精确匹配.
 //  门控事实由真实 HTTP/读模型确认, 徽标/横幅/409 内联告警均为真实浏览器界面.
 const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const output = path.resolve(__dirname, '../../reports/h13a');
@@ -99,6 +102,8 @@ test.describe('H13a 会计期间封期门控浏览器验收', () => {
     await login(page);
 
     const suffix = serial();
+    // 运行日 +2 个月的未来期间, 避开其他封期 spec (h13c 2026-08 / c-portfolio 2026-01..08) 与残留锁.
+    const period = (() => { const d = new Date(); d.setMonth(d.getMonth() + 2); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })();
     const options = await api(page, 'GET', '/api/pms/options');
     const deptId = options.depts.find(d => d.dept_name === '研发部门').dept_id;
     const adminId = options.currentUserId;
@@ -120,13 +125,13 @@ test.describe('H13a 会计期间封期门控浏览器验收', () => {
     const id = project.project_id;
     await api(page, 'POST', base(id) + '/members', { user_id: reviewerId, role: 'editor' });
 
-    // 1) 界面新建 2026-09 成本版本草稿 + 添加一条真实条目 (封期前一切正常).
-    const name = `九月预算-${suffix}`;
+    // 1) 界面新建成本版本草稿 + 添加一条真实条目 (封期前一切正常).
+    const name = `封期预算-${suffix}`;
     await open(page, id, '项目费用', '成本与分摊');
     await drawer(page).getByRole('button', { name: '新建成本版本', exact: true }).click();
     let form = modal(page, '新建成本版本');
     await form.locator('#name').fill(name);
-    await form.locator('#period').fill('2026-09');
+    await form.locator('#period').fill(period);
     await form.locator('#revenue').fill('100.00');
     await choose(page, form, 'reviewer_id', revName);
     await save(page, '新建成本版本');
@@ -143,29 +148,30 @@ test.describe('H13a 会计期间封期门控浏览器验收', () => {
     await expect(drawer(page).getByText('已封账', { exact: true })).toHaveCount(0);
     await shot(page, 'h13a-1-cost-draft-before-lock.png');
 
-    // 2) 真实 HTTP 锁定 2026-09 会计期间 (平台级 period-lock 配置).
-    const lock = await api(page, 'POST', '/api/pms/config/period-lock', { period: '2026-09', reason: '月结封账, E2E 验证.' });
+    // 2) 真实 HTTP 锁定会计期间 (平台级 period-lock 配置).
+    const lock = await api(page, 'POST', '/api/pms/config/period-lock', { period, reason: '月结封账, E2E 验证.' });
     const lockId = lock.config_id || lock.id;
     expect(lock.status, 'period-lock 创建即锁定').toBe('locked');
 
     // 3) 界面刷新: 成本版本台账出现"已封账"徽标与警告横幅 (真实可见).
     await open(page, id, '项目费用', '成本与分摊');
     await expect(drawer(page).getByText('已封账', { exact: true }).first()).toBeVisible();
-    await expect(drawer(page).getByText(/已封账会计期间: 2026-09/)).toBeVisible();
+    // 横幅按升序列出库中全部已封期间, 其他 spec 的残留锁会排在前面, 故按包含匹配.
+    await expect(drawer(page).getByText(new RegExp(`已封账会计期间: .*${period}`))).toBeVisible();
     await shot(page, 'h13a-2-locked-badge-alert.png');
 
     // 4) 界面提交该期间草稿 -> 命中封期门控, 真实 409, 弹窗内联告警 (抓拍), 弹窗不关闭.
     await row(page, name).getByRole('button', { name: '提交审批', exact: true }).click();
-    const gated = await saveExpectGate(page, '提交成本版本审批', 409, /封账|2026-09/, 'h13a-3-submit-gated-409.png');
-    expect(gated.msg, '门控理由指向封账期间').toMatch(/封账|2026-09/);
+    const gated = await saveExpectGate(page, '提交成本版本审批', 409, new RegExp(`封账|${period}`), 'h13a-3-submit-gated-409.png');
+    expect(gated.msg, '门控理由指向封账期间').toMatch(new RegExp(`封账|${period}`));
 
     // 5) 真实 HTTP 回显: 草稿仍在, 状态未变 (门控未产生副作用).
     let fin = await api(page, 'GET', base(id) + '/finance');
     const draft = fin.cost_versions.find(v => v.name === name);
     expect(draft.status).toBe('draft');
-    expect(fin.locked_periods).toContain('2026-09');
+    expect(fin.locked_periods).toContain(period);
 
-    // 6) 解锁 2026-09 -> 徽标消失, 界面提交成功.
+    // 6) 解锁期间 -> 徽标消失, 界面提交成功.
     await api(page, 'POST', `/api/pms/config/period-lock/${lockId}/retire`, { reason: '重开月结, E2E 验证.' });
     await open(page, id, '项目费用', '成本与分摊');
     await expect(drawer(page).getByText('已封账', { exact: true })).toHaveCount(0);

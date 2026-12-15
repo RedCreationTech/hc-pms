@@ -63,11 +63,12 @@ async function publishTarget(page, { year, quarter, metric, target_value, curren
   return api(page, 'POST', `/api/pms/config/quarterly-target/${created.id}/publish`, { reason: 'E2E 下达' });
 }
 
-// 清理此前运行遗留的非退役版本, 保证同库可重复执行.
-async function cleanup(page, codes) {
+// 季度经营目标是全局记录: 全量套件中其他 spec (frontend-report/designer-report 等) 也会下达目标,
+// 只清理本 spec 编码不足以恢复空态. 测试开头退役全部非退役版本, 保证同库可重复执行.
+async function cleanup(page) {
   const rows = (await api(page, 'GET', '/api/pms/config/quarterly-target')).rows;
   for (const t of rows) {
-    if (codes.includes(t.code) && ['draft', 'published'].includes(t.status)) {
+    if (['draft', 'published'].includes(t.status)) {
       await api(page, 'POST', `/api/pms/config/quarterly-target/${t.id}/retire`, { reason: 'E2E 清理' });
     }
   }
@@ -84,9 +85,8 @@ test.describe('F09 季度经营目标达成组合级只读汇总', () => {
   test('下达目标 -> 组合达成汇总面板 (在跟踪/落后/四指标分布), 修订去重与退役剔除', async ({ page }) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const codes = ['2026Q1-revenue', '2026Q1-gross_margin', '2026Q1-closed_projects', '2026Q1-on_time_rate', '2026Q2-revenue', '2026Q2-gross_margin'];
     await login(page);
-    await cleanup(page, codes);
+    await cleanup(page);
 
     // 0. 空态: 无任何目标时面板显示引导文案.
     await page.goto('/pms/targets');

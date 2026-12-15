@@ -9,6 +9,9 @@ const serial = () => `${Date.now().toString(36)}${Math.random().toString(36).sli
 const output = path.resolve(__dirname, '../../reports/h08rc');
 const drawer = page => page.getByRole('dialog').filter({ has: page.getByRole('tab', { name: '项目概况', exact: true }) });
 const modal = (page, title) => page.getByRole('dialog', { name: title, exact: true });
+// UI 演进后同一指标标签 (如 "风险总数 N") 在抽屉多个面板合法展示, 抽屉级 getByText 会命中多处触发 strict mode violation;
+// 本用例的所有覆盖度断言统一 scope 到 "风险应对覆盖度" 面板 section.
+const coverage = page => drawer(page).locator('section').filter({ has: page.getByRole('heading', { name: '风险应对覆盖度', exact: true }) }).first();
 const base = id => `/api/pms/projects/${id}`;
 
 async function login(page, user = 'admin', password = 'admin123') {
@@ -111,14 +114,14 @@ test.describe('H08 延伸 风险应对覆盖度只读洞察浏览器验收', () 
 
     // 2) 覆盖度面板: 总数3, 已声明2 -> 67%, 未设定1, 转移·1 规避·1 减轻·0 接受·0.
     await open(page, id, '需求与治理', '风险与问题');
-    await expect(drawer(page).getByText('风险应对覆盖度', { exact: true })).toBeVisible();
-    await expect(drawer(page).getByText(/风险总数\s*3/)).toBeVisible();
-    await expect(drawer(page).getByText(/已声明应对策略\s*67%/)).toBeVisible();
-    await expect(drawer(page).getByText(/未设定\s*1/)).toBeVisible();
-    await expect(drawer(page).getByText(/转移\s*·\s*1/)).toBeVisible();
-    await expect(drawer(page).getByText(/规避\s*·\s*1/)).toBeVisible();
-    await expect(drawer(page).getByText(/减轻\s*·\s*0/)).toBeVisible();
-    await expect(drawer(page).getByText(/接受\s*·\s*0/)).toBeVisible();
+    await expect(coverage(page).getByText('风险应对覆盖度', { exact: true })).toBeVisible();
+    await expect(coverage(page).getByText(/风险总数\s*3/)).toBeVisible();
+    await expect(coverage(page).getByText(/已声明应对策略\s*67%/)).toBeVisible();
+    await expect(coverage(page).getByText(/未设定\s*1/)).toBeVisible();
+    await expect(coverage(page).getByText(/转移\s*·\s*1/)).toBeVisible();
+    await expect(coverage(page).getByText(/规避\s*·\s*1/)).toBeVisible();
+    await expect(coverage(page).getByText(/减轻\s*·\s*0/)).toBeVisible();
+    await expect(coverage(page).getByText(/接受\s*·\s*0/)).toBeVisible();
     await shot(page, 'h08rc-1-coverage-panel.png');
 
     // 3) 真实HTTP读模型回显 risk_response_coverage.
@@ -134,10 +137,10 @@ test.describe('H08 延伸 风险应对覆盖度只读洞察浏览器验收', () 
     await fillRisk(page, { title: `质量整改风险-${suffix}`, strategyLabel: '减轻' });
     await save(page, '登记项目风险');
     await open(page, id, '需求与治理', '风险与问题');
-    await expect(drawer(page).getByText(/风险总数\s*4/)).toBeVisible();
-    await expect(drawer(page).getByText(/已声明应对策略\s*75%/)).toBeVisible();
-    await expect(drawer(page).getByText(/减轻\s*·\s*1/)).toBeVisible();
-    await expect(drawer(page).getByText(/未设定\s*1/)).toBeVisible();
+    await expect(coverage(page).getByText(/风险总数\s*4/)).toBeVisible();
+    await expect(coverage(page).getByText(/已声明应对策略\s*75%/)).toBeVisible();
+    await expect(coverage(page).getByText(/减轻\s*·\s*1/)).toBeVisible();
+    await expect(coverage(page).getByText(/未设定\s*1/)).toBeVisible();
     await shot(page, 'h08rc-2-after-declare.png');
 
     // 5) 只读派生不改变风险状态: 真实HTTP既有风险仍登记态且策略不漂移.
