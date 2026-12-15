@@ -10,6 +10,31 @@
   {:menu_name nil :status nil :menu_type nil})
 
 
+(defn- bad-request
+  [msg]
+  (ex-info msg {:status 400}))
+
+
+(defn- ensure-parent-not-in-subtree!
+  "上级菜单不能是自身或自身的后代.
+
+   菜单树从 parent_id=0 开始构建, 一旦成环这些菜单就不在树上, 管理页完全看不到,
+   也无法通过界面删除. 沿 parent 链向上走到头, 看到自己就拒绝."
+  [{:keys [query-fn]} menu-id parent-id]
+  (when (and menu-id parent-id (pos? parent-id))
+    (loop [pid parent-id seen #{}]
+      (cond
+        (= pid menu-id)
+        (throw (bad-request "上级菜单不能是自身或下级菜单"))
+
+        (or (nil? pid) (not (pos? pid)) (contains? seen pid))
+        nil
+
+        :else
+        (when-let [parent (query-fn :find-menu-by-id {:menu_id pid})]
+          (recur (:parent_id parent) (conj seen pid)))))))
+
+
 (defn list-menus
   "查询菜单列表."
   [svc params]
@@ -34,14 +59,18 @@
 
 
 (defn update-menu!
-  "更新菜单."
-  [svc params]
-  (crud/update! svc :update-menu!
-                {:menu_name nil :parent_id nil :order_num nil :path nil
-                 :component nil :query nil :route_name nil :is_frame nil
-                 :is_cache nil :menu_type nil :visible nil :status nil
-                 :perms nil :icon nil :create_by nil :create_time nil :update_by nil}
-                params))
+  "更新菜单. 改父级时防止父子成环 (成环的菜单会从管理页整棵消失)."
+  [{:keys [query-fn] :as svc} params]
+  (let [parent-id (:parent_id params)]
+    (when (some? parent-id)
+      (ensure-parent-not-in-subtree! svc (:menu_id params)
+                                     (if (number? parent-id) parent-id (parse-long (str parent-id)))))
+    (crud/update! svc :update-menu!
+                  {:menu_name nil :parent_id nil :order_num nil :path nil
+                   :component nil :query nil :route_name nil :is_frame nil
+                   :is_cache nil :menu_type nil :visible nil :status nil
+                   :perms nil :icon nil :create_by nil :create_time nil :update_by nil}
+                  params)))
 
 
 (defn update-menu-order!
@@ -52,8 +81,12 @@
 
 
 (defn delete-menu!
-  "删除菜单."
-  [svc menu-id]
+  "删除菜单. 有子菜单时不允许删除, 否则子菜单成孤儿: 记录还在,
+   但菜单树从 parent_id=0 构建, 孤儿节点从管理页消失, 无法再通过界面管理."
+  [{:keys [query-fn] :as svc} menu-id]
+  (when (seq (filter #(= (:parent_id %) menu-id)
+                     (crud/list! svc :list-menus list-defaults nil)))
+    (throw (bad-request "存在子菜单, 不允许删除")))
   (crud/delete! svc :delete-menu! :menu_id menu-id))
 
 

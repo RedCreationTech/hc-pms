@@ -17,7 +17,7 @@
   [query-name params]
   (case query-name
     :list-menus mock-menus
-    :find-menu-by-id (first mock-menus)
+    :find-menu-by-id (first (filter #(= (:menu_id %) (:menu_id params)) mock-menus))
     :create-menu! [{:menu_id 5}]
     :last-insert-rowid {:last_insert_rowid 5}
     :update-menu! nil
@@ -69,9 +69,33 @@
 
 
 (deftest test-delete-menu
-  (testing "删除菜单"
-    (let [result (menu/delete-menu! mock-service 1)]
-      (is (nil? result)))))
+  (testing "有子菜单时不允许删除, 否则子菜单成孤儿从管理页消失"
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (menu/delete-menu! mock-service 1)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (menu/delete-menu! mock-service 3)))
+    (is (re-find #"存在子菜单"
+                 (try (menu/delete-menu! mock-service 1)
+                      (catch clojure.lang.ExceptionInfo e (ex-message e))))))
+  (testing "无子菜单时删除成功"
+    (is (nil? (menu/delete-menu! mock-service 2)))))
+
+
+(deftest test-update-menu-prevents-cycle
+  (testing "上级菜单不能是自身"
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (menu/update-menu! mock-service {:menu_id 1 :parent_id 1}))))
+  (testing "上级菜单不能是自己的下级"
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (menu/update-menu! mock-service {:menu_id 1 :parent_id 3})))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (menu/update-menu! mock-service {:menu_id 1 :parent_id 100})))
+    (is (re-find #"上级菜单不能是自身或下级菜单"
+                 (try (menu/update-menu! mock-service {:menu_id 1 :parent_id 3})
+                      (catch clojure.lang.ExceptionInfo e (ex-message e))))))
+  (testing "正常更新父级不受影响"
+    (is (nil? (menu/update-menu! mock-service {:menu_id 3 :parent_id 1})))
+    (is (nil? (menu/update-menu! mock-service {:menu_id 1 :menu_name "改名" :parent_id 0})))))
 
 
 (deftest test-find-menu-by-id-not-found
