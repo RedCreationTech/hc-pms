@@ -133,6 +133,45 @@
       (is (= 200 (:status response))))))
 
 
+(defn- create-user-code
+  "发起创建请求并返回业务码."
+  [body]
+  (let [request {:body-params body :identity admin-identity :actor {:admin? true :user-id 1 :roles []}}
+        response (user/create-user {:user-service mock-user-service} request)]
+    (:code (:body response))))
+
+
+(deftest test-create-user-field-validation
+  (testing "合法账号可创建"
+    (is (= 200 (create-user-code {:user_name "test_user2" :nick_name "测试" :password "123456"}))))
+  (testing "账号字符集: 只许 2-30 位字母数字下划线"
+    (is (= 500 (create-user-code {:user_name "a" :nick_name "测试" :password "123456"})))
+    (is (= 500 (create-user-code {:user_name "has space" :nick_name "测试" :password "123456"})))
+    (is (= 500 (create-user-code {:user_name "bad'name" :nick_name "测试" :password "123456"})))
+    (is (= 500 (create-user-code {:user_name "表情u2600" :nick_name "测试" :password "123456"})))
+    (is (re-find #"2-30"
+                 (:msg (:body (user/create-user {:user-service mock-user-service}
+                                                {:body-params {:user_name "bad'name" :nick_name "测试" :password "123456"}
+                                                 :identity admin-identity
+                                                 :actor {:admin? true :user-id 1 :roles []}}))))))
+  (testing "昵称最长 30 字"
+    (is (= 500 (create-user-code {:user_name "testuser" :nick_name (apply str (repeat 31 "长")) :password "123456"})))))
+
+
+(deftest test-update-user-field-validation
+  (testing "更新时校验昵称长度与联系方式格式"
+    (let [request (fn [body]
+                    (user/update-user {:user-service mock-user-service}
+                                      {:path-params {:id "2"}
+                                       :body-params body
+                                       :identity admin-identity
+                                       :actor {:admin? true :user-id 1 :roles []}}))]
+      (is (= 500 (:code (:body (request {:nick_name (apply str (repeat 31 "长"))})))))
+      (is (= 500 (:code (:body (request {:phonenumber "123"})))))
+      (is (= 500 (:code (:body (request {:email "not-an-email"})))))
+      (is (= 200 (:code (:body (request {:nick_name "正常昵称" :phonenumber "13800138000" :email "a@b.com"}))))))))
+
+
 (deftest test-update-user
   (testing "更新用户"
     (let [request {:path-params {:id "1"}

@@ -125,12 +125,54 @@
         (update :status #(or % "0")))))
 
 
+(defn- invalid-username?
+  "登录账号只允许 2-30 位字母, 数字和下划线.
+
+   之前没有字符集校验, 带引号/空格/表情的用户名也能创建并登录;
+   SQL 虽然是参数化的不会真注入, 但账号里带引号只会给排查和展示添乱."
+  [v]
+  (let [s (str (or v ""))]
+    (and (seq s) (not (re-matches #"[a-zA-Z0-9_]{2,30}" s)))))
+
+
+(defn- too-long-nick?
+  "昵称最长 30 字, 避免超出数据库列宽后被截断或报错."
+  [v]
+  (> (count (str (or v ""))) 30))
+
+
+(defn- invalid-phone?
+  "非空但不是 11 位大陆手机号."
+  [v]
+  (let [s (str (or v ""))]
+    (and (seq s) (not (re-matches #"1[3-9]\d{9}" s)))))
+
+
+(defn- invalid-email?
+  "非空但不像邮箱."
+  [v]
+  (let [s (str (or v ""))]
+    (and (seq s) (not (re-matches #"[^\s@]+@[^\s@]+\.[^\s@]+" s)))))
+
+
+(defn- validate-contact
+  "手机号/邮箱格式校验, 新增与修改共用; 未填 (空串或 nil) 不校验."
+  [params]
+  (cond
+    (invalid-phone? (:phonenumber params)) "手机号码格式不正确, 应为 11 位手机号"
+    (invalid-email? (:email params)) "邮箱格式不正确"
+    :else nil))
+
+
 (defn- check-create-user!
   "创建入口校验: 三个必填项与部门数据权限/角色授予权限."
   [user-service request params]
   (when-not (:user_name params) (throw (Exception. "用户名不能为空")))
+  (when (invalid-username? (:user_name params)) (throw (Exception. "登录账号只能包含 2-30 位字母, 数字和下划线")))
   (when-not (:nick_name params) (throw (Exception. "用户昵称不能为空")))
+  (when (too-long-nick? (:nick_name params)) (throw (Exception. "用户昵称不能超过 30 个字符")))
   (when-not (:password params) (throw (Exception. "密码不能为空")))
+  (when-let [msg (validate-contact params)] (throw (Exception. msg)))
   (data-scope/check-dept! (scope user-service request) (:dept_id params))
   (user-service/check-role-grant! user-service (:actor request) (:roles params)))
 
@@ -157,6 +199,8 @@
       (when-not existing (throw (Exception. "用户不存在")))
       (user-service/check-user-allowed! user-id)
       (check-user! user-service request user-id)
+      (when (too-long-nick? (:nick_name body)) (throw (Exception. "用户昵称不能超过 30 个字符")))
+      (when-let [msg (validate-contact body)] (throw (Exception. msg)))
       (when (some? (:dept_id body))
         (data-scope/check-dept! (scope user-service request) (:dept_id body)))
       (when (contains? body :roles)
