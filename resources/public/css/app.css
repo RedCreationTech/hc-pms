@@ -1,0 +1,10 @@
+/* 多页签横向滚动容器: 隐藏原生横向滚动条.
+   内联 scrollbarWidth:none 只对 Firefox 生效, Safari/Chrome 需要 ::-webkit-scrollbar;
+   滚动条时隐时现会挤压页签高度, 看起来就是闪动. */
+.tab-scroll-container::-webkit-scrollbar {
+  display: none;
+}
+.tab-scroll-container {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}

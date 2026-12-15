@@ -179,6 +179,31 @@
       (.scrollBy el #js {:left (* direction scroll-amount) :behavior "smooth"}))))
 
 
+(defn- tab-scroll-side-btn
+  "标签栏左/右滚动按钮. 始终挂载(无溢出时 visibility:hidden 占位), 避免按钮增删
+   改变滚动容器宽度, 反过来影响溢出判断形成布局反馈回路(Safari 上表现为闪动)."
+  [side show? can? border-color container-ref]
+  (let [left? (= side :left)]
+    [:div {:class (str "tab-scroll-btn " (if left? "tab-scroll-left" "tab-scroll-right"))
+           :style {:flex "0 0 auto"
+                   :cursor (if can? "pointer" "not-allowed")
+                   :width 32
+                   :height 40
+                   :display "flex"
+                   :alignItems "center"
+                   :justifyContent "center"
+                   :visibility (if show? "visible" "hidden")
+                   :pointerEvents (if show? "auto" "none")
+                   (if left? :borderRight :borderLeft) (str "1px solid " border-color)
+                   :color (if can? "var(--ant-color-text-secondary, #666)" "var(--ant-color-border, #ccc)")
+                   :fontSize 16
+                   :userSelect "none"}
+           :on-click #(when (and show? can?) (scroll-tabs container-ref (if left? -1 1)))}
+     (if left?
+       [:> LeftOutlined {:style {:fontSize 12}}]
+       [:> RightOutlined {:style {:fontSize 12}}])]))
+
+
 (defn- tab-bar
   "Tab栏组件 -- RuoYi 风格,支持左右滚动"
   []
@@ -188,12 +213,20 @@
         [show-scroll set-show-scroll!] (hooks/use-state false)
         [can-left set-can-left!] (hooks/use-state false)
         [can-right set-can-right!] (hooks/use-state false)
+        ;; 溢出判断加迟滞: Safari 上字体重排/亚像素会让 scrollWidth 在 clientWidth
+        ;; 附近 +-1px 抖动, 没有迟滞时 show-scroll 来回翻转, 左右滚动按钮时隐时现(闪动).
         check-scroll (fn []
                        (when-let [el (.-current container-ref)]
                          (let [sw (.-scrollWidth el)
                                cw (.-clientWidth el)
                                left (.-scrollLeft el)]
-                           (set-show-scroll! (> sw cw))
+                           (set-show-scroll! (fn [prev]
+                                               (cond
+                                                 ;; 进入阈值比退出阈值宽 4px: scrollWidth 在边界 +-1px
+                                                 ;; 抖动时保持原状态, 不来回翻转
+                                                 (> sw (+ cw 4)) true
+                                                 (<= sw cw) false
+                                                 :else prev)))
                            (set-can-left! (> left 0))
                            (set-can-right! (> (- sw cw left) 1)))))]
     ;; 监听容器尺寸变化,更新滚动状态
@@ -238,24 +271,11 @@
                      :height 40
                      :background bg-base
                      :boxShadow (if is-dark? "none" "0 1px 2px rgba(0,0,0,0.04)")}}
-       ;; 左滚动按钮
-       (when show-scroll
-         [:div {:class "tab-scroll-btn tab-scroll-left"
-                :style {:flex "0 0 auto"
-                        :cursor (if can-left "pointer" "not-allowed")
-                        :width 32
-                        :height 40
-                        :display "flex"
-                        :alignItems "center"
-                        :justifyContent "center"
-                        :borderRight (str "1px solid " border-color)
-                        :color (if can-left "var(--ant-color-text-secondary, #666)" "var(--ant-color-border, #ccc)")
-                        :fontSize 16
-                        :userSelect "none"}
-                :on-click #(when can-left (scroll-tabs container-ref -1))}
-          [:> LeftOutlined {:style {:fontSize 12}}]])
+       ;; 左滚动按钮(始终挂载, 无溢出时隐藏占位)
+       [tab-scroll-side-btn :left show-scroll can-left border-color container-ref]
        ;; Tab 容器
        [:div {:ref container-ref
+              :class "tab-scroll-container"
               :style {:flex 1
                       :display "flex"
                       :alignItems "flex-end"
@@ -271,22 +291,8 @@
         (for [tab tabs]
           ^{:key (:key tab)}
           [tab-item (assoc tab :active? (= (:key tab) active))])]
-       ;; 右滚动按钮
-       (when show-scroll
-         [:div {:class "tab-scroll-btn tab-scroll-right"
-                :style {:flex "0 0 auto"
-                        :cursor (if can-right "pointer" "not-allowed")
-                        :width 32
-                        :height 40
-                        :display "flex"
-                        :alignItems "center"
-                        :justifyContent "center"
-                        :borderLeft (str "1px solid " border-color)
-                        :color (if can-right "var(--ant-color-text-secondary, #666)" "var(--ant-color-border, #ccc)")
-                        :fontSize 16
-                        :userSelect "none"}
-                :on-click #(when can-right (scroll-tabs container-ref 1))}
-          [:> RightOutlined {:style {:fontSize 12}}]])
+       ;; 右滚动按钮(始终挂载, 无溢出时隐藏占位)
+       [tab-scroll-side-btn :right show-scroll can-right border-color container-ref]
        ;; 操作按钮组
        [:div {:style {:display "flex" :alignItems "center" :marginLeft 0 :height 40 :borderLeft (str "1px solid " border-color)}}
         [antd/tooltip {:title "向左滚动"}
