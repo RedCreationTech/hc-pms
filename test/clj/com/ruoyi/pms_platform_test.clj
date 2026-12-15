@@ -156,10 +156,18 @@
       (is (empty? (:side-effects data)))
       (is (= #{"sqlite" "mysql"} (set (:supports data))))
       (is (string? (:checked-at data)))))
-  (testing "缺失关键配置如实点名, 不猜默认值"
-    (let [data (readiness/readiness *service* (actor 9462) {"JAVA_HOME" "/opt/jdk"})]
+  (testing "有内置默认值的 JDBC_URL 未显式设置时标使用默认值, 不算缺失"
+    (let [data (readiness/readiness *service* (actor 9462) {"JAVA_HOME" "/opt/jdk"})
+          jdbc (first (filter #(= "JDBC_URL" (:key %)) (:config data)))]
+      (is (true? (:config-complete data)))
+      (is (empty? (:missing-config data)))
+      (is (true? (:present jdbc)))
+      (is (true? (:defaulted jdbc)))
+      (is (true? (:ready data)) "回落内置默认值不算配置缺失, 不阻断就绪判定")))
+  (testing "无默认值的关键配置缺失如实点名, 不猜取值"
+    (let [data (readiness/readiness *service* (actor 9462) {"JDBC_URL" "jdbc:sqlite:/x.db"})]
       (is (false? (:config-complete data)))
-      (is (= ["JDBC_URL"] (:missing-config data)))
+      (is (= ["JAVA_HOME"] (:missing-config data)))
       (is (true? (:ready data)) "配置缺失不阻断就绪判定, 只如实点名")))
   (testing "迁移清单读不到时标 unreadable, 不下「已全部应用」结论"
     (let [data (readiness/readiness *service* (actor 9462) nil)]

@@ -19,9 +19,9 @@
 
 
 (def required-config
-  "上线前必须在位的关键配置项: [环境变量名 说明]. 缺失如实标为 missing, 不猜默认值."
-  [["JDBC_URL" "业务库连接串"]
-   ["JAVA_HOME" "JDK 安装目录"]])
+  "上线前必须在位的关键配置项: [环境变量名 说明 是否有内置默认值]. JDBC_URL 未显式设置时应用回落内置默认 (system.edn #or 缺省 jdbc:sqlite:rouyi.db), 如实标为使用默认值 (:defaulted true) 而非缺失; 无默认值者 (如 JAVA_HOME) 环境变量缺位才标 missing, 不猜取值."
+  [["JDBC_URL" "业务库连接串" true]
+   ["JAVA_HOME" "JDK 安装目录" false]])
 
 
 (defn- now-ms
@@ -79,12 +79,14 @@
 
 
 (defn- config-presence
-  "逐项核对关键配置是否在位; 只报告在不在, 绝不回显取值本身."
+  "逐项核对关键配置是否在位; 只报告在不在与是否回落内置默认值, 绝不回显取值本身."
   [env]
-  (mapv (fn [[k purpose]]
-          {:key k :purpose purpose
-           :present (boolean (seq (str/trim (str (get env k "")))))
-           :value_exposed false})
+  (mapv (fn [[k purpose defaulted?]]
+          (let [set? (boolean (seq (str/trim (str (get env k "")))))]
+            {:key k :purpose purpose
+             :present (boolean (or set? defaulted?))
+             :defaulted (boolean (and defaulted? (not set?)))
+             :value_exposed false}))
         required-config))
 
 
