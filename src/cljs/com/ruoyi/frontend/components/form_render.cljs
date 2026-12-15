@@ -15,6 +15,22 @@
     [reagent.hooks :as hooks]))
 
 
+(defn- field-value
+  "按字段取值,兼容 keyword/string key 混用:
+   API 响应经 js->clj :keywordize-keys true 后 values 的 key 为 :input_1,
+   而表单 schema 的 :field 值是字符串 \"input_1\",直接用 get 取不到."
+  [vals field default]
+  (if (and (map? vals) field)
+    (let [k (keyword field)
+          s (if (keyword? field) (name field) field)]
+      (cond
+        (contains? vals field) (get vals field)
+        (contains? vals k)     (get vals k)
+        (contains? vals s)     (get vals s)
+        :else default))
+    default))
+
+
 (def ^:private area-data
   "内置中国常用省市区数据(级联选择)."
   [{:label "北京市" :value "110000" :children [{:label "北京市" :value "110100"}]}
@@ -242,7 +258,7 @@
                   ^{:key (:field sf)}
                   [:div {:style {:flex 1}}
                    [:div {:style {:fontSize 11 :color "#909399" :marginBottom 2}} (:title sf)]
-                   (render-sub sf (get row (:field sf))
+                   (render-sub sf (field-value row (:field sf) nil)
                                (fn [v] (change (assoc-in rows [ri (:field sf)] v))))]))
               [antd/button {:size "small" :type "text" :danger true
                             :on-click #(change (vec (concat (subvec rows 0 ri) (subvec rows (inc ri)))))}
@@ -319,13 +335,13 @@
       (doall
         (keep (fn [f]
                 (let [field (:field f)
-                      value (get vals field (:value f))
+                      value (field-value vals field (:value f))
                       required? (some (fn [v] (:required v)) (or (:validate f) []))
                       label (field-title f)
                       perm (or (get perms field) (get perms (keyword field)))
                       relation (get-in f [:props :relation])
                       relation-ok? (if (and relation (seq (:field relation)))
-                                     (= (get vals (:field relation)) (:value relation))
+                                     (= (field-value vals (:field relation) nil) (:value relation))
                                      true)
                       span (or (get-in f [:props :col-span]) 24)
                       composite? (contains? composite-types (:type f))]

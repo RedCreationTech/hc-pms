@@ -613,8 +613,26 @@
 
 
 ;; ── 流程模型 ──────────────────────────────────────────────────────────
+(def ^:private deploy-time-format
+  (java.time.format.DateTimeFormatter/ofPattern "yyyy-MM-dd HH:mm:ss"))
+
+(def ^:private deploy-zone
+  (java.time.ZoneId/of "Asia/Shanghai"))
+
+(defn- format-deploy-time
+  "把 Flowable 部署时间(Date/Instant)格式化为 yyyy-MM-dd HH:mm:ss(北京时间)."
+  [t]
+  (cond
+    (instance? java.util.Date t)
+    (.format deploy-time-format
+             (.atZone (.toInstant ^java.util.Date t) deploy-zone))
+    (instance? java.time.Instant t)
+    (.format deploy-time-format (.atZone ^java.time.Instant t deploy-zone))
+    :else (str t)))
+
 (defn- deploy-time-of
-  "按 deployment_id 从 Flowable 查最新部署时间(未部署返回 nil)."
+  "按 deployment_id 从 Flowable 查最新部署时间(未部署返回 nil).
+   返回中文常用格式 yyyy-MM-dd HH:mm:ss,避免 Date.toString() 的英文星期串."
   [engine deployment-id]
   (when (seq (str (or deployment-id "")))
     (try
@@ -623,7 +641,7 @@
               (.deploymentId (str deployment-id))
               (.singleResult)
               (.getDeploymentTime)
-              (str))
+              (format-deploy-time))
       (catch Exception _ nil))))
 
 
