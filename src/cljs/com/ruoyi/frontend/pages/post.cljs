@@ -6,6 +6,7 @@
     [com.ruoyi.frontend.api :as api]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -15,21 +16,23 @@
 
 (defn- search-form
   []
-  (let [query-params @(rf/subscribe [:posts/query-params])]
+  (let [query-params @(rf/subscribe [:posts/query-params])
+        ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断.
+        ;; 初值取自 app-db, 组件重新挂载时表单条件与列表条件仍一致.
+        [code-props get-code reset-code!] (ui-hooks/use-search-input (or (:post_code query-params) ""))
+        [name-props get-name reset-name!] (ui-hooks/use-search-input (or (:post_name query-params) ""))]
     [page-search/page-search {:visible? true}
      [page-search/search-row
       [page-search/search-item
        "岗位编码"
-       [antd/input {:placeholder "请输入岗位编码"
-                    :style page-search/input-style
-                    :value (:post_code query-params)
-                    :on-change #(rf/dispatch [:posts/update-query :post_code (.. % -target -value)])}]]
+       [antd/input (merge {:placeholder "请输入岗位编码"
+                           :style page-search/input-style}
+                          code-props)]]
       [page-search/search-item
        "岗位名称"
-       [antd/input {:placeholder "请输入岗位名称"
-                    :style page-search/input-style
-                    :value (:post_name query-params)
-                    :on-change #(rf/dispatch [:posts/update-query :post_name (.. % -target -value)])}]]
+       [antd/input (merge {:placeholder "请输入岗位名称"
+                           :style page-search/input-style}
+                          name-props)]]
       [page-search/search-item
        "状态"
        [antd/select {:placeholder "状态" :style page-search/select-style :value (:status query-params)
@@ -38,9 +41,16 @@
         [antd/select-option {:value "1"} "停用"]]]
       [page-search/search-actions
        [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                    :on-click #(rf/dispatch [:posts/fetch (:posts/query-params @re-frame.db/app-db)])}]
+                                    :on-click #(let [params (merge (:posts/query-params @re-frame.db/app-db)
+                                                                   {:post_code (get-code)
+                                                                    :post_name (get-name)})]
+                                                 (rf/dispatch [:posts/update-query :post_code (get-code)])
+                                                 (rf/dispatch [:posts/update-query :post_name (get-name)])
+                                                 (rf/dispatch [:posts/fetch params]))}]
        [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
                                    :on-click #(do (rf/dispatch [:posts/reset-query])
+                                                  (reset-code!)
+                                                  (reset-name!)
                                                   (rf/dispatch [:posts/fetch {}]))}]]]]))
 
 

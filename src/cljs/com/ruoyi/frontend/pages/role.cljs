@@ -7,6 +7,7 @@
     [com.ruoyi.frontend.components.dept-tree-select :refer [build-tree]]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [com.ruoyi.frontend.permission :as permission]
     [re-frame.core :as rf]
     [reagent.core :as r]
@@ -55,21 +56,23 @@
 
 (defn- search-form
   []
-  (let [query-params @(rf/subscribe [:roles/query-params])]
+  (let [query-params @(rf/subscribe [:roles/query-params])
+        ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断.
+        ;; 初值取自 app-db, 组件重新挂载时表单条件与列表条件仍一致.
+        [name-props get-name reset-name!] (ui-hooks/use-search-input (or (:role_name query-params) ""))
+        [key-props get-key reset-key!] (ui-hooks/use-search-input (or (:role_key query-params) ""))]
     [page-search/page-search {:visible? true}
      [page-search/search-row
       [page-search/search-item
        "角色名称"
-       [antd/input {:placeholder "请输入角色名称"
-                    :style page-search/input-style
-                    :value (:role_name query-params)
-                    :on-change #(rf/dispatch [:roles/update-query :role_name (.. % -target -value)])}]]
+       [antd/input (merge {:placeholder "请输入角色名称"
+                           :style page-search/input-style}
+                          name-props)]]
       [page-search/search-item
        "权限字符"
-       [antd/input {:placeholder "请输入权限字符"
-                    :style page-search/input-style
-                    :value (:role_key query-params)
-                    :on-change #(rf/dispatch [:roles/update-query :role_key (.. % -target -value)])}]]
+       [antd/input (merge {:placeholder "请输入权限字符"
+                           :style page-search/input-style}
+                          key-props)]]
       [page-search/search-item
        "状态"
        [antd/select {:placeholder "角色状态"
@@ -81,9 +84,16 @@
         [antd/select-option {:value "1"} "停用"]]]
       [page-search/search-actions
        [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                    :on-click #(rf/dispatch [:roles/fetch query-params])}]
+                                    :on-click #(do (rf/dispatch [:roles/update-query :role_name (get-name)])
+                                                   (rf/dispatch [:roles/update-query :role_key (get-key)])
+                                                   (rf/dispatch [:roles/fetch
+                                                                 (merge query-params
+                                                                        {:role_name (get-name)
+                                                                         :role_key (get-key)})]))}]
        [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
                                    :on-click #(do (rf/dispatch [:roles/reset-query])
+                                                  (reset-name!)
+                                                  (reset-key!)
                                                   (rf/dispatch [:roles/fetch {}]))}]]]]))
 
 

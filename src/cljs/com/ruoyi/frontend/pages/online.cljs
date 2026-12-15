@@ -5,6 +5,7 @@
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [goog.object :as gobj]
     [re-frame.core :as rf]
     [reagent.core :as r]
@@ -49,7 +50,8 @@
         (fn [] (js/clearInterval interval))))
     [])
   (let [items @(rf/subscribe [:online-users/items])
-        [uname set-uname!] (hooks/use-state "")
+        ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断
+        [name-props get-name reset-name!] (ui-hooks/use-search-input "")
         total @(rf/subscribe [:online-users/total])
         loading? @(rf/subscribe [:online-users/loading?])]
     [:div
@@ -58,22 +60,21 @@
       [page-search/search-row
        [page-search/search-item
         "用户名称"
-        [antd/input {:placeholder "请输入用户名称"
-                     :style page-search/input-style
-                     :value uname
-                     :onChange #(set-uname! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入用户名称"
+                            :style page-search/input-style}
+                           name-props)]]
        [page-search/search-actions
         [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                     :on-click #(rf/dispatch [:online-users/search {:user_name uname}])}]
+                                     :on-click #(rf/dispatch [:online-users/search {:user_name (get-name)}])}]
         [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                    :on-click #(do (set-uname! "")
+                                    :on-click #(do (reset-name!)
                                                    (rf/dispatch [:online-users/fetch {}]))}]]]]
      [page-toolbar/page-toolbar
       {:left [page-toolbar/toolbar-left]
        :right [page-toolbar/toolbar-right
                [page-toolbar/round-tool-button {:title "搜索"
                                                 :icon (r/as-element [:> SearchOutlined])
-                                                :on-click #(rf/dispatch [:online-users/search {:user_name uname}])}]
+                                                :on-click #(rf/dispatch [:online-users/search {:user_name (get-name)}])}]
                [page-toolbar/round-tool-button {:title "刷新"
                                                 :icon (r/as-element [:> ReloadOutlined])
                                                 :on-click #(rf/dispatch [:online-users/fetch {}])}]]}]

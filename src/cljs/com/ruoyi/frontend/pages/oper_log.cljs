@@ -7,6 +7,7 @@
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -131,36 +132,35 @@
   (let [items @(rf/subscribe [:oper-logs/items])
         total @(rf/subscribe [:oper-logs/total])
         loading? @(rf/subscribe [:oper-logs/loading?])
-        [oper-ip set-oper-ip!] (hooks/use-state "")
-        [title set-title!] (hooks/use-state "")
-        [oper-name set-oper-name!] (hooks/use-state "")
         [business-type set-business-type!] (hooks/use-state nil)
         [status set-status!] (hooks/use-state nil)
         [date-range set-date-range!] (hooks/use-state [])
         [selected-ids set-selected-ids!] (hooks/use-state [])
-        run-search #(rf/dispatch [:oper-logs/fetch (query-params oper-ip title oper-name business-type status date-range)])
+        ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断
+        [ip-props get-ip reset-ip!] (ui-hooks/use-search-input "")
+        [title-props get-title reset-title!] (ui-hooks/use-search-input "")
+        [name-props get-name reset-name!] (ui-hooks/use-search-input "")
+        run-search #(rf/dispatch [:oper-logs/fetch (query-params (get-ip) (get-title) (get-name)
+                                                                 business-type status date-range)])
         selected-id-string #(str/join "," selected-ids)]
     [:div
      [page-search/page-search {:visible? true}
       [page-search/search-row
        [page-search/search-item
         "操作地址"
-        [antd/input {:placeholder "请输入操作地址"
-                     :style page-search/input-style
-                     :value oper-ip
-                     :onChange #(set-oper-ip! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入操作地址"
+                            :style page-search/input-style}
+                           ip-props)]]
        [page-search/search-item
         "系统模块"
-        [antd/input {:placeholder "请输入系统模块"
-                     :style page-search/input-style
-                     :value title
-                     :onChange #(set-title! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入系统模块"
+                            :style page-search/input-style}
+                           title-props)]]
        [page-search/search-item
         "操作人员"
-        [antd/input {:placeholder "请输入操作人员"
-                     :style page-search/input-style
-                     :value oper-name
-                     :onChange #(set-oper-name! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入操作人员"
+                            :style page-search/input-style}
+                           name-props)]]
        [page-search/search-item
         "类型"
         [antd/select {:placeholder "操作类型"
@@ -190,9 +190,9 @@
         [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
                                      :on-click run-search}]
         [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                    :on-click #(do (set-oper-ip! "")
-                                                   (set-title! "")
-                                                   (set-oper-name! "")
+                                    :on-click #(do (reset-ip!)
+                                                   (reset-title!)
+                                                   (reset-name!)
                                                    (set-business-type! nil)
                                                    (set-status! nil)
                                                    (set-date-range! [])

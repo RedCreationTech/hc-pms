@@ -7,6 +7,7 @@
     [com.ruoyi.frontend.components.dept-tree-select :refer [dept-tree-select build-tree]]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [com.ruoyi.frontend.permission :as permission]
     [re-frame.core :as rf]
     [reagent.core :as r]
@@ -25,16 +26,16 @@
 
 (defn- search-bar
   []
-  (let [[dept-name set-dept-name!] (hooks/use-state "")
+  ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断
+  (let [[name-props get-name reset-name!] (ui-hooks/use-search-input "")
         [status set-status!] (hooks/use-state nil)]
     [page-search/page-search {:visible? true}
      [page-search/search-row
       [page-search/search-item
        "部门名称"
-       [antd/input {:placeholder "请输入部门名称"
-                    :style page-search/input-style
-                    :value dept-name
-                    :onChange #(set-dept-name! (-> % .-target .-value))}]]
+       [antd/input (merge {:placeholder "请输入部门名称"
+                           :style page-search/input-style}
+                          name-props)]]
       [page-search/search-item
        "状态"
        [antd/select {:placeholder "部门状态"
@@ -46,9 +47,9 @@
         [antd/select-option {:value "1"} "停用"]]]
       [page-search/search-actions
        [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                    :on-click #(rf/dispatch [:depts/search {:dept_name dept-name :status status}])}]
+                                    :on-click #(rf/dispatch [:depts/search {:dept_name (get-name) :status status}])}]
        [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                   :on-click #(do (set-dept-name! "")
+                                   :on-click #(do (reset-name!)
                                                   (set-status! nil)
                                                   (rf/dispatch [:depts/fetch {}]))}]]]]))
 

@@ -8,6 +8,7 @@
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.dept-tree-select :refer [dept-tree-select]]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [com.ruoyi.frontend.permission :as permission]
     [re-frame.core :as rf]
     [reagent.core :as r]
@@ -49,7 +50,11 @@
   (let [query-params @(rf/subscribe [:users/query-params])
         show-search? @(rf/subscribe [:users/show-search?])
         form-ref (hooks/use-ref nil)
-        [height set-height!] (hooks/use-state (if show-search? "auto" "0px"))]
+        [height set-height!] (hooks/use-state (if show-search? "auto" "0px"))
+        ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断.
+        ;; 初值取自 app-db, 组件重新挂载时表单条件与列表条件仍一致.
+        [user-props get-user reset-user!] (ui-hooks/use-search-input (or (:user_name query-params) ""))
+        [phone-props get-phone reset-phone!] (ui-hooks/use-search-input (or (:phonenumber query-params) ""))]
     ;; Animate height on toggle
     (hooks/use-effect
       (fn []
@@ -81,16 +86,14 @@
                      :alignItems "center"}}
        [:div {:style {:display "flex" :alignItems "center" :gap 8 :width 300}}
         [:span {:style {:whiteSpace "nowrap" :fontSize 14 :fontWeight 600 :color "var(--ant-color-text-secondary, #606266)" :width 58 :textAlign "right"}} "用户名称"]
-        [antd/input {:placeholder "请输入用户名称"
-                     :style {:width 232 :height 34 :borderRadius 4}
-                     :value (or (:user_name query-params) "")
-                     :on-change #(rf/dispatch [:users/update-query :user_name (.. % -target -value)])}]]
+        [antd/input (merge {:placeholder "请输入用户名称"
+                            :style {:width 232 :height 34 :borderRadius 4}}
+                           user-props)]]
        [:div {:style {:display "flex" :alignItems "center" :gap 8 :width 300}}
         [:span {:style {:whiteSpace "nowrap" :fontSize 14 :fontWeight 600 :color "var(--ant-color-text-secondary, #606266)" :width 58 :textAlign "right"}} "手机号码"]
-        [antd/input {:placeholder "请输入手机号码"
-                     :style {:width 232 :height 34 :borderRadius 4}
-                     :value (or (:phonenumber query-params) "")
-                     :on-change #(rf/dispatch [:users/update-query :phonenumber (.. % -target -value)])}]]
+        [antd/input (merge {:placeholder "请输入手机号码"
+                            :style {:width 232 :height 34 :borderRadius 4}}
+                           phone-props)]]
        [:div {:style {:display "flex" :alignItems "center" :gap 8 :width 260}}
         [:span {:style {:whiteSpace "nowrap" :fontSize 14 :fontWeight 600 :color "var(--ant-color-text-secondary, #606266)" :width 42 :textAlign "right"}} "状态"]
         [antd/select {:placeholder "用户状态"
@@ -115,11 +118,15 @@
         [antd/button {:type "primary"
                       :style {:height 34 :borderRadius 4 :background "#409eff"}
                       :icon (r/as-element [:> SearchOutlined])
-                      :on-click #(rf/dispatch [:users/search])}
+                      :on-click #(do (rf/dispatch [:users/update-query :user_name (get-user)])
+                                     (rf/dispatch [:users/update-query :phonenumber (get-phone)])
+                                     (rf/dispatch [:users/search]))}
          "搜索"]
         [antd/button {:icon (r/as-element [:> ReloadOutlined])
                       :style {:height 34 :borderRadius 4}
-                      :on-click #(rf/dispatch [:users/reset-query])}
+                      :on-click #(do (reset-user!)
+                                     (reset-phone!)
+                                     (rf/dispatch [:users/reset-query]))}
          "重置"]]]]]))
 
 

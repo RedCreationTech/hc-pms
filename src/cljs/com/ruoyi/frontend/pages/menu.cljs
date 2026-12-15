@@ -10,6 +10,7 @@
     [com.ruoyi.frontend.components.icon-picker :as icon-picker]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [com.ruoyi.frontend.permission :as permission]
     [re-frame.core :as rf]
     [reagent.core :as r]
@@ -100,16 +101,16 @@
 
 (defn- search-bar
   [{:keys [visible?]}]
-  (let [[menu-name set-menu-name!] (hooks/use-state "")
+  ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断
+  (let [[name-props get-name reset-name!] (ui-hooks/use-search-input "")
         [status set-status!] (hooks/use-state nil)]
     [page-search/page-search {:visible? visible?}
      [page-search/search-row
       [page-search/search-item
        "菜单名称"
-       [antd/input {:placeholder "请输入菜单名称"
-                    :style (merge page-search/input-style {:width 260})
-                    :value menu-name
-                    :onChange #(set-menu-name! (-> % .-target .-value))}]
+       [antd/input (merge {:placeholder "请输入菜单名称"
+                           :style (merge page-search/input-style {:width 260})}
+                          name-props)]
        {:width 360}]
       [page-search/search-item
        "状态"
@@ -123,9 +124,9 @@
        {:width 340}]
       [page-search/search-actions
        [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                    :on-click #(rf/dispatch [:menus/search {:menu_name menu-name :status status}])}]
+                                    :on-click #(rf/dispatch [:menus/search {:menu_name (get-name) :status status}])}]
        [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                   :on-click #(do (set-menu-name! "")
+                                   :on-click #(do (reset-name!)
                                                   (set-status! nil)
                                                   (rf/dispatch [:menus/fetch]))}]]]]))
 

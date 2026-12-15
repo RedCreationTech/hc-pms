@@ -7,6 +7,7 @@
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -53,28 +54,27 @@
   (let [items @(rf/subscribe [:login-logs/items])
         total @(rf/subscribe [:login-logs/total])
         loading? @(rf/subscribe [:login-logs/loading?])
-        [ipaddr set-ipaddr!] (hooks/use-state "")
-        [username set-username!] (hooks/use-state "")
         [status set-status!] (hooks/use-state nil)
         [date-range set-date-range!] (hooks/use-state [])
         [selected-ids set-selected-ids!] (hooks/use-state [])
-        run-search #(rf/dispatch [:login-logs/fetch (query-params ipaddr username status date-range)])
+        ;; 文本输入不受控 (见 hooks/use-search-input): 中文输入法组字不被打断
+        [ip-props get-ip reset-ip!] (ui-hooks/use-search-input "")
+        [uname-props get-uname reset-uname!] (ui-hooks/use-search-input "")
+        run-search #(rf/dispatch [:login-logs/fetch (query-params (get-ip) (get-uname) status date-range)])
         selected-id-string #(str/join "," selected-ids)]
     [:div
      [page-search/page-search {:visible? true}
       [page-search/search-row
        [page-search/search-item
         "登录地址"
-        [antd/input {:placeholder "请输入登录地址"
-                     :style page-search/input-style
-                     :value ipaddr
-                     :onChange #(set-ipaddr! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入登录地址"
+                            :style page-search/input-style}
+                           ip-props)]]
        [page-search/search-item
         "用户名称"
-        [antd/input {:placeholder "请输入用户名称"
-                     :style page-search/input-style
-                     :value username
-                     :onChange #(set-username! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入用户名称"
+                            :style page-search/input-style}
+                           uname-props)]]
        [page-search/search-item
         "状态"
         [antd/select {:placeholder "登录状态"
@@ -95,8 +95,8 @@
         [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
                                      :on-click run-search}]
         [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                    :on-click #(do (set-ipaddr! "")
-                                                   (set-username! "")
+                                    :on-click #(do (reset-ip!)
+                                                   (reset-uname!)
                                                    (set-status! nil)
                                                    (set-date-range! [])
                                                    (rf/dispatch [:login-logs/fetch {}]))}]]]]
