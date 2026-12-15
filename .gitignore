@@ -55,53 +55,12 @@ __pycache__/
 # Project-local toolchain (static ffmpeg with libass, python venv): local artifacts, not committed
 /tools/
 
-# Demo video artifacts (MP4/SRT/cards/raw): regenerated locally, not committed
-/reports/demo-video/
+# Demo video and E2E screenshot artifacts under reports/<name>/: regenerated locally, not committed.
+# Already tracked files stay tracked; use git add -f for new evidence files.
+/reports/*/
 
 # ub-mode 度量产物 (crapper/dryer/mutator 各自生成, 不入库)
 /.metrics/
-/reports/g16reports/
-/reports/g18platform/
-/reports/g18engines/
-/reports/c11notify/
-/reports/a04presales/
-/reports/b17cancellation/
-/reports/d04d05directship/
-/reports/h16ml/
-/reports/h14arc/
-/reports/h15kb/
-/reports/h01pmb/
-/reports/h03sm/
-/reports/h05sk/
-/reports/h18rp/
-/reports/ciwn/
-/reports/h11tt/
-/reports/rrh/
-/reports/h10mrc/
-/reports/h19ready/
-/reports/h20a/
-/reports/h19-downaudit/
-/reports/dqreq/
-/reports/f08mb/
-/reports/gate-readiness/
-/reports/gaterel/
-/reports/h10dqra/
-/reports/h12/
-/reports/h19-downaudit/
-/reports/ub-metrics/
-/reports/bpm-approve-user-select/
-/reports/bpm-todo-done-paging/
-
-/reports/bpm-video/
-/reports/bpm-video-old/
-/reports/bpm-video-prev/
-/reports/bpmn-demo/
-/reports/s2-org/
-/reports/bpm-start-flow-preview/
-/reports/a-templates/
-/reports/g18a11y/
-/reports/s3-approval/
-/reports/h2-backup/
 
 # 本地临时笔记 (不入库)
 doc/.local/
