@@ -95,8 +95,12 @@
                                                                                                  {:biz_type (not-empty (:biz_type params))
                                                                                                   :biz_id (not-empty (:biz_id params))}))))}}]
    ["/scan" {:post {:handler (fn [request]
+                               ;; body 可带 project_id 限定只扫描单项目 (项目页"立即扫描"与演示流程都依赖);
+                               ;; 不带则扫描全部执行中项目 (定时任务)
                                (http/invoke svc request (fn [svc actor]
-                                                          (scan/run-all! svc actor (or (get-in request [:body-params :date]) (str (java.time.LocalDate/now)))))))}}]
+                                                          (scan/run-all! svc actor
+                                                                         (or (get-in request [:body-params :date]) (str (java.time.LocalDate/now)))
+                                                                         {:project-id (get-in request [:body-params :project_id])}))))}}]
    ["/search" {:get {:handler (partial search svc)}}]
    ["/knowledge" {:get {:handler (partial knowledge svc)}}]
    ["/portfolio" {:get {:handler (fn [request] (http/invoke svc request portfolio/portfolio))}}]
