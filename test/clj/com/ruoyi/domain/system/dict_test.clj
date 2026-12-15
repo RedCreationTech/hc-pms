@@ -19,8 +19,8 @@
   [query-name params]
   (case query-name
     :list-dict-types mock-dict-types
-    :find-dict-type-by-id (first mock-dict-types)
-    :list-dict-data mock-dict-data
+    :find-dict-type-by-id (first (filter #(= (:dict_id %) (:dict_id params)) mock-dict-types))
+    :list-dict-data (filterv #(= (:dict_type %) (:dict_type params)) mock-dict-data)
     :find-dict-data-by-id (first mock-dict-data)
     :create-dict-type! [{:dict_id 3}]
     :last-insert-rowid {:last_insert_rowid 3}
@@ -76,9 +76,14 @@
 
 
 (deftest test-delete-dict-type
-  (testing "删除字典类型"
-    (let [result (dict/delete-dict-type! mock-service 1)]
-      (is (nil? result)))))
+  (testing "类型下存在字典数据时不允许删除, 否则数据成孤儿下拉框取不到值"
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (dict/delete-dict-type! mock-service 1)))
+    (is (re-find #"存在字典数据"
+                 (try (dict/delete-dict-type! mock-service 1)
+                      (catch clojure.lang.ExceptionInfo e (ex-message e))))))
+  (testing "无字典数据时删除成功"
+    (is (nil? (dict/delete-dict-type! mock-service 2)))))
 
 
 (deftest test-create-dict-data

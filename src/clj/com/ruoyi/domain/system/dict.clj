@@ -36,9 +36,14 @@
 
 
 (defn delete-dict-type!
-  "删除字典类型."
+  "删除字典类型. 类型下还有字典数据时不允许删除, 否则数据成孤儿, 下拉框取不到值."
   [svc dict-id]
-  (crud/delete! svc :delete-dict-type! :dict_id dict-id))
+  (let [dict-type (:dict_type (crud/find! svc :find-dict-type-by-id :dict_id dict-id))]
+    (when (and dict-type
+               (seq (crud/list! svc :list-dict-data {:dict_type nil :dict_label nil :status nil}
+                                {:dict_type dict-type})))
+      (throw (ex-info "该字典类型下存在字典数据, 不允许删除" {:status 400})))
+    (crud/delete! svc :delete-dict-type! :dict_id dict-id)))
 
 
 (defn list-dict-data
