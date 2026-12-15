@@ -163,7 +163,15 @@
       [antd/password {:placeholder "请输入新密码" :style {:height 40}}]]
      [antd/form-item {:label "确认密码"
                       :name "confirm_password"
-                      :rules [{:required true :message "请再次输入新密码"}]}
+                      ;; Depends on new_password: re-validate confirm when the
+                      ;; new password changes, so mismatched pairs cannot submit.
+                      :dependencies ["new_password"]
+                      :rules [{:required true :message "请再次输入新密码"}
+                              {:validator (fn [_ v]
+                                            (if (= (str v) (str (.getFieldValue form "new_password")))
+                                              (js/Promise.resolve)
+                                              (js/Promise.reject
+                                               (js/Error. "两次输入的新密码不一致"))))}]}
       [antd/password {:placeholder "请再次输入新密码" :style {:height 40}}]]
      [antd/form-item {:style {:marginLeft 110 :marginBottom 0}}
       [antd/button {:type "primary"

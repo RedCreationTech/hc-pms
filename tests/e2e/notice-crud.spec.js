@@ -89,9 +89,9 @@ test.describe('通知公告 CRUD', () => {
     const row = page.locator('table tbody tr:not(.ant-table-measure-row)', { hasText: title });
     await expect(row).toBeVisible({ timeout: 10000 });
 
-    // 删除 — 注意 notice 页面的删除按钮是 danger button，没有 popconfirm
-    // 注意：公告删除没有确认弹窗，直接调用 API 删除
+    // 删除 — danger button + popconfirm 二次确认
     await row.locator('button').filter({ hasText: '删除' }).click();
+    await page.locator('.ant-popconfirm').getByRole('button', { name: /确\s*认/ }).click();
     await expect(row).toBeHidden({ timeout: 10000 });
   });
 });

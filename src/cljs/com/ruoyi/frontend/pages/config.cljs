@@ -2,10 +2,12 @@
   "参数配置管理页面 -- 完整 CRUD."
   (:require
     ["@ant-design/icons" :refer [PlusOutlined DownloadOutlined SearchOutlined ReloadOutlined]]
+    [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.api :as api]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -13,20 +15,21 @@
 
 (defn- search-bar
   []
-  (let [[keyword set-keyword!] (hooks/use-state "")]
+  ;; Text input is uncontrolled (see hooks/use-search-input): Chinese IME
+  ;; composition is not interrupted by re-rendering.
+  (let [[name-props get-name reset-name!] (ui-hooks/use-search-input "")]
     [page-search/page-search {:visible? true}
      [page-search/search-row
       [page-search/search-item
        "参数名称"
-       [antd/input {:placeholder "请输入参数名称"
-                    :style page-search/input-style
-                    :value keyword
-                    :on-change #(set-keyword! (.. % -target -value))}]]
+       [antd/input (merge {:placeholder "请输入参数名称"
+                           :style page-search/input-style}
+                          name-props)]]
       [page-search/search-actions
        [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                    :on-click #(rf/dispatch [:configs/fetch {:config_name keyword}])}]
+                                    :on-click #(rf/dispatch [:configs/fetch {:config_name (get-name)}])}]
        [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                   :on-click #(do (set-keyword! "")
+                                   :on-click #(do (reset-name!)
                                                   (rf/dispatch [:configs/fetch {}]))}]]]]))
 
 
@@ -135,10 +138,17 @@
       {:visible? modal-visible?
        :editing editing
        :on-ok (fn [form]
-                (let [form (merge editing form)]
-                  (if (:config_id form)
-                    (rf/dispatch [:configs/update (:config_id form) form])
-                    (rf/dispatch [:configs/create form]))
-                  (set-modal-visible! false)
-                  (set-editing! nil)))
+                (let [form (merge editing form)
+                      params (-> form
+                                 (assoc :config_name (str/trim (str (:config_name form))))
+                                 (assoc :config_key (str/trim (str (:config_key form))))
+                                 (assoc :config_value (str/trim (str (:config_value form)))))
+                      close! #(do (set-modal-visible! false) (set-editing! nil))]
+                  (cond
+                    (str/blank? (:config_name params)) (antd/error! "请输入参数名称")
+                    (str/blank? (:config_key params)) (antd/error! "请输入参数键名")
+                    (str/blank? (:config_value params)) (antd/error! "请输入参数键值")
+                    :else (if (:config_id params)
+                            (rf/dispatch [:configs/update (:config_id params) params close!])
+                            (rf/dispatch [:configs/create params close!])))))
        :on-cancel #(do (set-modal-visible! false) (set-editing! nil))}]]))

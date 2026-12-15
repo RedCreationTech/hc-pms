@@ -2,10 +2,12 @@
   "字典管理页面 -- 完整 CRUD.两级联动:类型列表 → 数据列表."
   (:require
     ["@ant-design/icons" :refer [PlusOutlined DownloadOutlined EditOutlined DeleteOutlined SearchOutlined ReloadOutlined]]
+    [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.api :as api]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -80,8 +82,10 @@
   []
   (let [types @(rf/subscribe [:dicts/types])
         loading? @(rf/subscribe [:dicts/loading?])
-        [dict-name set-dict-name!] (hooks/use-state "")
-        [dict-type set-dict-type!] (hooks/use-state "")
+        ;; Text inputs are uncontrolled (see hooks/use-search-input): Chinese
+        ;; IME composition is not interrupted by re-rendering.
+        [name-props get-name reset-name!] (ui-hooks/use-search-input "")
+        [type-props get-type reset-type!] (ui-hooks/use-search-input "")
         [modal-visible? set-modal-visible!] (hooks/use-state false)
         [editing set-editing!] (hooks/use-state nil)]
     (hooks/use-effect (fn [] (rf/dispatch [:dicts/fetch-types {}]) js/undefined) [])
@@ -90,22 +94,21 @@
       [page-search/search-row
        [page-search/search-item
         "字典名称"
-        [antd/input {:placeholder "请输入字典名称"
-                     :style page-search/input-style
-                     :value dict-name
-                     :onChange #(set-dict-name! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入字典名称"
+                            :style page-search/input-style}
+                           name-props)]]
        [page-search/search-item
         "字典类型"
-        [antd/input {:placeholder "请输入字典类型"
-                     :style page-search/input-style
-                     :value dict-type
-                     :onChange #(set-dict-type! (-> % .-target .-value))}]]
+        [antd/input (merge {:placeholder "请输入字典类型"
+                            :style page-search/input-style}
+                           type-props)]]
        [page-search/search-actions
         [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                     :on-click #(rf/dispatch [:dicts/search {:dict_name dict-name :dict_type dict-type}])}]
+                                     :on-click #(rf/dispatch [:dicts/search {:dict_name (get-name)
+                                                                             :dict_type (get-type)}])}]
         [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                    :on-click #(do (set-dict-name! "")
-                                                   (set-dict-type! "")
+                                    :on-click #(do (reset-name!)
+                                                   (reset-type!)
                                                    (rf/dispatch [:dicts/fetch-types {}]))}]]]]
      [page-toolbar/page-toolbar
       {:left [page-toolbar/toolbar-left
@@ -120,7 +123,8 @@
        :right [page-toolbar/toolbar-right
                [page-toolbar/round-tool-button {:title "搜索"
                                                 :icon (r/as-element [:> SearchOutlined])
-                                                :on-click #(rf/dispatch [:dicts/search {:dict_name dict-name :dict_type dict-type}])}]
+                                                :on-click #(rf/dispatch [:dicts/search {:dict_name (get-name)
+                                                                                        :dict_type (get-type)}])}]
                [page-toolbar/round-tool-button {:title "刷新"
                                                 :icon (r/as-element [:> ReloadOutlined])
                                                 :on-click #(rf/dispatch [:dicts/fetch-types {}])}]]}]
@@ -136,12 +140,17 @@
       {:visible? modal-visible?
        :editing editing
        :on-ok (fn [form]
-                (let [form (merge editing form)]
-                  (if (:dict_id form)
-                    (rf/dispatch [:dicts/update-type (:dict_id form) form])
-                    (rf/dispatch [:dicts/create-type form]))
-                  (set-modal-visible! false)
-                  (set-editing! nil)))
+                (let [form (merge editing form)
+                      params (-> form
+                                 (assoc :dict_name (str/trim (str (:dict_name form))))
+                                 (assoc :dict_type (str/trim (str (:dict_type form)))))
+                      close! #(do (set-modal-visible! false) (set-editing! nil))]
+                  (cond
+                    (str/blank? (:dict_name params)) (antd/error! "请输入字典名称")
+                    (str/blank? (:dict_type params)) (antd/error! "请输入字典类型")
+                    :else (if (:dict_id params)
+                            (rf/dispatch [:dicts/update-type (:dict_id params) params close!])
+                            (rf/dispatch [:dicts/create-type params close!])))))
        :on-cancel #(do (set-modal-visible! false) (set-editing! nil))}]]))
 
 
@@ -253,12 +262,18 @@
          :dict-type dict-type
          :on-ok (fn [form]
                   (let [form (merge editing form)
-                        params (assoc form :dict_type (:dict_type dict-type))]
-                    (if (:dict_code params)
-                      (rf/dispatch [:dicts/update-data (:dict_code params) params])
-                      (rf/dispatch [:dicts/create-data params]))
-                    (set-modal-visible! false)
-                    (set-editing! nil)))
+                        params (-> form
+                                   (assoc :dict_type (:dict_type dict-type))
+                                   (assoc :dict_label (str/trim (str (:dict_label form))))
+                                   (assoc :dict_value (str/trim (str (:dict_value form))))
+                                   (assoc :dict_sort (or (:dict_sort form) 0)))
+                        close! #(do (set-modal-visible! false) (set-editing! nil))]
+                    (cond
+                      (str/blank? (:dict_label params)) (antd/error! "请输入字典标签")
+                      (str/blank? (:dict_value params)) (antd/error! "请输入字典键值")
+                      :else (if (:dict_code params)
+                              (rf/dispatch [:dicts/update-data (:dict_code params) params close!])
+                              (rf/dispatch [:dicts/create-data params close!])))))
          :on-cancel #(do (set-modal-visible! false) (set-editing! nil))}]]
       [:div])))
 

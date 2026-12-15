@@ -497,18 +497,19 @@
 
 
 (rf/reg-event-fx :configs/create
-                 (fn [{:keys [db]} [_ params]]
+                 (fn [{:keys [db]} [_ params on-success]]
                    {:db db
-                    :api/create-config params}))
+                    :api/create-config [params on-success]}))
 
 
 (rf/reg-fx :api/create-config
-           (fn [params]
+           (fn [[params on-success]]
              (api/create-config params
                                 (fn [result]
                                   (when (= 200 (:code result))
                                     (rf/dispatch [:configs/created])
-                                    (antd/success! "创建成功"))
+                                    (antd/success! "创建成功")
+                                    (when on-success (on-success)))
                                   (when (not= 200 (:code result))
                                     (antd/error! (:msg result))))
                                 (fn [_] (antd/error! "网络错误")))))
@@ -521,18 +522,19 @@
 
 
 (rf/reg-event-fx :configs/update
-                 (fn [{:keys [db]} [_ id params]]
+                 (fn [{:keys [db]} [_ id params on-success]]
                    {:db db
-                    :api/update-config [id params]}))
+                    :api/update-config [id params on-success]}))
 
 
 (rf/reg-fx :api/update-config
-           (fn [[id params]]
+           (fn [[id params on-success]]
              (api/update-config id params
                                 (fn [result]
                                   (when (= 200 (:code result))
                                     (rf/dispatch [:configs/updated])
-                                    (antd/success! "更新成功"))
+                                    (antd/success! "更新成功")
+                                    (when on-success (on-success)))
                                   (when (not= 200 (:code result))
                                     (antd/error! (:msg result))))
                                 (fn [_] (antd/error! "网络错误")))))
@@ -883,29 +885,33 @@
 
 
 (rf/reg-event-fx :jobs/create
-                 (fn [_ [_ params]]
-                   {:api/create-job params}))
+                 (fn [_ [_ params on-success]]
+                   {:api/create-job [params on-success]}))
 
 
 (rf/reg-fx :api/create-job
-           (fn [params]
+           (fn [[params on-success]]
              (api/create-job params
                              (fn [result]
                                (when (= 200 (:code result))
+                                 (antd/success! "创建成功")
+                                 (when on-success (on-success))
                                  (rf/dispatch [:jobs/fetch {}])))
                              (fn [_]))))
 
 
 (rf/reg-event-fx :jobs/update
-                 (fn [_ [_ id params]]
-                   {:api/update-job [id params]}))
+                 (fn [_ [_ id params on-success]]
+                   {:api/update-job [id params on-success]}))
 
 
 (rf/reg-fx :api/update-job
-           (fn [[id params]]
+           (fn [[id params on-success]]
              (api/update-job id params
                              (fn [result]
                                (when (= 200 (:code result))
+                                 (antd/success! "更新成功")
+                                 (when on-success (on-success))
                                  (rf/dispatch [:jobs/fetch {}])))
                              (fn [_]))))
 
@@ -1000,7 +1006,7 @@
              (api/update-profile params
                                  (fn [result]
                                    (when (= 200 (:code result))
-                                     (js/alert "更新成功")
+                                     (antd/success! "更新成功")
                                      (rf/dispatch [:profile/fetch])))
                                  (fn [_]))))
 
@@ -1017,7 +1023,7 @@
                                     (if (= 200 (:code result))
                                       ;; 改密后服务端撤销了全部令牌 (含当前会话), 需要重新登录
                                       (rf/dispatch [:auth/session-expired "密码修改成功, 请使用新密码重新登录"])
-                                      (js/alert (:msg result))))
+                                      (antd/error! (:msg result))))
                                   (fn [_]))))
 
 
@@ -2339,16 +2345,17 @@
 ;; ─── 字典类型 CRUD ────────────────────────────────────────────────────────────
 
 (rf/reg-event-fx :dicts/create-type
-                 (fn [_ [_ params]]
-                   {:api/create-dict-type params}))
+                 (fn [_ [_ params on-success]]
+                   {:api/create-dict-type [params on-success]}))
 
 
 (rf/reg-fx :api/create-dict-type
-           (fn [params]
+           (fn [[params on-success]]
              (api/create-dict-type params
                                    (fn [result]
                                      (when (= 200 (:code result))
                                        (antd/success! "创建成功")
+                                       (when on-success (on-success))
                                        (rf/dispatch [:dicts/fetch-types {}]))
                                      (when (not= 200 (:code result))
                                        (antd/error! (:msg result))))
@@ -2356,16 +2363,17 @@
 
 
 (rf/reg-event-fx :dicts/update-type
-                 (fn [_ [_ id params]]
-                   {:api/update-dict-type [id params]}))
+                 (fn [_ [_ id params on-success]]
+                   {:api/update-dict-type [id params on-success]}))
 
 
 (rf/reg-fx :api/update-dict-type
-           (fn [[id params]]
+           (fn [[id params on-success]]
              (api/update-dict-type id params
                                    (fn [result]
                                      (when (= 200 (:code result))
                                        (antd/success! "更新成功")
+                                       (when on-success (on-success))
                                        (rf/dispatch [:dicts/fetch-types {}]))
                                      (when (not= 200 (:code result))
                                        (antd/error! (:msg result))))
@@ -2392,16 +2400,17 @@
 ;; ─── 字典数据 CRUD ────────────────────────────────────────────────────────────
 
 (rf/reg-event-fx :dicts/create-data
-                 (fn [_ [_ params]]
-                   {:api/create-dict-data params}))
+                 (fn [_ [_ params on-success]]
+                   {:api/create-dict-data [params on-success]}))
 
 
 (rf/reg-fx :api/create-dict-data
-           (fn [params]
+           (fn [[params on-success]]
              (api/create-dict-data params
                                    (fn [result]
                                      (when (= 200 (:code result))
                                        (antd/success! "创建成功")
+                                       (when on-success (on-success))
                                        (rf/dispatch [:dicts/fetch-data {:dict_type (:dict_type params)}]))
                                      (when (not= 200 (:code result))
                                        (antd/error! (:msg result))))
@@ -2409,16 +2418,17 @@
 
 
 (rf/reg-event-fx :dicts/update-data
-                 (fn [_ [_ id params]]
-                   {:api/update-dict-data [id params]}))
+                 (fn [_ [_ id params on-success]]
+                   {:api/update-dict-data [id params on-success]}))
 
 
 (rf/reg-fx :api/update-dict-data
-           (fn [[id params]]
+           (fn [[id params on-success]]
              (api/update-dict-data id params
                                    (fn [result]
                                      (when (= 200 (:code result))
                                        (antd/success! "更新成功")
+                                       (when on-success (on-success))
                                        (rf/dispatch [:dicts/fetch-data {:dict_type (:dict_type params)}]))
                                      (when (not= 200 (:code result))
                                        (antd/error! (:msg result))))
@@ -2511,6 +2521,9 @@
 
 
 (rf/reg-event-fx :notices/submit
+                 ;; The modal must NOT be closed here: if the request fails after
+                 ;; closing, the content the user just typed is lost together with
+                 ;; the modal. Closing happens in the create/update success fx.
                  (fn [{:keys [db]} [_ values]]
                    (let [editing (get-in db [:notices :editing])]
                      (if editing
@@ -2524,6 +2537,7 @@
                                 (fn [result]
                                   (when (= 200 (:code result))
                                     (antd/success! "创建成功")
+                                    (rf/dispatch [:notices/close-modal])
                                     (rf/dispatch [:notices/fetch {}])))
                                 (fn [_] (antd/error! "网络错误")))))
 
@@ -2534,6 +2548,7 @@
                                 (fn [result]
                                   (when (= 200 (:code result))
                                     (antd/success! "更新成功")
+                                    (rf/dispatch [:notices/close-modal])
                                     (rf/dispatch [:notices/fetch {}])))
                                 (fn [_] (antd/error! "网络错误")))))
 
@@ -2700,11 +2715,12 @@
 
 
 (rf/reg-event-fx :users/submit-reset-password
+                 ;; Close the modal only after success: on failure the input is
+                 ;; kept so the user can retry.
                  (fn [{:keys [db]} [_ values]]
                    (let [user-id (get-in db [:users :reset-pwd-username])
                          new-pwd (:password values "123456")]
-                     {:db (assoc-in db [:users :reset-pwd-visible?] false)
-                      :api/reset-user-password [user-id new-pwd]})))
+                     {:api/reset-user-password [user-id new-pwd]})))
 
 
 (rf/reg-event-db :users/view-detail
@@ -2818,7 +2834,8 @@
              (api/reset-user-password user-id new-pwd
                                       (fn [result]
                                         (when (= 200 (:code result))
-                                          (antd/success! "密码重置成功")))
+                                          (antd/success! "密码重置成功")
+                                          (rf/dispatch [:users/close-reset-password])))
                                       (fn [_] (antd/error! "网络错误")))))
 
 

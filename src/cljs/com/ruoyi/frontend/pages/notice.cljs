@@ -7,6 +7,7 @@
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.page-search :as page-search]
     [com.ruoyi.frontend.components.page-toolbar :as page-toolbar]
+    [com.ruoyi.frontend.hooks :as ui-hooks]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -37,9 +38,11 @@
                          [antd/button {:type "link" :size "small"
                                        :on-click #(rf/dispatch [:notices/edit (js->clj record :keywordize-keys true)])}
                           "编辑"]
-                         [antd/button {:type "link" :danger true :size "small"
-                                       :on-click #(rf/dispatch [:notices/delete (.-notice_id ^js record)])}
-                          "删除"]]))}])
+                         [antd/popconfirm {:title "确认删除该通知公告？"
+                                           :okText "确认" :cancelText "取消"
+                                           :on-confirm #(rf/dispatch [:notices/delete (.-notice_id ^js record)])}
+                          [antd/button {:type "link" :danger true :size "small"}
+                           "删除"]]]))}])
 
 
 (defn- notice-modal
@@ -88,21 +91,20 @@
         total @(rf/subscribe [:notices/total])
         loading? @(rf/subscribe [:notices/loading?])]
     [:div
-     ;; 搜索栏
-     (let [[title set-title!] (hooks/use-state "")]
+     ;; 搜索栏 (文本输入不受控,见 hooks/use-search-input: 中文输入法组字不被打断)
+     (let [[title-props get-title reset-title!] (ui-hooks/use-search-input "")]
        [page-search/page-search {:visible? true}
         [page-search/search-row
          [page-search/search-item
           "公告标题"
-          [antd/input {:placeholder "请输入公告标题"
-                       :style page-search/input-style
-                       :value title
-                       :onChange #(set-title! (-> % .-target .-value))}]]
+          [antd/input (merge {:placeholder "请输入公告标题"
+                              :style page-search/input-style}
+                             title-props)]]
          [page-search/search-actions
           [page-toolbar/search-button {:icon (r/as-element [:> SearchOutlined])
-                                       :on-click #(rf/dispatch [:notices/search {:notice_title title}])}]
+                                       :on-click #(rf/dispatch [:notices/search {:notice_title (get-title)}])}]
           [page-toolbar/reset-button {:icon (r/as-element [:> ReloadOutlined])
-                                      :on-click #(do (set-title! "")
+                                      :on-click #(do (reset-title!)
                                                      (rf/dispatch [:notices/fetch {}]))}]]]])
      [page-toolbar/page-toolbar
       {:left [page-toolbar/toolbar-left
