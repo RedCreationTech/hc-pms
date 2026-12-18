@@ -480,10 +480,46 @@
    [:div.bpm-connector-arrow "▼"]])
 
 
+(def ^:private node-badge-char
+  {"USER_TASK_NODE" "审"
+   "TRANSACTOR_NODE" "办"
+   "COPY_TASK_NODE" "抄"
+   "DELAY_TIMER_NODE" "时"
+   "TRIGGER_NODE" "触"
+   "CHILD_PROCESS_NODE" "子"
+   "CONDITION_BRANCH_NODE" "条"
+   "PARALLEL_BRANCH_NODE" "并"
+   "INCLUSIVE_BRANCH_NODE" "包"
+   "ROUTER_BRANCH_NODE" "路"})
+
+
+(defn- human-capsule-name
+  [name end? read-only?]
+  (if-not read-only?
+    name
+    (case name
+      "start" "发起流程"
+      "end" "审批通过"
+      "rejectEnd" "审批驳回"
+      (if (and end? (str/blank? (str name))) "流程结束" name))))
+
+
+(defn- human-branch-expr
+  [expr read-only?]
+  (if-not read-only?
+    expr
+    (case (str/trim (str expr))
+      "${approved == true}" "审批通过"
+      "${approved == false}" "审批驳回"
+      "${approved}" "审批通过"
+      "${!approved}" "审批驳回"
+      expr)))
+
+
 (defn- render-card
   [node path on-edit on-delete show-text-fn {:keys [read-only? active-ids completed-ids]}]
   (let [color (get node-color (:type node) "#909399")
-        icon (get node-icon (:type node) "bpmn-icon-task")
+        badge (get node-badge-char (:type node) "流")
         hint (get node-type-label (:type node))
         text (:show-text node)
         cls (str "bpm-node-card"
@@ -491,7 +527,10 @@
                  (when (contains? completed-ids (:id node)) " is-completed"))]
     [:div {:class cls :on-click (when-not read-only? #(on-edit path))}
      [:div.bpm-node-title-row
-      [:div.bpm-node-icon {:style {:color color}} [:i {:class (str "iconfont " icon)}]]
+      [:div.bpm-node-icon {:style {:background color :color "#fff" :borderRadius 4
+                                   :width 20 :height 20 :fontSize 11 :fontWeight 700
+                                   :display "inline-flex" :alignItems "center" :justifyContent "center"}}
+       badge]
       [:div.bpm-node-name (:name node)]]
      [:div.bpm-node-content {:on-click (when-not read-only? #(on-edit path))}
       [:div.bpm-node-text (if (seq text) text (or (show-text-fn node) (str "请配置" hint)))]]
@@ -507,7 +546,8 @@
                  (when end? " end")
                  (when (contains? active-ids (:id node)) " is-active")
                  (when (contains? completed-ids (:id node)) " is-completed"))]
-    [:div {:class cls :on-click (when-not read-only? on-edit)} (:name node)]))
+    [:div {:class cls :on-click (when-not read-only? on-edit)}
+     (human-capsule-name (:name node) end? read-only?)]))
 
 
 (defn- render-branch
@@ -528,7 +568,7 @@
            [:div.bpm-branch-label {:on-click (when-not (:read-only? opts) #(on-edit path)) :title "编辑条件"}
             [:span.bpm-branch-label-name (:name cn)]
             (when-let [expr (:expression cn)]
-              [:span.bpm-branch-label-expr expr])]
+              [:span.bpm-branch-label-expr (human-branch-expr expr (:read-only? opts))])]
            (when-let [child (:child-node cn)]
              [:div.bpm-node-column
               (render-node child (conj path :condition-nodes i :child-node) on-edit on-add on-delete add-condition! show-text-fn opts)
@@ -602,7 +642,7 @@
                node-name (r/atom "")
                cfg (r/atom nil)
                add-path (r/atom nil)
-               scale (r/atom 1)
+               scale (r/atom (if read-only? 0.85 1))
                users (r/atom [])
                roles (r/atom [])
                depts (r/atom [])

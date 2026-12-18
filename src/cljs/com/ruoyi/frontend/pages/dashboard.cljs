@@ -5,8 +5,12 @@
                                  FileTextOutlined ScheduleOutlined
                                  DashboardOutlined SettingOutlined
                                  SafetyOutlined DatabaseOutlined
-                                 CloudOutlined]]
+                                 CloudOutlined ProjectOutlined
+                                 AppstoreOutlined SearchOutlined
+                                 BellOutlined]]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.pages.pms.shared :as pms-shared]
+    [com.ruoyi.frontend.pages.pms.todo :as pms-todo]
     [com.ruoyi.frontend.permission :as permission]
     [re-frame.core :as rf]
     [reagent.core :as r]
@@ -98,11 +102,57 @@
 
 ;; ─── 主页面 ──────────────────────────────────────────────────────
 
+(defn- pms-overview-section
+  "PMS 项目优先总览卡片 + 最近项目速览."
+  [pms-data]
+  (let [summary (:summary pms-data)
+        recent (:recent pms-data)]
+    [:div {:style {:marginBottom 16}}
+     [:div {:style {:display "grid" :gridTemplateColumns "repeat(4, 1fr)" :gap 16 :marginBottom 16}}
+      [:div {:style {:cursor "pointer"} :on-click #(rf/dispatch [:navigate :pms-project])}
+       [stat-card {:title "项目总数" :value (format-number (or (:total summary) 0))
+                   :icon ProjectOutlined :color "#1677ff" :desc "授权范围内全部项目"}]]
+      [:div {:style {:cursor "pointer"} :on-click #(rf/dispatch [:navigate :pms-portfolio])}
+       [stat-card {:title "推进中项目" :value (format-number (or (:active summary) 0))
+                   :icon AppstoreOutlined :color "#52c41a" :desc "立项、计划与执行中"}]]
+      [:div {:style {:cursor "pointer"} :on-click #(rf/dispatch [:navigate :pms-portfolio])}
+       [stat-card {:title "已逾期项目" :value (format-number (or (:overdue summary) 0))
+                   :icon BellOutlined :color (if (pos? (or (:overdue summary) 0)) "#f5222d" "#8c8c8c")
+                   :desc "超出计划完成日期"}]]
+      [:div {:style {:cursor "pointer"} :on-click #(rf/dispatch [:navigate :pms-project {:status "draft"}])}
+       [stat-card {:title "待立项草稿" :value (format-number (or (:draft summary) 0))
+                   :icon FileTextOutlined :color "#fa8c16" :desc "待确认立项的项目"}]]]
+     [antd/card {:title "最近项目" :style {:borderRadius 8}
+                 :extra (r/as-element
+                          [antd/space
+                           [antd/button {:type "link" :size "small" :on-click #(rf/dispatch [:navigate :pms-todo])} "项目待办"]
+                           [antd/button {:type "link" :size "small" :on-click #(rf/dispatch [:navigate :pms-project])} "全部项目 →"]])
+                 :styles {:body {:padding (if (seq recent) 0 16)}}}
+      (if (seq recent)
+        [antd/table {:rowKey "project_id" :size "small" :pagination false
+                     :dataSource (clj->js (take 5 recent))
+                     :columns (clj->js
+                                [{:title "项目名称" :dataIndex "name"
+                                  :render (fn [v row]
+                                            (r/as-element [antd/button {:type "link" :size "small" :style {:padding 0 :fontWeight 600}
+                                                                        :on-click #(pms-todo/open-project! (aget row "project_id"))} v]))}
+                                 {:title "项目经理" :dataIndex "manager_name" :width 120}
+                                 {:title "状态" :dataIndex "status" :width 100
+                                  :render (fn [v] (r/as-element [pms-shared/status-tag v]))}
+                                 {:title "计划完成" :dataIndex "end_date" :width 120 :render pms-shared/display-value}])}]
+        [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :color "var(--ant-color-text-tertiary)"}}
+         [:span "暂无项目，可从项目台账创建第一个工业订单项目"]
+         [antd/button {:type "primary" :size "small" :on-click #(rf/dispatch [:navigate :pms-project])} "进入项目台账"]])]]))
+
+
 (defn dashboard-page
   []
   (let [user @(rf/subscribe [:auth/user])
         stats @(rf/subscribe [:dashboard/stats])
         loading? @(rf/subscribe [:dashboard/loading?])
+        can-pms? (or (permission/page-allowed? user :pms-dashboard)
+                     (permission/page-allowed? user :pms-project))
+        pms-res (pms-shared/use-resource (when can-pms? "/dashboard") {} [can-pms?])
         [now set-now!] (hooks/use-state (js/Date.))
         _ (hooks/use-effect
             (fn []
@@ -129,21 +179,31 @@
      [:div {:style {:padding "0 0 24px"}}
       ;; 欢迎区域
       [antd/card {:style {:marginBottom 16 :borderRadius 8 :overflow "hidden"
-                          :background "linear-gradient(135deg, #667eea 0%, #764ba2 100%)"
+                          :background "linear-gradient(135deg, #2b5876 0%, #4e4376 100%)"
                           :border "none"}
-                  :styles {:body {:padding "32px 40px"}}}
-       [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center"}}
+                  :styles {:body {:padding "28px 36px"}}}
+       [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :flexWrap "wrap" :gap 16}}
         [:div
-         [:div {:style {:fontSize 24 :fontWeight 600 :color "#fff" :marginBottom 8}}
+         [:div {:style {:fontSize 24 :fontWeight 600 :color "#fff" :marginBottom 6}}
           (str greeting "，" (or (not-empty (get-in user [:user :nick_name])) (get-in user [:user :user_name]) "欢迎"))]
          [:div {:style {:fontSize 14 :color "rgba(255,255,255,0.85)"}}
-          "欢迎回到红创PMS，今天也是元气满满的一天！"]]
-        [:div {:style {:textAlign "right"}}
-         [:div {:style {:fontSize 14 :color "rgba(255,255,255,0.65)"}} "当前时间"]
-         [:div {:style {:fontSize 28 :fontWeight 600 :color "#fff" :fontFamily "monospace"}}
-          (.toLocaleTimeString now)]]]]
+          "红创PMS 订单项目全生命周期工作台 —— 掌控立项、计划、交付与四算闭环"]]
+        [:div {:style {:display "flex" :alignItems "center" :gap 20}}
+         (when can-pms?
+           [antd/space
+            [antd/button {:type "primary" :on-click #(rf/dispatch [:navigate :pms-project])} "项目台账"]
+            [antd/button {:ghost true :style {:color "#fff" :borderColor "rgba(255,255,255,0.6)"}
+                          :on-click #(rf/dispatch [:navigate :pms-todo])} "项目待办"]])
+         [:div {:style {:textAlign "right"}}
+          [:div {:style {:fontSize 12 :color "rgba(255,255,255,0.65)"}} "当前时间"]
+          [:div {:style {:fontSize 26 :fontWeight 600 :color "#fff" :fontFamily "monospace"}}
+           (.toLocaleTimeString now)]]]]]
 
-      ;; 统计卡片
+      ;; PMS 项目优先总览与最近项目
+      (when (and can-pms? (:data pms-res))
+        [pms-overview-section (:data pms-res)])
+
+      ;; 系统运行统计卡片
       [:div {:style {:display "grid" :gridTemplateColumns "repeat(4, 1fr)" :gap 16 :marginBottom 16}}
        [stat-card {:title "用户总量"
                    :value (format-number (:userCount stats))
@@ -162,21 +222,23 @@
       [:div {:style {:display "grid" :gridTemplateColumns "2fr 1fr" :gap 16}}
        ;; 左侧:快捷入口 + 最近操作
        [:div
-        ;; 快捷入口
+        ;; 快捷入口 (PMS 业务优先)
         [antd/card {:title "快捷操作" :style {:marginBottom 16 :borderRadius 8}
                     :styles {:body {:padding "12px 16px"}}}
          ;; 只显示当前角色有权进入的页面
          (let [links (filter #(permission/page-allowed? user (:route %))
-                             [{:title "用户管理" :icon UserOutlined :color "#1677ff" :route :user}
-                              {:title "角色管理" :icon SafetyOutlined :color "#52c41a" :route :role}
-                              {:title "菜单管理" :icon MenuOutlined :color "#faad14" :route :menu}
-                              {:title "部门管理" :icon TeamOutlined :color "#f5222d" :route :dept}
-                              {:title "字典管理" :icon DatabaseOutlined :color "#722ed1" :route :dict}
-                              {:title "参数设置" :icon SettingOutlined :color "#13c2c2" :route :config}
-                              {:title "系统接口" :icon CloudOutlined :color "#2f54eb" :route :swagger}
-                              {:title "我的待办" :icon ScheduleOutlined :color "#fa8c16" :route :bpm-todo}
+                             [{:title "项目台账" :icon ProjectOutlined :color "#1677ff" :route :pms-project}
+                              {:title "项目驾驶舱" :icon DashboardOutlined :color "#2f54eb" :route :pms-dashboard}
+                              {:title "项目组合看板" :icon AppstoreOutlined :color "#13c2c2" :route :pms-portfolio}
+                              {:title "项目待办" :icon BellOutlined :color "#fa8c16" :route :pms-todo}
+                              {:title "模板与规则" :icon SettingOutlined :color "#722ed1" :route :pms-config}
+                              {:title "全局检索" :icon SearchOutlined :color "#08979c" :route :pms-search}
+                              {:title "办公待办" :icon ScheduleOutlined :color "#eb2f96" :route :bpm-todo}
                               {:title "我的流程" :icon FileTextOutlined :color "#1677ff" :route :bpm-instance}
-                              {:title "项目台账" :icon DatabaseOutlined :color "#c41d7f" :route :pms-project}])]
+                              {:title "用户管理" :icon UserOutlined :color "#52c41a" :route :user}
+                              {:title "角色管理" :icon SafetyOutlined :color "#faad14" :route :role}
+                              {:title "部门管理" :icon TeamOutlined :color "#f5222d" :route :dept}
+                              {:title "参数设置" :icon CloudOutlined :color "#606266" :route :config}])]
            (if (seq links)
              (into [:div {:style {:display "grid" :gridTemplateColumns "repeat(4, 1fr)" :gap 8}}]
                    (map (fn [l] ^{:key (name (:route l))} [quick-link l]) links))

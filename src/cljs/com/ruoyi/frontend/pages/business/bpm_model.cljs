@@ -6,6 +6,7 @@
     [clojure.string :as str]
     [clojure.walk :as walk]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.api :as api]
     [com.ruoyi.frontend.components.bpm-flow-designer :as bpmfd]
     [com.ruoyi.frontend.components.form-render :as fr]
@@ -156,7 +157,7 @@
             :render (fn [v]
                       (r/as-element
                         [:span {:style {:fontSize 12}}
-                         (let [s (str v)] (if (seq s) (subs s 0 (min 19 (count s))) "-"))]))}
+                         (let [s (str v)] (if (seq s) (time-format/fmt-time s) "-"))]))}
        #js {:title "操作" :key "action" :width 230
             :render (fn [_ ^js record]
                       (let [m (js->clj record :keywordize-keys true)]

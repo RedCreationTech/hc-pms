@@ -3,6 +3,7 @@
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.approval :as approval]
     [com.ruoyi.frontend.pages.pms.plan-forms :as forms]
     [com.ruoyi.frontend.pages.pms.plan-views :as views]
@@ -239,7 +240,7 @@
        [antd/button {:type "primary" :on-click #(open! (submit-dialog base model project))} "提交计划审批"])
      [w/record-table (:baselines model)
       [(w/text-column :plan_revision "计划修订") (w/state-column) (w/text-column :submitted_name "提交人")
-       (w/text-column :submitted_at "提交时间") (w/text-column :reviewed_name "审批人") (w/text-column :review_comment "审批意见")]
+       {:title "提交时间" :dataIndex "submitted_at" :width 170 :render #(shared/display-value (time-format/fmt-time %))} (w/text-column :reviewed_name "审批人") (w/text-column :review_comment "审批意见")]
       (fn [baseline]
         [antd/space
          [w/edit-button "查看差异" #(compare! baseline)]
@@ -259,7 +260,7 @@
     [{:title "任务" :dataIndex "task_id" :render #(w/related-label (:tasks model) :task_id :name %)}
      (w/text-column :user_name "反馈人") (w/state-column) (w/text-column :percent_complete "进度%")
      (w/text-column :remaining_days "剩余天数") (w/text-column :actual_start "实际开始") (w/text-column :actual_end "实际完成")
-     (w/text-column :comment "说明") (w/text-column :created_at "时间")] nil]])
+     (w/text-column :comment "说明") {:title "时间" :dataIndex "created_at" :width 170 :render #(shared/display-value (time-format/fmt-time %))}] nil]])
 
 
 (defn- rollup-tab

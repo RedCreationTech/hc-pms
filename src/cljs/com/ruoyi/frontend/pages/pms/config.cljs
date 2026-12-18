@@ -3,6 +3,7 @@
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.approval :as approval]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -34,8 +35,9 @@
   [{:keys [title path fields initial transform description on-close on-saved]}]
   (let [[form] (antd/form-use-form)
         {:keys [busy? error run!]} (shared/use-action on-saved)]
-    [antd/modal {:title title :open true :onCancel on-close :onOk #(.submit form)
+    [antd/modal {:title title :open true :centered true :onCancel on-close :onOk #(.submit form)
                  :okText "保存" :cancelText "返回" :confirmLoading busy? :destroyOnHidden true
+                 :styles {:body {:maxHeight "68vh" :overflowY "auto" :paddingRight 6}}
                  :style {:maxWidth "calc(100vw - 32px)"} :width 720}
      (when description [:p {:style {:color "#718096" :lineHeight 1.8}} description])
      (when error [shared/error-panel error nil])
@@ -76,6 +78,172 @@
   (merge (dissoc data :advanced) (parse-json (:advanced data))))
 
 
+(def ^:private delivery-stage-options
+  [{:value "materials" :label "备料与BOM"}
+   {:value "assembly" :label "装配交检"}
+   {:value "quality" :label "质量试验"}
+   {:value "shipment" :label "发运签收"}])
+
+
+(def ^:private test-type-options
+  [{:value "SIT" :label "SIT"} {:value "FAT" :label "FAT"} {:value "SAT" :label "SAT"}])
+
+
+(def ^:private preset-roles
+  ["项目经理" "机械负责人" "电气负责人" "软件负责人" "质量工程师" "采购接口人" "现场实施"])
+
+
+(defn- template-editor-dialog
+  "可视化项目模板编辑器 (支持阶段权重实时校验、交付要求、团队角色、收尾清单，并保留高级 JSON 切换)."
+  [{:keys [title path initial revise? on-close on-saved]}]
+  (let [[form] (antd/form-use-form)
+        [mode set-mode!] (hooks/use-state "visual")
+        [spec set-spec!] (hooks/use-state
+                           (or (:spec initial)
+                               {:stages [{:code "S1" :name "设计准备" :weight 20}
+                                         {:code "S2" :name "研发设计" :weight 30}
+                                         {:code "S3" :name "装配测试" :weight 30}
+                                         {:code "S4" :name "交付收尾" :weight 20}]
+                                :structure []
+                                :gate_templates []
+                                :team_roles ["项目经理" "机械负责人" "电气负责人"]
+                                :document_categories ["设计文档" "测试报告" "验收记录"]
+                                :delivery {:required_stages ["materials" "assembly" "quality" "shipment"]
+                                           :required_test_types ["SIT" "FAT" "SAT"]}
+                                :closure_items [{:title "交付物清单归档"}]}))
+        [json-text set-json-text!] (hooks/use-state "")
+        [local-err set-local-err!] (hooks/use-state nil)
+        {:keys [busy? error run!]} (shared/use-action on-saved)
+        stages (vec (or (:stages spec) []))
+        weight-sum (reduce + 0 (map #(let [w (:weight %)] (if (number? w) w 0)) stages))
+        switch-mode! (fn [next-mode]
+                       (set-local-err! nil)
+                       (if (= next-mode "json")
+                         (do (set-json-text! (.stringify js/JSON (clj->js spec) nil 2))
+                             (set-mode! "json"))
+                         (try
+                           (let [parsed (parse-json json-text)]
+                             (when (map? parsed) (set-spec! parsed))
+                             (set-mode! "visual"))
+                           (catch :default _
+                             (set-local-err! "JSON 语法有误，请修正后再切换回可视化视图")))))]
+    [antd/modal {:title title :open true :centered true :onCancel on-close :onOk #(.submit form)
+                 :okText "保存" :cancelText "返回" :confirmLoading busy? :destroyOnHidden true
+                 :styles {:body {:maxHeight "70vh" :overflowY "auto" :paddingRight 6}}
+                 :style {:maxWidth "calc(100vw - 32px)"} :width 780}
+     (when (or local-err error) [shared/error-panel (or local-err error) nil])
+     [antd/form {:form form :layout "vertical"
+                 :initialValues (select-keys initial [:code :title :description :project_types])
+                 :disabled busy?
+                 :onFinish (fn [values]
+                             (try
+                               (let [base (js->clj values :keywordize-keys true)
+                                     final-spec (if (= mode "json") (parse-json json-text) spec)
+                                     sum (reduce + 0 (map #(or (:weight %) 0) (:stages final-spec)))]
+                                 (cond
+                                   (empty? (:stages final-spec))
+                                   (set-local-err! "请至少配置 1 个项目阶段")
+                                   (not= 100 sum)
+                                   (set-local-err! (str "阶段权重合计必须等于 100%，当前为 " sum "%"))
+                                   :else
+                                   (do (set-local-err! nil)
+                                       (run! :post path (merge base final-spec) (str title "成功")))))
+                               (catch :default _
+                                 (set-local-err! "高级 JSON 格式解析失败，请检查括号与引号"))))}
+      [:div {:style {:display "grid" :gridTemplateColumns (if revise? "1fr" "1fr 1fr") :gap 12}}
+       (when-not revise?
+         [antd/form-item {:name "code" :label "模板编码" :rules [{:required true :message "请填写模板编码"}]}
+          [antd/input {:placeholder "例如 TPL-CUSTOM-01"}]])
+       [antd/form-item {:name "title" :label "模板名称" :rules [{:required true :message "请填写模板名称"}]}
+        [antd/input {:placeholder "例如 非标自动化单机标准模板"}]]]
+      [:div {:style {:display "grid" :gridTemplateColumns "1fr 1fr" :gap 12}}
+       [antd/form-item {:name "project_types" :label "适用项目类别" :rules [{:required true :message "请选择适用项目类别"}]}
+        [antd/select {:mode "multiple" :placeholder "选择适用类别"
+                      :options (mapv (fn [[v l]] {:value v :label l}) type-labels)}]]
+       [antd/form-item {:name "description" :label "说明"}
+        [antd/input {:placeholder "适用业务场景与覆盖范围"}]]]
+      [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center"
+                     :margin "4px 0 12px" :paddingBottom 8 :borderBottom "1px solid #f0f0f0"}}
+       [:span {:style {:fontWeight 600 :fontSize 14}} "模板结构与规则配置"]
+       [antd/radio-group {:size "small" :optionType "button" :value mode
+                          :onChange #(switch-mode! (.. % -target -value))}
+        [antd/radio {:value "visual"} "可视化配置"]
+        [antd/radio {:value "json"} "高级 JSON"]]]
+      (if (= mode "json")
+        [:div
+         [antd/text-area {:rows 12 :value json-text
+                          :style {:fontFamily "ui-monospace, SFMono-Regular, monospace" :fontSize 12}
+                          :onChange #(set-json-text! (.. % -target -value))}]
+         [:div {:style {:fontSize 12 :color "#718096" :marginTop 6}}
+          "支持字段: stages (权重合计100), structure, gate_templates, team_roles, document_categories, delivery, closure_items"]]
+        [:div {:style {:display "grid" :gap 16}}
+         ;; 1. 阶段与权重
+         [:div {:style {:border "1px solid #e4e8ee" :borderRadius 8 :padding 12}}
+          [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :marginBottom 10}}
+           [:div {:style {:display "flex" :alignItems "center" :gap 8}}
+            [:strong "阶段与权重"]
+            [antd/tag {:color (if (= 100 weight-sum) "green" "red")}
+             (str "权重合计 " weight-sum "%" (when (not= 100 weight-sum) " (需等于100%)"))]]
+           [antd/button {:size "small"
+                         :on-click #(set-spec! (update spec :stages (fnil conj [])
+                                                       {:code (str "S" (inc (count stages)))
+                                                        :name (str "阶段" (inc (count stages)))
+                                                        :weight (max 0 (- 100 weight-sum))}))}
+            "+ 添加阶段"]]
+          [:div {:style {:display "grid" :gap 8}}
+           (for [[idx st] (map-indexed vector stages)]
+             ^{:key (str "st-" idx)}
+             [:div {:style {:display "grid" :gridTemplateColumns "90px 1fr 100px auto" :gap 8 :alignItems "center"}}
+              [antd/input {:size "small" :value (:code st) :placeholder "编码"
+                           :onChange #(set-spec! (assoc-in spec [:stages idx :code] (.. % -target -value)))}]
+              [antd/input {:size "small" :value (:name st) :placeholder "阶段名称"
+                           :onChange #(set-spec! (assoc-in spec [:stages idx :name] (.. % -target -value)))}]
+              [antd/input-number {:size "small" :min 0 :max 100 :value (:weight st) :addonAfter "%"
+                                  :style {:width "100%"}
+                                  :onChange #(set-spec! (assoc-in spec [:stages idx :weight] (or % 0)))}]
+              [antd/button {:size "small" :type "link" :danger true :disabled (<= (count stages) 1)
+                            :on-click #(set-spec! (assoc spec :stages
+                                                         (vec (concat (subvec stages 0 idx)
+                                                                      (subvec stages (inc idx))))))}
+               "删除"]])]]
+         ;; 2. 交付与试验要求
+         [:div {:style {:border "1px solid #e4e8ee" :borderRadius 8 :padding 12 :display "grid" :gap 10}}
+          [:strong "交付与质量试验要求"]
+          [:div {:style {:display "flex" :gap 12 :alignItems "center" :flexWrap "wrap"}}
+           [:span {:style {:fontSize 12 :color "#718096" :width 72}} "必需环节："]
+           [antd/checkbox-group {:options delivery-stage-options
+                                 :value (vec (get-in spec [:delivery :required_stages] []))
+                                 :onChange #(set-spec! (assoc-in spec [:delivery :required_stages] (vec (js->clj %))))}]]
+          [:div {:style {:display "flex" :gap 12 :alignItems "center" :flexWrap "wrap"}}
+           [:span {:style {:fontSize 12 :color "#718096" :width 72}} "必检试验："]
+           [antd/checkbox-group {:options test-type-options
+                                 :value (vec (get-in spec [:delivery :required_test_types] []))
+                                 :onChange #(set-spec! (assoc-in spec [:delivery :required_test_types] (vec (js->clj %))))}]]]
+         ;; 3. 团队角色与收尾清单
+         [:div {:style {:display "grid" :gridTemplateColumns "1fr 1fr" :gap 12}}
+          [:div {:style {:border "1px solid #e4e8ee" :borderRadius 8 :padding 12}}
+           [:div {:style {:fontWeight 600 :marginBottom 8}} "项目团队角色"]
+           [antd/select {:mode "tags" :style {:width "100%"} :placeholder "选择或输入角色后回车"
+                         :value (vec (or (:team_roles spec) []))
+                         :options (mapv #(hash-map :value % :label %) preset-roles)
+                         :onChange #(set-spec! (assoc spec :team_roles (vec (js->clj %))))}]]
+          [:div {:style {:border "1px solid #e4e8ee" :borderRadius 8 :padding 12}}
+           [:div {:style {:fontWeight 600 :marginBottom 8}} "收尾检查清单"]
+           [antd/select {:mode "tags" :style {:width "100%"} :placeholder "输入检查项后回车添加"
+                         :value (mapv :title (or (:closure_items spec) []))
+                         :options (mapv #(hash-map :value % :label %) ["交付物清单归档" "四算决算已批准" "遗留问题移交安排" "客户验收签字归档"])
+                         :onChange #(set-spec! (assoc spec :closure_items
+                                                      (mapv (fn [t] {:title t :required true}) (js->clj %))))}]]]])]]))
+
+
+(defn- template-dialog
+  "项目模板弹窗分发: 新建/修订走可视化编辑器, 导入/发布/退役沿用通用配置弹窗."
+  [props]
+  (if (:template-editor? props)
+    [template-editor-dialog props]
+    [config-dialog props]))
+
+
 (defn- template-detail
   "只读展示模板版本内容."
   [record on-close]
@@ -113,7 +281,7 @@
     (when (seq (:history record))
       [:div [:h4 "版本历史"]
        [:ul {:style {:margin 0 :paddingLeft 20}}
-        (for [h (:history record)] ^{:key (:at h)} [:li (str (:at h) " · " (:action h) " · " (:actor_name h) (when (seq (:reason h)) (str " · " (:reason h))))])]])]])
+        (for [h (:history record)] ^{:key (:at h)} [:li (str (time-format/fmt-time (:at h)) " · " (:action h) " · " (:actor_name h) (when (seq (:reason h)) (str " · " (:reason h))))])]])]])
 
 
 (defn- record-actions
@@ -127,9 +295,9 @@
                                     :fields [{:key :reason :label "发布说明" :type :textarea}]})])
      (when (and editable? (contains? #{"published" "frozen"} (:status row)) (not= kind "period-lock"))
        [w/edit-button "修订" #(open! (if (= kind "project-template")
-                                     {:title "修订模板" :path (str base "/revisions") :fields (vec (rest (template-fields)))
-                                      :initial (assoc (select-keys row [:title :description :project_types]) :advanced (advanced-json row))
-                                      :transform template-transform}
+                                     {:title "修订模板" :path (str base "/revisions") :template-editor? true :revise? true
+                                      :initial (assoc (select-keys row [:title :description :project_types])
+                                                      :spec (select-keys row [:stages :structure :gate_templates :team_roles :document_categories :delivery :closure_items]))}
                                      {:title "修订规则" :path (str base "/revisions")
                                       :initial (select-keys row [:object_type :pattern :enforced :description :version_rule :collection_rule])
                                       :fields [{:key :object_type :label "对象类型" :type :select :required? true
@@ -149,23 +317,26 @@
    [shared/panel "内置模板目录" "随代码发布的工程默认模板 (订单设备/整线/服务, 新产品/专题研发, 部门事务), 导入后可版本化修订与发布"
     nil
     [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fill, minmax(280px, 1fr))" :gap 12}}
-     (for [item (:catalog data)] ^{:key (:code item)}
-          [:div {:style {:border "1px solid #e4e8ee" :borderRadius 8 :padding 14}}
-           [:div {:style {:fontWeight 600}} (:title item)]
-           [:div {:style {:fontSize 12 :color "#718096" :margin "6px 0"}} (:description item)]
-           [antd/space {:wrap true}
-            (for [t (:project_types item)] ^{:key t} [antd/tag {:color "geekblue"} (get type-labels t t)])
-            [antd/tag (str "阶段 " (count (:stages item)))] [antd/tag (str "Gate " (count (:gate_templates item)))]]
-           (when editable?
-             [antd/button {:size "small" :style {:marginTop 8}
-                           :on-click #(open! {:title (str "导入模板 " (:code item)) :path "/config/project-template/import"
-                                              :initial {:code (:code item)} :fields [{:key :code :label "目录编码" :required? true}]})}
-              "导入为草稿"])])]]
-   [shared/panel "项目模板版本" "发布后供项目实例化; 修订产生新版本, 旧版本退役但已实例化项目保留原版本快照"
-    (when editable? [antd/button {:type "primary" :on-click #(open! {:title "新建项目模板" :path "/config/project-template"
-                                                                     :fields (template-fields) :transform template-transform
-                                                                     :initial {:advanced (advanced-json {:stages [{:code "S1" :name "阶段一" :weight 100}] :structure [] :gate_templates [] :team_roles [] :document_categories [] :delivery {:required_stages ["materials" "assembly" "quality" "shipment"] :required_test_types ["SIT" "FAT" "SAT"]} :closure_items []})}})}
-                     "新建项目模板"])
+      (for [item (:catalog data)] ^{:key (:code item)}
+           [:div {:style {:border "1px solid #e4e8ee" :borderRadius 8 :padding 14
+                          :display "flex" :flexDirection "column" :justifyContent "space-between" :gap 10}}
+            [:div
+             [:div {:style {:fontWeight 600}} (:title item)]
+             [:div {:style {:fontSize 12 :color "#718096" :margin "6px 0 8px"}} (:description item)]
+             [antd/space {:wrap true :size 4}
+              (for [t (:project_types item)] ^{:key t} [antd/tag {:color "geekblue" :style {:marginInlineEnd 0}} (get type-labels t t)])
+              [antd/tag {:style {:marginInlineEnd 0}} (str "阶段 " (count (:stages item)))]
+              [antd/tag {:style {:marginInlineEnd 0}} (str "Gate " (count (:gate_templates item)))]]]
+            (when editable?
+              [:div {:style {:display "flex" :justifyContent "flex-end"}}
+               [antd/button {:size "small" :type "default"
+                             :on-click #(open! {:title (str "导入模板 " (:code item)) :path "/config/project-template/import"
+                                                :initial {:code (:code item)} :fields [{:key :code :label "目录编码" :required? true}]})}
+                "导入为草稿"]])])]]
+    [shared/panel "项目模板版本" "发布后供项目实例化; 修订产生新版本, 旧版本退役但已实例化项目保留原版本快照"
+     (when editable? [antd/button {:type "primary" :on-click #(open! {:title "新建项目模板" :path "/config/project-template"
+                                                                      :template-editor? true :revise? false :initial {}})}
+                      "新建项目模板"])
     [w/record-table (:rows data)
      [(w/text-column :code "编码") (w/text-column :revision "版本") (w/text-column :title "模板名称")
       {:title "适用类别" :dataIndex "project_types" :render (fn [v] (r/as-element (into [antd/space {:wrap true}] (map (fn [t] [antd/tag {:color "geekblue"} (get type-labels t t)]) (array-seq (or v #js []))))))}
@@ -780,7 +951,7 @@
    [shared/page-heading "PROJECT MANAGEMENT" "模板与规则"
     "项目/计划/团队/文档/Gate 模板与编码/版本/生命周期规则的版本化配置, 修改不追溯覆盖已实例化项目" nil]
    [antd/tabs {:items [{:key "templates" :label "项目模板"
-                        :children (r/as-element [kind-workspace "project-template" template-section template-detail])}
+                        :children (r/as-element [kind-workspace "project-template" template-section template-detail {:dialog-comp template-dialog}])}
                        {:key "rules" :label "编码与版本规则"
                         :children (r/as-element [kind-workspace "coding-rule" rule-section rule-detail])}
                        {:key "pools" :label "研发费用池"

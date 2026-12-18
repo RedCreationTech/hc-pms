@@ -71,18 +71,67 @@
      [antd/input {:type "date" :aria-label "计划完成日期"}]]]])
 
 
+(defn- template-picker-field
+  "新建项目时可选直接套用已发布模板, 一步生成结构/阶段/关口/收尾清单."
+  [form templates]
+  (let [selected-type (or (antd/form-use-watch "project_type" form) "equipment")
+        matching (filterv #(and (= "published" (:status %))
+                                (some #{selected-type} (:project_types %)))
+                          templates)]
+    (hooks/use-effect
+      (fn []
+        (let [cur (.getFieldValue form "template_id")]
+          (when (and cur (not (some #(= cur (:id %)) matching)))
+            (.setFieldsValue form #js {:template_id nil})))
+        js/undefined)
+      [selected-type (count matching)])
+    [antd/form-item {:name "template_id" :label "套用项目模板 (可选)"
+                     :extra (if (seq matching)
+                              "选择后将在建项同时自动建立主/子/单机结构、阶段容器、Gate 模板与收尾清单。"
+                              "当前项目类别暂无已发布模板，可留空后续在项目概况中套用。")}
+     [antd/select {:allowClear true :disabled (empty? matching)
+                   :placeholder (if (seq matching) "选择已发布项目模板 (可留空)" "暂无适用已发布模板")
+                   :options (mapv #(hash-map :value (:id %)
+                                             :label (str (:title %) " (" (:code %) " v" (:revision %) ")"))
+                                  matching)}]]))
+
+
 (defn- submit-project!
-  "校验日期范围后携带版本提交项目."
-  [project values set-error! run!]
-  (let [data (js->clj values :keywordize-keys true)
+  "校验日期范围后携带版本提交项目; 建项若选定模板则一步完成模板实例化."
+  [project values set-error! set-busy! on-saved]
+  (let [raw (js->clj values :keywordize-keys true)
+        template-id (:template_id raw)
+        data (dissoc raw :template_id)
         start (:start_date data) end (:end_date data)
         id (:project_id project)]
     (if (and (seq start) (seq end) (pos? (compare start end)))
       (set-error! "计划完成日期不能早于计划开始日期")
       (do (set-error! nil)
-          (run! (if id :put :post) (str "/projects" (when id (str "/" id)))
-                (cond-> data id (assoc :version (:version project)))
-                (if id "项目信息已更新" "项目草稿已创建"))))))
+          (set-busy! true)
+          (shared/request!
+            (if id :put :post)
+            (str "/projects" (when id (str "/" id)))
+            (cond-> data id (assoc :version (:version project)))
+            (fn [saved]
+              (if (and (nil? id) (seq template-id))
+                (shared/request!
+                  :post
+                  (str "/projects/" (:project_id saved) "/governance/template-instances")
+                  {:template_id template-id :version (:version saved) :reason "创建项目时同步套用模板"}
+                  (fn [_]
+                    (set-busy! false)
+                    (antd/success! "项目草稿已创建并套用模板")
+                    (on-saved saved))
+                  (fn [err]
+                    (set-busy! false)
+                    (antd/warning! (str "项目已创建，但套用模板失败：" err))
+                    (on-saved saved)))
+                (do (set-busy! false)
+                    (antd/success! (if id "项目信息已更新" "项目草稿已创建"))
+                    (on-saved saved))))
+            (fn [err]
+              (set-busy! false)
+              (set-error! err)))))))
 
 
 (defn project-form
@@ -90,7 +139,9 @@
   [{:keys [project options on-close on-saved]}]
   (let [[form] (antd/form-use-form)
         [validation set-validation!] (hooks/use-state nil)
-        {:keys [busy? error run!]} (shared/use-action on-saved)]
+        [busy? set-busy!] (hooks/use-state false)
+        tpl-res (shared/use-resource (when-not (:project_id project) "/config/project-template") {} [])
+        templates (get-in tpl-res [:data :rows] [])]
     (hooks/use-effect
       (fn []
         (.setFieldsValue form (clj->js (merge {:project_type "equipment"
@@ -103,8 +154,10 @@
                            [antd/button {:type "primary" :loading busy? :on-click #(.submit form)} "保存项目"])}
      [:p {:style {:color "#7b8798" :marginTop 0 :marginBottom 24}}
       "明确项目范围与责任人,保存后可继续建立项目结构和团队."]
-     (when (or validation error) [shared/error-panel (or validation error) nil])
+     (when validation [shared/error-panel validation nil])
      [antd/form {:form form :layout "vertical" :disabled busy?
-                 :onFinish #(submit-project! project % set-validation! run!)}
+                 :onFinish #(submit-project! project % set-validation! set-busy! on-saved)}
       [identity-fields form]
-      [ownership-fields options]]]))
+      [ownership-fields options]
+      (when-not (:project_id project)
+        [template-picker-field form templates])]]))

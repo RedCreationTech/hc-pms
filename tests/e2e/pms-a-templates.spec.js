@@ -74,7 +74,7 @@ test.describe('A 节 模板/编码规则/项目类别/项目网络实例化', ()
 
   // 用例中途失败也必须退役强制规则, 否则共享库残留会让后续建项目全部 400.
   test.afterAll(async ({ browser }) => {
-    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3000' });
     const page = await context.newPage();
     try {
       await login(page);

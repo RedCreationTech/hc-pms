@@ -774,9 +774,12 @@
       [page (get layout-settings :dynamic-title? true)])
     (hooks/use-effect
       (fn []
-        (let [anc (menu-ancestor-keys filtered-menus selected-menu-key)]
-          (when (seq anc)
-            (set-open-keys! (distinct (concat open-keys anc)))))
+        (let [anc (menu-ancestor-keys filtered-menus selected-menu-key)
+              default-pms (when (and (empty? open-keys) (empty? anc)
+                                     (some #(= "pms" (:path %)) filtered-menus))
+                            ["pms"])]
+          (when-let [to-open (seq (concat anc default-pms))]
+            (set-open-keys! (distinct (concat open-keys to-open)))))
         js/undefined)
       [menu-instance-key selected-menu-key])
     (hooks/use-effect

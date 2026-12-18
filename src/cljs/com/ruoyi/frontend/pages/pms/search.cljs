@@ -4,6 +4,7 @@
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.todo :as todo]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -81,7 +82,7 @@
               (w/text-column :category "分类")
               (w/text-column :applicable_stage "适用场景")
               (w/text-column :owner_name "责任人")
-              (w/text-column :created_at "登记时间")]
+              {:title "登记时间" :dataIndex "created_at" :width 170 :render #(shared/display-value (time-format/fmt-time %))}]
              nil]]))]]]))
 
 

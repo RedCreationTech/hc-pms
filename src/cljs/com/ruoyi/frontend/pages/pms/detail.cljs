@@ -4,6 +4,7 @@
     ["@ant-design/icons" :refer [ArrowRightOutlined EditOutlined]]
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.closure :as closure]
     [com.ruoyi.frontend.pages.pms.cancellation :as cancellation]
     [com.ruoyi.frontend.pages.pms.delivery :as delivery]
@@ -128,7 +129,7 @@
         (when (:from_status event) [shared/status-tag (:from_status event)])
         [:span "→"] [shared/status-tag (:to_status event)]])
      [:div {:style {:fontSize 12 :color (:muted colors) :marginTop 8}}
-      (str (or (:actor_name event) "系统") " · " (:created_at event))]]))
+      (str (or (:actor_name event) "系统") " · " (time-format/fmt-time (:created_at event)))]]))
 
 
 (defn- project-events

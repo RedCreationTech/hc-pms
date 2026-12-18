@@ -7,6 +7,7 @@
     ["dayjs" :as dayjs]
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.components.dept-tree-select :refer [dept-tree-select]]
     [com.ruoyi.frontend.hooks :as ui-hooks]
     [com.ruoyi.frontend.permission :as permission]
@@ -254,7 +255,7 @@
                                                                         (.-user_id ^js record)
                                                                         (if checked? "0" "1")]))}]))})
                 (when (get-in columns-config [:create_time :visible?])
-                  {:title "创建时间" :dataIndex "create_time" :key "create_time" :width 210 :align "center"})
+                  {:title "创建时间" :dataIndex "create_time" :key "create_time" :width 210 :align "center" :render (fn [v] (if (seq (str v)) (time-format/fmt-time v) "-"))})
                 {:title "操作" :key "action" :width 210 :align "center" :fixed "right"
                  :render (fn [_ record]
                            (r/as-element
@@ -310,7 +311,7 @@
          [antd/descriptions-item {:label "状态"}
           [antd/tag {:color (if (= (:status user "0") "0") "green" "red")}
            (if (= (:status user "0") "0") "正常" "停用")]]
-         [antd/descriptions-item {:label "创建时间"} (:create_time user "-")]
+         [antd/descriptions-item {:label "创建时间"} (if (seq (str (:create_time user))) (time-format/fmt-time (:create_time user)) "-")]
          [antd/descriptions-item {:label "备注"} (:remark user "-")]]
         ;; 角色信息
         (when (seq (:roles user))
