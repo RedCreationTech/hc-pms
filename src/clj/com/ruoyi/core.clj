@@ -15,6 +15,7 @@
     [com.ruoyi.domain.business.reimburse]
     ;; Domain services
     [com.ruoyi.domain.system]
+    [com.ruoyi.domain.system.api-token]
     [com.ruoyi.domain.system.config]
     [com.ruoyi.domain.system.dept]
     [com.ruoyi.domain.system.dict]
@@ -33,6 +34,7 @@
     [com.ruoyi.web.routes.api]
     [com.ruoyi.web.routes.auth]
     [com.ruoyi.web.routes.business]
+    [com.ruoyi.web.routes.mcp]
     [com.ruoyi.web.routes.system]
     [integrant.core :as ig]
     [kit.edge.db.mysql]

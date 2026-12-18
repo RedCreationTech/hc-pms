@@ -683,6 +683,27 @@
             :on-success on-success :on-error on-error}))
 
 
+(defn list-profile-tokens
+  "获取当前用户的 MCP/API 个人访问令牌列表."
+  [on-success on-error]
+  (request {:method :get :uri "/system/profile/tokens"
+            :on-success on-success :on-error on-error}))
+
+
+(defn create-profile-token
+  "创建 MCP/API 个人访问令牌."
+  [params on-success on-error]
+  (request {:method :post :uri "/system/profile/tokens" :params params
+            :on-success on-success :on-error on-error}))
+
+
+(defn revoke-profile-token
+  "吊销当前用户的指定个人访问令牌."
+  [token-id on-success on-error]
+  (request {:method :delete :uri (str "/system/profile/tokens/" token-id)
+            :on-success on-success :on-error on-error}))
+
+
 (defn upload-file
   "通用文件上传(multipart FormData)."
   [form-data on-success on-error]

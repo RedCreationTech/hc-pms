@@ -8,6 +8,7 @@
     [com.ruoyi.web.routes.business :as business]
     [com.ruoyi.web.routes.captcha :as captcha]
     [com.ruoyi.web.routes.common :as common]
+    [com.ruoyi.web.routes.mcp :as mcp]
     [com.ruoyi.web.routes.pms :as pms]
     [com.ruoyi.web.routes.system :as system]
     [integrant.core :as ig]
@@ -46,7 +47,8 @@
    (common/common-routes opts)
    (captcha/captcha-routes opts)
    (business/business-routes opts)
-   (pms/pms-routes opts)])
+   (pms/pms-routes opts)
+   (mcp/mcp-routes opts)])
 
 
 (derive :reitit.routes/api :reitit/routes)

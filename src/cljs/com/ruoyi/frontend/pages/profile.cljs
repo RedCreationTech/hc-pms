@@ -3,6 +3,7 @@
   (:require
     ["@ant-design/icons" :refer [ApartmentOutlined CalendarOutlined MailOutlined MobileOutlined TeamOutlined UserOutlined]]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.pages.profile-mcp :as profile-mcp]
     [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -185,15 +186,18 @@
 
 (defn- tabs-card
   [data]
-  [antd/card {:title (r/as-element [:span {:style {:fontSize 18 :fontWeight 500}} "基本资料"])
-              :styles {:body {:padding "30px 34px 44px"}}
-              :style (merge card-style {:height 438})}
+  [antd/card {:title (r/as-element [:span {:style {:fontSize 18 :fontWeight 500}} "基本资料与接入配置"])
+              :styles {:body {:padding "24px 30px 36px"}}
+              :style (merge card-style {:minHeight 438})}
    [antd/tabs {:items [{:key "basic"
                         :label "基本资料"
                         :children (r/as-element [basic-form data])}
                        {:key "password"
                         :label "修改密码"
-                        :children (r/as-element [password-form])}]}]])
+                        :children (r/as-element [password-form])}
+                       {:key "mcp"
+                        :label "MCP / API 令牌"
+                        :children (r/as-element [profile-mcp/mcp-token-panel])}]}]])
 
 
 (defn profile-page

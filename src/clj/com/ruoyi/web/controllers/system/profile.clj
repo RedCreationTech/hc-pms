@@ -2,8 +2,11 @@
   "个人中心控制器."
   (:require
     [clojure.string :as str]
+    [com.ruoyi.domain.system.api-token :as api-token]
     [com.ruoyi.domain.system.user :as user-service]
     [com.ruoyi.infra.online :as online]
+    [com.ruoyi.mcp.tools :as mcp-tools]
+    [com.ruoyi.web.middleware.authz :as authz]
     [com.ruoyi.infra.security :as security]
     [com.ruoyi.web.controllers.common :as common]
     [ring.util.response :as response]))
@@ -83,3 +86,43 @@
             (common/fail "旧密码错误")))))
     (catch Exception e
       (common/fail (.getMessage e)))))
+
+
+(defn list-tokens
+  "获取当前用户的个人 API/MCP 令牌列表以及当前权限可见的 MCP 工具数量."
+  [{:keys [user-service]} request]
+  (let [q (:query-fn user-service)
+        uid (get-in request [:identity :user-id])
+        actor (authz/load-actor q uid)
+        rows (api-token/list-tokens q uid)
+        ro-tools (mcp-tools/visible-tools actor "read_only")
+        rw-tools (mcp-tools/visible-tools actor "read_write")]
+    (common/ok {:rows             rows
+                :mcp_endpoint     "/api/mcp"
+                :read_only_tools  (mapv #(select-keys % [:name :description]) ro-tools)
+                :read_write_tools (mapv #(select-keys % [:name :description]) rw-tools)})))
+
+
+(defn create-token
+  "创建个人 API/MCP 访问令牌, 明文 token 仅返回一次."
+  [{:keys [user-service]} request]
+  (try
+    (let [q (:query-fn user-service)
+          uid (get-in request [:identity :user-id])
+          created (api-token/create-token! q uid (:body-params request))]
+      (common/ok 200 "令牌创建成功，请立即复制保存（此后不再显示明文）" created))
+    (catch clojure.lang.ExceptionInfo e
+      (common/fail (or (:status (ex-data e)) 400) (.getMessage e)))
+    (catch Exception e
+      (common/fail (.getMessage e)))))
+
+
+(defn revoke-token
+  "吊销当前用户的指定个人访问令牌."
+  [{:keys [user-service]} request]
+  (let [q (:query-fn user-service)
+        uid (get-in request [:identity :user-id])
+        token-id (get-in request [:path-params :token-id])]
+    (if (api-token/revoke-token! q uid token-id)
+      (common/ok "令牌已吊销")
+      (common/fail 404 "令牌不存在或已吊销"))))

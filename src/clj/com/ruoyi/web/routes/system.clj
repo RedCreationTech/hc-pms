@@ -243,7 +243,15 @@
     ["/password" {:put {:perms :login :summary "修改密码" :description "修改当前用户登录密码"
                         :handler (partial profile/change-password {:user-service user-service})}}]
     ["/avatar"   {:post {:perms :login :summary "上传头像" :description "上传用户头像文件"
-                         :handler (partial profile/upload-avatar {:user-service user-service})}}]]
+                         :handler (partial profile/upload-avatar {:user-service user-service})}}]
+    ["/tokens"
+     ["" {:get  {:perms :login :summary "个人 MCP/API 令牌列表"
+                 :handler (partial profile/list-tokens {:user-service user-service})}
+          :post {:perms :login :summary "创建个人 MCP/API 令牌"
+                 :handler (partial profile/create-token {:user-service user-service})}}]
+     ["/:token-id" {:delete {:perms :login :summary "吊销个人 MCP/API 令牌"
+                             :parameters {:path [:map [:token-id :string]]}
+                             :handler (partial profile/revoke-token {:user-service user-service})}}]]]
 
    ["/job"
     ["" {:get  {:perms "monitor:job:list" :summary "定时任务列表" :parameters {:query PagingQuery}

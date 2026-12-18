@@ -551,3 +551,31 @@ SELECT dept_id, parent_id, dept_name FROM sys_dept WHERE status = '0' AND del_fl
 -- :name post-options :? :*
 -- :doc 选岗位组件: 有效岗位
 SELECT post_id, post_code, post_name FROM sys_post WHERE status = '0' ORDER BY post_sort, post_id
+
+
+-- :name insert-api-token! :! :n
+-- :doc 创建个人 API/MCP 访问令牌（仅存 SHA-256 哈希）
+INSERT INTO sys_api_token (token_id, user_id, name, token_prefix, token_hash, scope_mode, expires_at, created_at)
+VALUES (:token_id, :user_id, :name, :token_prefix, :token_hash, :scope_mode, :expires_at, :created_at)
+
+-- :name select-api-tokens-by-user :? :*
+-- :doc 查询当前用户的 API/MCP 令牌列表（不返回哈希）
+SELECT token_id, user_id, name, token_prefix, scope_mode, expires_at, last_used_at, revoked_at, created_at
+FROM sys_api_token
+WHERE user_id = :user_id
+ORDER BY created_at DESC
+
+-- :name select-api-token-by-hash :? :1
+-- :doc 按 SHA-256 哈希查询 API/MCP 令牌
+SELECT token_id, user_id, name, token_prefix, scope_mode, expires_at, last_used_at, revoked_at, created_at
+FROM sys_api_token
+WHERE token_hash = :token_hash
+
+-- :name touch-api-token-used! :! :n
+-- :doc 更新令牌最近使用时间
+UPDATE sys_api_token SET last_used_at = :last_used_at WHERE token_id = :token_id
+
+-- :name revoke-api-token! :! :n
+-- :doc 吊销当前用户拥有的令牌
+UPDATE sys_api_token SET revoked_at = :revoked_at
+WHERE token_id = :token_id AND user_id = :user_id AND revoked_at IS NULL

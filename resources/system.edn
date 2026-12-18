@@ -73,6 +73,10 @@
  {:query-fn #ig/ref :db.sql/query-fn
   :db       #ig/ref :db.sql/connection}
 
+ :app.system/api-token-service
+ {:query-fn #ig/ref :db.sql/query-fn
+  :db       #ig/ref :db.sql/connection}
+
  :app.system/job-scheduler
  {:scheduler  #ig/ref :cronut/scheduler
   :query-fn   #ig/ref :db.sql/query-fn
@@ -138,6 +142,7 @@
   :config-service       #ig/ref :app.system/config-service
   :log-service          #ig/ref :app.system/log-service
   :online-service       #ig/ref :app.system/online-service
+  :api-token-service    #ig/ref :app.system/api-token-service
   :bpm-service          #ig/ref :app.business/bpm-service
   :hrm-service          #ig/ref :app.business/hrm-service
   :oa-service           #ig/ref :app.business/oa-service
