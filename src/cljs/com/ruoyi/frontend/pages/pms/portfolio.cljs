@@ -3,6 +3,7 @@
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.todo :as todo]
     [reagent.core :as r]))
@@ -87,12 +88,12 @@
        :else
        (let [data (:data resource) summary (:summary data)]
          [:div {:style {:display "grid" :gap 20}}
-          [:div {:style {:display "flex" :gap 12 :flexWrap "wrap"}}
+          [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(150px, 1fr))" :gap 12}}
            [metric "项目总数" (:total summary) nil] [metric "进行中" (:active summary) "#1d4ed8"]
            [metric "已逾期" (:overdue summary) (when (pos? (:overdue summary 0)) "#cf1322")]
            [metric "阻断问题" (:blocker_issues summary) (when (pos? (:blocker_issues summary 0)) "#cf1322")]
            [metric "待确认升级" (:escalations summary) "#722ed1"] [metric "平均进度" (str (:average_percent summary) "%") nil]]
-          [shared/panel "多项目渗透跟踪" (str "数据时点 " (:generated_at data) " · 展开行查看结构节点进度") nil
+          [shared/panel "多项目渗透跟踪" (str "数据时点 " (time-format/fmt-time (:generated_at data)) " · 展开行查看结构节点进度") nil
            [antd/table {:rowKey "project_id" :size "small" :pagination false :scroll {:x 1800}
                         :dataSource (clj->js (:projects data)) :columns (clj->js (columns))
                         :expandable {:expandedRowRender (fn [row] (r/as-element [node-table (js->clj (aget row "nodes") :keywordize-keys true)]))

@@ -7,7 +7,9 @@
 
 
 (def labels
-  {"draft" "草稿" "submitted" "待审批" "approved" "已批准" "rejected" "已驳回"
+  {"draft" "草稿" "initiated" "已立项" "planning" "计划中" "execution" "执行中" "paused" "已暂停" "closing" "收尾中" "cancelled" "已取消"
+   "published" "已发布" "retired" "已退役"
+   "submitted" "待审批" "approved" "已批准" "rejected" "已驳回"
    "in_review" "待评审" "completed" "已完成" "materialized" "已转问题" "mitigated" "已缓解"
    "todo" "未开始" "converted" "已转任务" "ready" "待提交" "open" "待处理" "in_progress" "处理中" "blocked" "受阻" "done" "已完成"
    "closed" "已关闭" "resolved" "待验证" "waived" "已豁免" "active" "有效" "discarded" "已作废"
@@ -18,9 +20,11 @@
 (defn badge
   "统一呈现业务记录状态."
   [status]
-  [antd/tag {:color (cond (contains? #{"approved" "done" "closed" "active"} status) "green"
-                          (contains? #{"rejected" "blocked" "blocker" "discarded"} status) "red"
-                          (contains? #{"submitted" "in_progress" "resolved"} status) "blue"
+  [antd/tag {:color (cond (contains? #{"approved" "done" "closed" "active" "published"} status) "green"
+                          (contains? #{"rejected" "blocked" "blocker" "discarded" "cancelled"} status) "red"
+                          (contains? #{"submitted" "in_progress" "resolved" "initiated" "execution"} status) "blue"
+                          (contains? #{"planning" "closing"} status) "cyan"
+                          (contains? #{"paused"} status) "orange"
                           :else "default")}
    (get labels status (shared/display-value status))])
 
@@ -46,17 +50,25 @@
 (defn form-field
   "使用类型明确的业务输入组件."
   [{:keys [key label type options required? hint min max]}]
-  [antd/form-item {:name (name key) :label label :extra hint
-                   :rules (when required? [{:required true :message (str "请填写" label)}])}
-   (case type
-     :textarea [antd/text-area {:rows 3 :maxLength (or max 4000) :placeholder (str "填写" label)}]
-     :select [antd/select {:options options :showSearch true :optionFilterProp "label"
-                           :allowClear (not required?) :placeholder (str "选择" label)}]
-     :multi [antd/select {:mode "multiple" :options options :optionFilterProp "label"
-                          :placeholder (str "选择" label)}]
-     :number [antd/input-number {:min (or min 0) :max max :style {:width "100%"}}]
-     :date [antd/input {:type "date"}]
-     [antd/input {:maxLength (or max 200) :placeholder (str "填写" label)}])])
+  (let [reviewer-hint (when (and (= :select type)
+                                 (contains? #{:reviewer_id :approver_id} key)
+                                 (<= (count options) 1))
+                        "独立审批人须从项目团队中选择且不能为本人；如列表仅有自己，请先在「项目概况 → 维护成员」添加审核同事。")
+        full-hint (cond
+                    (and hint reviewer-hint) (str hint " " reviewer-hint)
+                    reviewer-hint reviewer-hint
+                    :else hint)]
+    [antd/form-item {:name (name key) :label label :extra full-hint
+                     :rules (when required? [{:required true :message (str "请填写" label)}])}
+     (case type
+       :textarea [antd/text-area {:rows 3 :maxLength (or max 4000) :placeholder (str "填写" label)}]
+       :select [antd/select {:options options :showSearch true :optionFilterProp "label"
+                             :allowClear (not required?) :placeholder (str "选择" label)}]
+       :multi [antd/select {:mode "multiple" :options options :optionFilterProp "label"
+                            :placeholder (str "选择" label)}]
+       :number [antd/input-number {:min (or min 0) :max max :style {:width "100%"}}]
+       :date [antd/input {:type "date"}]
+       [antd/input {:maxLength (or max 200) :placeholder (str "填写" label)}])]) )
 
 
 (defn mutation-dialog
@@ -65,8 +77,9 @@
     :or {method :post}}]
   (let [[form] (antd/form-use-form)
         {:keys [busy? error run!]} (shared/use-action on-saved)]
-    [antd/modal {:title title :open true :onCancel on-close :onOk #(.submit form)
+    [antd/modal {:title title :open true :centered true :onCancel on-close :onOk #(.submit form)
                  :okText "保存" :cancelText "返回" :confirmLoading busy? :destroyOnHidden true
+                 :styles {:body {:maxHeight "65vh" :overflowY "auto" :paddingRight 6}}
                  :style {:maxWidth "calc(100vw - 32px)"} :width 640}
      (when description [:p {:style {:color "#718096" :lineHeight 1.8}} description])
      (when error [shared/error-panel error nil])
@@ -79,25 +92,27 @@
 
 
 (defn record-table
-  "显示服务端记录,窄屏支持横向滚动."
+  "显示服务端记录,按列宽动态计算横向滚动宽度,避免宽表列头挤压."
   [rows columns actions]
-  [antd/table {:rowKey (fn [^js row index]
-                         (or (.-id row) (.-baseline_id row) (.-dependency_id row)
-                             (.-allocation_id row) (.-feedback_id row)
-                             (when (.-date row) (str (.-resource_id row) ":" (.-date row)))
-                             (.-task_id row) (.-resource_id row) (str "row-" index)))
-               :size "small" :dataSource (clj->js (or rows [])) :pagination false :scroll {:x 720}
-               :locale {:emptyText "暂无记录"}
-               :columns (clj->js
-                          (cond-> (vec columns)
-                            actions (conj {:title "操作" :key "actions" :width 200
-                                           :render (fn [_ row] (r/as-element (actions (js->clj row :keywordize-keys true))))})))}])
+  (let [final-cols (cond-> (vec columns)
+                     actions (conj {:title "操作" :key "actions" :width 190 :fixed "right"
+                                    :render (fn [_ row] (r/as-element (actions (js->clj row :keywordize-keys true))))}))
+        scroll-x (max 720 (reduce (fn [acc col] (+ acc (or (:width col) 140))) 0 final-cols))]
+    [antd/table {:rowKey (fn [^js row index]
+                           (or (.-id row) (.-baseline_id row) (.-dependency_id row)
+                               (.-allocation_id row) (.-feedback_id row)
+                               (when (.-date row) (str (.-resource_id row) ":" (.-date row)))
+                               (.-task_id row) (.-resource_id row) (str "row-" index)))
+                 :size "small" :dataSource (clj->js (or rows [])) :pagination false :scroll {:x scroll-x}
+                 :locale {:emptyText "暂无记录"}
+                 :columns (clj->js final-cols)}]))
 
 
 (defn text-column
-  "普通业务字段列."
-  [key title]
-  {:title title :dataIndex (name key) :ellipsis true :render shared/display-value})
+  "普通业务字段列,默认赋予最小列宽避免排序图标挤压文案."
+  ([key title] (text-column key title 140))
+  ([key title width]
+   {:title title :dataIndex (name key) :width width :ellipsis true :render shared/display-value}))
 
 
 (defn state-column

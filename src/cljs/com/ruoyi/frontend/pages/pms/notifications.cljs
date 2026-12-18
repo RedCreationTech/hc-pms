@@ -99,7 +99,7 @@
                                   (fn [msg] (set-busy! false) (set-error! msg))))]
     [:div {:style {:padding 24}}
      [shared/page-heading "PROJECT MANAGEMENT" "我的通知"
-      "按项目授权投递到本人的本地通知: 逾期与即将到期事项, 待我确认与升级待处理; 只投本地, 撤权后立即不再返回" nil]
+      "按项目授权投递到本人的本地通知: 逾期与即将到期事项, 待我确认与升级待处理" [antd/button {:on-click refresh!} "刷新"]]
      (when error
        [antd/alert {:type "error" :show-icon true :message error :style {:marginBottom 16}}])
      [w/resource-view resource

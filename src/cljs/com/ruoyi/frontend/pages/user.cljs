@@ -255,7 +255,7 @@
                                                                         (if checked? "0" "1")]))}]))})
                 (when (get-in columns-config [:create_time :visible?])
                   {:title "创建时间" :dataIndex "create_time" :key "create_time" :width 210 :align "center"})
-                {:title "操作" :key "action" :width 220 :align "center"
+                {:title "操作" :key "action" :width 210 :align "center" :fixed "right"
                  :render (fn [_ record]
                            (r/as-element
                              (when (not= "admin" (.-user_name ^js record))

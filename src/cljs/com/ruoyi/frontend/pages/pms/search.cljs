@@ -115,11 +115,11 @@
                  [shared/panel (str "检索结果 " (:count data) (when (:truncated data) " (仅显示前200条)"))
                   (if (:confidential_visible data) "当前账号可见机密文档" "当前账号无机密文档权限, 机密文档已过滤") nil
                   [w/record-table (:results data)
-                   [{:title "项目" :dataIndex "project_name" :width 200
-                     :render (fn [v row] (r/as-element [antd/button {:type "link" :style {:padding 0} :on-click #(todo/open-project! (aget row "project_id"))} v]))}
-                    (w/text-column :project_no "项目编号") (w/text-column :label "对象类型") (w/text-column :code "编号")
-                    (w/text-column :title "标题") (w/text-column :revision "版本")
-                    {:title "密级" :dataIndex "classification" :width 90 :render #(if % (get class-labels % %) "—")}
-                    (w/text-column :tab "回链页签") (w/state-column)]
+                   [{:title "项目" :dataIndex "project_name" :width 190
+                     :render (fn [v row] (r/as-element [antd/button {:type "link" :style {:padding 0} :on-click #(todo/open-project! (aget row "project_id") (aget row "tab"))} v]))}
+                    (w/text-column :project_no "项目编号" 125) (w/text-column :label "对象类型" 95) (w/text-column :code "编号" 125)
+                    (w/text-column :title "标题" 170) (w/text-column :revision "版本" 75)
+                    {:title "密级" :dataIndex "classification" :width 80 :render #(if % (get class-labels % %) "—")}
+                    (w/text-column :tab "回链页签" 105) (w/state-column)]
                    nil]])])
       [knowledge-panel]]]))

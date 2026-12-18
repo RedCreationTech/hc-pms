@@ -130,7 +130,7 @@ test.describe('C/F/G 节 追踪偏差, 文档下钻与密级, 追溯升级, 待�
   // 本组直接走 /cost-versions/:id/review 直批, 需要费用版本上没有生效的逐级审批策略.
   // 稳态是 "没有生效的费用版本策略": 收尾只退役, 不重新发布, 否则后续按直批写的 spec 会连锁 409.
   test.beforeAll(async ({ browser }) => {
-    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3000' });
     const page = await context.newPage();
     await login(page);
     const rows = (await api(page, 'GET', '/api/pms/config/approval-policy')).rows;
@@ -140,7 +140,7 @@ test.describe('C/F/G 节 追踪偏差, 文档下钻与密级, 追溯升级, 待�
     await context.close();
   });
   test.afterAll(async ({ browser }) => {
-    const context = await browser.newContext({ baseURL: 'http://localhost:3000' });
+    const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3000' });
     const page = await context.newPage();
     try {
       await login(page);

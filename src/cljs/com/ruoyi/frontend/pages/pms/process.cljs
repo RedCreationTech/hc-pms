@@ -20,9 +20,12 @@
 
 
 (defn- card
-  [title subtitle body]
+  [title subtitle body & [on-jump]]
   [:div {:style {:border "1px solid #e4e8ee" :borderRadius 10 :padding 18 :background "#fff"}}
-   [:div {:style {:fontWeight 650 :fontSize 15}} title]
+   [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :gap 8}}
+    [:div {:style {:fontWeight 650 :fontSize 15}} title]
+    (when on-jump
+      [antd/button {:type "link" :size "small" :style {:padding 0} :on-click on-jump} "前往处理 →"])]
    [:div {:style {:fontSize 12 :color "#718096" :margin "4px 0 12px"}} subtitle]
    body])
 
@@ -40,20 +43,23 @@
 
 
 (defn- gate-board
-  [gov]
+  [gov on-jump]
   (let [rows (:gate_progress gov)
-        pick (fn [types] (filter #(contains? types (:gate_type %)) rows))]
-    [card "主机/附件汇总与关口进展" "按关口类型汇总实例状态与检查项通过数 (B09/B10 汇总 Gate 可下钻至 Gate评审页签)"
+        pick (fn [types] (sort-by :title (filter #(contains? types (:gate_type %)) rows)))]
+    [card "主机/附件汇总与关口进展" "按关口类型汇总实例状态与检查项通过数"
      (if (empty? rows) [:span {:style {:color "#98a2b3"}} "尚无关口模板"]
          [:div {:style {:display "grid" :gap 8}}
           (for [[label types] [["主机汇总" #{"host-summary"}] ["附件汇总" #{"attachment-summary"}] ["需求确认" #{"requirement-confirm"}]
                                ["齐套/交接" #{"kitting" "assembly-test-handover"}] ["FAT/交底/SAT" #{"fat-confirm" "handover" "sat-confirm"}] ["其它" #{"generic"}]]
                 :let [items (pick types)] :when (seq items)] ^{:key label}
-               [:div {:style {:display "flex" :gap 8 :alignItems "center" :flexWrap "wrap"}}
-                [:span {:style {:width 90 :color "#718096"}} label]
-                (for [g items] ^{:key (:template_id g)}
-                     [antd/tag {:color (cond (:passed g) "green" (= "not_started" (:status g)) "default" (= "rejected" (:status g)) "red" :else "blue")}
-                      (str (:title g) " " (:passed_checks g) "/" (:total_checks g) " · " (get status-labels (:status g) (:status g)))])])])]))
+               [:div {:style {:display "flex" :gap 8 :alignItems "flex-start"}}
+                [:span {:style {:flex "0 0 90px" :color "#718096" :paddingTop 2}} label]
+                [:div {:style {:display "flex" :gap 6 :flexWrap "wrap" :flex 1 :minWidth 0}}
+                 (for [g items] ^{:key (:template_id g)}
+                      [antd/tag {:color (cond (:passed g) "green" (= "not_started" (:status g)) "default" (= "rejected" (:status g)) "red" :else "blue")
+                                 :style {:marginInlineEnd 0}}
+                       (str (:title g) " " (:passed_checks g) "/" (:total_checks g) " · " (get status-labels (:status g) (:status g)))])]])])
+     on-jump]))
 
 
 (defn- material-board
@@ -69,16 +75,17 @@
 
 
 (defn- kitting-board
-  [del]
+  [del on-jump]
   (let [rollup (:kitting_rollup del)]
-    [card "零件齐套" "冻结BOM按主/子/单机卷积, 缺件可在 工程交付/备料与BOM 下钻"
+    [card "零件齐套" "冻结 BOM 按主/子/单机卷积统计齐套与缺件"
      [:div {:style {:display "grid" :gap 8}}
       [antd/progress {:percent (or (:kit_percent rollup) 0) :size "small"}]
       [antd/space {:wrap true}
        [antd/tag (str "冻结BOM " (:bom_count rollup))] [antd/tag (str "齐套行 " (:complete_lines rollup) "/" (:required_lines rollup))]
        [antd/tag {:color (if (pos? (count (:shortages rollup))) "red" "green")} (str "缺件行 " (count (:shortages rollup)))]]
       (for [n (:nodes rollup) :when (not= "main" (:node_type n))] ^{:key (:node_id n)}
-           [:div {:style {:fontSize 12}} (str (:node_code n) " " (:name n) ": " (:kit_percent n) "% (" (:complete_lines n) "/" (:required_lines n) ")")])]]))
+           [:div {:style {:fontSize 12}} (str (:node_code n) " " (:name n) ": " (:kit_percent n) "% (" (:complete_lines n) "/" (:required_lines n) ")")])]
+     on-jump]))
 
 
 (defn- assembly-board
@@ -126,15 +133,16 @@
 
 
 (defn- deliverable-board
-  [gov]
+  [gov on-jump]
   (let [tree (:document_tree gov) coverage (:release_coverage gov)]
-    [card "交付物 / 文档" "按阶段归集最新版本文档与发布覆盖度; 明细在 需求与治理/证据版本 页签下钻"
+    [card "交付物 / 文档" "按阶段归集最新版本文档与发布覆盖度"
      [:div {:style {:display "grid" :gap 8}}
       [antd/space {:wrap true}
        [antd/tag {:color "blue"} (str "覆盖文档 " (:total coverage 0))] [antd/tag {:color "green"} (str "已发布率 " (get coverage :released-pct 0) "%")]
        [antd/tag (str "待审 " (get coverage :in-review 0))] [antd/tag (str "未提交 " (:registered coverage 0))]]
       (for [stage tree] ^{:key (:stage stage)}
-           [:div {:style {:fontSize 12}} (str (:stage stage) ": " (:count stage) " 份 · 节点 " (count (:nodes stage)))])]]))
+           [:div {:style {:fontSize 12}} (str (:stage stage) ": " (:count stage) " 份 · 节点 " (count (:nodes stage)))])]
+     on-jump]))
 
 
 (defn- site-board
@@ -152,19 +160,28 @@
 
 (defn process-workspace
   "专项过程看板页签."
-  [project revision]
+  [project revision & [on-open-tab!]]
   (let [root (str "/projects/" (:project_id project))
         gov (shared/use-resource (str root "/governance") {} [revision])
         del (shared/use-resource (str root "/delivery") {} [revision])
         loading? (some #(and (:loading? %) (nil? (:data %))) [gov del])
-        error (some :error [gov del])]
+        error (some :error [gov del])
+        jump (fn [tab] (when on-open-tab! #(on-open-tab! tab)))]
     (cond
       error [shared/error-panel error (:refresh! gov)]
       loading? [:div {:style {:padding 48 :textAlign "center"}} [antd/spin]]
       :else
-      (let [g (:data gov) d (:data del)]
+      (let [g (:data gov) d (:data del)
+            sync-label (if (= "not_configured" (:external_sync_status d)) "未接入" (or (:external_sync_status d) "未接入"))]
         [:div {:style {:display "grid" :gap 16}}
-         [:p {:style {:margin 0 :fontSize 12 :color "#718096"}} (str "同一事实源: 治理与交付读模型 · 数据时点 " (.toLocaleString (js/Date.)) " · 外部系统状态 " (:external_sync_status d))]
+         [:p {:style {:margin 0 :fontSize 12 :color "#718096"}}
+          (str "数据时点 " (.toLocaleString (js/Date.)) " · 外部系统同步：" sync-label)]
          [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(420px, 1fr))" :gap 16}}
-          [gate-board g] [material-board d] [kitting-board d] [assembly-board d]
-          [test-board d] [issue-board g] [deliverable-board g] [site-board d]]]))))
+          [gate-board g (jump "governance")]
+          [material-board d]
+          [kitting-board d (jump "delivery")]
+          [assembly-board d]
+          [test-board d]
+          [issue-board g]
+          [deliverable-board g (jump "governance")]
+          [site-board d]]]))))

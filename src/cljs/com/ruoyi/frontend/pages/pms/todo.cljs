@@ -11,10 +11,20 @@
     [reagent.hooks :as hooks]))
 
 
+(def tab-label->key
+  {"项目概况" "overview" "计划与执行" "planning" "售前资料交接" "presales"
+   "取消申请" "cancellation" "需求与治理" "governance" "工程交付" "delivery"
+   "过程看板" "process" "实际工时" "time" "项目费用" "finance"
+   "接口运维" "integration" "结项与移交" "closure"})
+
+
 (defn open-project!
-  "跳转到项目中心并打开该项目详情."
-  [project-id]
-  (rf/dispatch [:navigate :pms-project {:id project-id}]))
+  "跳转到项目中心并打开该项目详情, 可选指定目标页签(键或中文名)."
+  ([project-id] (open-project! project-id nil))
+  ([project-id tab]
+   (let [tab-key (get tab-label->key tab tab)]
+     (rf/dispatch [:navigate :pms-project (cond-> {:id project-id}
+                                           (seq tab-key) (assoc :tab tab-key))]))))
 
 
 (defn countdown-tag
@@ -30,7 +40,7 @@
   [rows]
   [w/record-table rows
    [{:title "项目" :dataIndex "project_name" :width 220
-     :render (fn [v row] (r/as-element [antd/button {:type "link" :style {:padding 0} :on-click #(open-project! (aget row "project_id"))} v]))}
+     :render (fn [v row] (r/as-element [antd/button {:type "link" :style {:padding 0} :on-click #(open-project! (aget row "project_id") (aget row "tab"))} v]))}
     (w/text-column :project_no "项目编号") {:title "事项" :dataIndex "label" :width 130 :render shared/display-value}
     (w/text-column :title "内容") (w/text-column :code "编号") (w/text-column :tab "所在页签")
     (w/text-column :due_date "到期日")

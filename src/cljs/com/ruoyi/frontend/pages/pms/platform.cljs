@@ -4,6 +4,7 @@
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
     [reagent.core :as r]
@@ -46,7 +47,7 @@
                                                       (when (:minimum client) (str " (基线 " (:minimum client) ")")))
                                                  "未上报 User-Agent")]]
                                        [:client_supported "客户端兼容" [verdict (:supported client)]]
-                                       [:generated_at "核对时间" [:span (:generated_at data)]]])}]
+                                       [:generated_at "核对时间" [:span (time-format/fmt-time (:generated_at data))]]])}]
      [:div {:style {:marginTop 12 :fontSize 12 :color "#8793a3" :lineHeight 1.8}}
       [:div (str "环境核对 (只读): 授权项目 " (:project_rows env) " 个, 任务 "
                  (:task_rows env) " 条, 费用明细 " (:cost_entry_rows env) " 条.")]]]))

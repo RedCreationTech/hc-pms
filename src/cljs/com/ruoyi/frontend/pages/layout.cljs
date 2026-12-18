@@ -23,6 +23,7 @@
                                  FontSizeOutlined TranslationOutlined]]
     ["antd" :refer [Layout Menu Button Space Badge Avatar Dropdown Divider Popover Segmented]]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.api :as api]
     [com.ruoyi.frontend.components.error-boundary :as error-boundary]
     [com.ruoyi.frontend.components.icon-picker :as icon-picker]
     [com.ruoyi.frontend.components.layout-settings :as layout-settings]
@@ -65,6 +66,7 @@
     [com.ruoyi.frontend.pages.pms.reports :as pms-reports]
     [com.ruoyi.frontend.pages.pms.platform :as pms-platform]
     [com.ruoyi.frontend.pages.pms.notifications :as pms-notifications]
+    [com.ruoyi.frontend.pages.pms.presales :as pms-presales]
     [com.ruoyi.frontend.pages.pms.search :as pms-search]
     [com.ruoyi.frontend.pages.pms.targets :as pms-targets]
     [com.ruoyi.frontend.pages.pms.todo :as pms-todo]
@@ -295,16 +297,6 @@
        [tab-scroll-side-btn :right show-scroll can-right border-color container-ref]
        ;; 操作按钮组
        [:div {:style {:display "flex" :alignItems "center" :marginLeft 0 :height 40 :borderLeft (str "1px solid " border-color)}}
-        [antd/tooltip {:title "向左滚动"}
-         [:> LeftOutlined {:style {:cursor "pointer" :color (if is-dark? "rgba(255,255,255,0.65)" "#909399")
-                                   :fontSize 13 :padding "13px 12px"
-                                   :borderRight (str "1px solid " border-color)}
-                           :on-click #(scroll-tabs container-ref -1)}]]
-        [antd/tooltip {:title "向右滚动"}
-         [:> RightOutlined {:style {:cursor "pointer" :color (if is-dark? "rgba(255,255,255,0.65)" "#909399")
-                                    :fontSize 13 :padding "13px 12px"
-                                    :borderRight (str "1px solid " border-color)}
-                            :on-click #(scroll-tabs container-ref 1)}]]
         [antd/tooltip {:title "刷新当前页"}
          [:> ReloadOutlined {:style {:cursor "pointer" :color (if is-dark? "rgba(255,255,255,0.65)" "#909399")
                                      :fontSize 14 :padding "13px 12px"
@@ -358,7 +350,32 @@
    :pms-targets "pms/targets"
    :pms-reports "pms/reports"
    :pms-platform "pms/platform"
-   :pms-notifications "pms/notifications"})
+   :pms-notifications "pms/notifications"
+   :pms-presales "pms/presales"
+   :bpm-model "office/bpm/model"
+   :bpm-model-edit "office/bpm/model"
+   :bpm-definition "office/bpm/definition"
+   :bpm-instance "office/bpm/instance"
+   :bpm-form "office/bpm/form"
+   :bpm-category "office/bpm/category"
+   :bpm-user-group "office/bpm/user-group"
+   :bpm-listener "office/bpm/listener"
+   :bpm-expression "office/bpm/expression"
+   :bpm-settings "office/bpm/settings"
+   :bpm-instance-manager "office/bpm/instance-manager"
+   :bpm-task-manager "office/bpm/task-manager"
+   :bpm-instance-ops "office/bpm/instance-ops"
+   :bpm-todo "office/bpm/todo"
+   :bpm-start "office/bpm/start"
+   :bpm-done "office/bpm/done"
+   :bpm-copy "office/bpm/copy"
+   :leave "office/oa/leave"
+   :reimburse "office/oa/reimburse"
+   :report "office/report"
+   :oa-calendar "office/oa/calendar"
+   :oa-meeting "office/oa/meeting"
+   :hrm-employee "office/hrm/employee"
+   :crm-customer "office/crm/customer"})
 
 
 (def page-breadcrumbs
@@ -374,6 +391,31 @@
    :pms-reports ["首页" "项目管理" "报表中心"]
    :pms-platform ["首页" "项目管理" "平台能力"]
    :pms-notifications ["首页" "项目管理" "我的通知"]
+   :pms-presales ["首页" "项目管理" "售前资料交接"]
+   :bpm-model ["首页" "办公" "流程管理" "流程模型"]
+   :bpm-model-edit ["首页" "办公" "流程管理" "流程模型设计"]
+   :bpm-definition ["首页" "办公" "流程管理" "流程定义"]
+   :bpm-instance ["首页" "办公" "流程管理" "我的流程"]
+   :bpm-form ["首页" "办公" "流程管理" "流程表单"]
+   :bpm-category ["首页" "办公" "流程管理" "流程分类"]
+   :bpm-user-group ["首页" "办公" "流程管理" "用户分组"]
+   :bpm-listener ["首页" "办公" "流程管理" "流程监听器"]
+   :bpm-expression ["首页" "办公" "流程管理" "流程表达式"]
+   :bpm-settings ["首页" "办公" "流程管理" "流程设置"]
+   :bpm-instance-manager ["首页" "办公" "流程管理" "流程实例管理"]
+   :bpm-task-manager ["首页" "办公" "流程管理" "流程任务管理"]
+   :bpm-instance-ops ["首页" "办公" "流程管理" "流程实例运维"]
+   :bpm-todo ["首页" "办公" "我的待办"]
+   :bpm-start ["首页" "办公" "流程管理" "发起流程"]
+   :bpm-done ["首页" "办公" "我的已办"]
+   :bpm-copy ["首页" "办公" "抄送我的"]
+   :leave ["首页" "办公" "请假申请"]
+   :reimburse ["首页" "办公" "报销申请"]
+   :report ["首页" "办公" "办公报表"]
+   :oa-calendar ["首页" "办公" "日程管理"]
+   :oa-meeting ["首页" "办公" "会议管理"]
+   :hrm-employee ["首页" "办公" "员工管理"]
+   :crm-customer ["首页" "办公" "客户管理"]
    :user ["首页" "系统管理" "用户管理"]
    :role ["首页" "系统管理" "角色管理"]
    :menu ["首页" "系统管理" "菜单管理"]
@@ -690,6 +732,7 @@
         display-name (let [info (:user user)
                            name (or (not-empty (:nick_name info)) (not-empty (:user_name info)))]
                        (if (string? name) name "红创PMS"))
+        [unread-count set-unread-count!] (hooks/use-state 0)
         page @(rf/subscribe [:page])
         layout-settings @(rf/subscribe [:layout/settings])
         sider-width 196
@@ -736,6 +779,17 @@
             (set-open-keys! (distinct (concat open-keys anc)))))
         js/undefined)
       [menu-instance-key selected-menu-key])
+    (hooks/use-effect
+      (fn []
+        (let [active? (volatile! true)]
+          (when (seq user)
+            (api/pms-request :get "/notifications" {}
+                             (fn [resp]
+                               (when (and @active? (= 200 (:code resp)))
+                                 (set-unread-count! (or (get-in resp [:data :summary :unread]) 0))))
+                             (fn [_] nil)))
+          #(vreset! active? false)))
+      [(boolean (seq user)) page])
     [:> Layout {:style {:minHeight "100vh"
                         :background bg-layout
                         :fontFamily "\"Helvetica Neue\", Helvetica, \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", Arial, sans-serif"
@@ -820,12 +874,18 @@
                 crumb]])]])]
        [:div {:style {:display "flex" :alignItems "center" :gap 6}}
         ;; 搜索
-        [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "全局搜索" :icon (r/as-element [:> SearchOutlined])}]
+        [antd/tooltip {:title "全局检索"}
+         [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "全局搜索" :icon (r/as-element [:> SearchOutlined])
+                     :onClick #(do (rf/dispatch [:navigate :pms-search])
+                                   (rf/dispatch [:tabs/add :pms-search "全局检索" "search"]))}]]
         ;; GitHub
         [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "GitHub 仓库" :icon (r/as-element [:> GithubOutlined])
-                    :onClick #(js/window.open "https://github.com/RedCreationTech/rouyi_clojure" "_blank")}]
-        ;; 文档
-        [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "文档" :icon (r/as-element [:> QuestionCircleOutlined])}]
+                    :onClick #(js/window.open "https://github.com/RedCreationTech/hc-pms" "_blank")}]
+        ;; 文档 / 平台能力
+        [antd/tooltip {:title "平台能力与运行状态"}
+         [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "文档" :icon (r/as-element [:> QuestionCircleOutlined])
+                     :onClick #(do (rf/dispatch [:navigate :pms-platform])
+                                   (rf/dispatch [:tabs/add :pms-platform "平台能力" "container"]))}]]
         ;; 全屏
         [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "全屏切换" :icon (r/as-element [:> ExpandOutlined])
                     :onClick #(let [doc js/document.documentElement]
@@ -834,8 +894,11 @@
                                   (.requestFullscreen doc)))}]
         [display-settings-button]
         ;; 通知
-        [:> Badge {:count 3 :size "small"}
-         [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "通知" :icon (r/as-element [:> BellOutlined])}]]
+        [antd/tooltip {:title (if (pos? unread-count) (str "有 " unread-count " 条未读通知") "我的通知")}
+         [:> Badge {:count unread-count :size "small"}
+          [:> Button {:type "text" :style {:fontSize 18 :color text-secondary} :aria-label "通知" :icon (r/as-element [:> BellOutlined])
+                      :onClick #(do (rf/dispatch [:navigate :pms-notifications])
+                                    (rf/dispatch [:tabs/add :pms-notifications "我的通知" "bell"]))}]]]
         ;; 头像 + 下拉菜单
         [:> Dropdown {:menu {:items (clj->js [{:key "profile" :label "个人中心"}
                                               {:key "layout-settings" :label "布局设置"}
@@ -888,6 +951,7 @@
             :pms-reports [pms-reports/reports-page]
             :pms-platform [pms-platform/platform-page]
             :pms-notifications [pms-notifications/notifications-page]
+            :pms-presales [pms-presales/presales-page]
             :user [user/user-page]
             :role [role/role-page]
             :menu [menu/menu-page]
@@ -932,15 +996,7 @@
             :crm-customer [crm/crm-customer-page]
             [:div {:style {:padding 48 :textAlign "center" :color "#999" :fontSize 16}}
              "页面建设中"]))]
-       [:div {:class "app-layout-float"
-              :style {:position "fixed" :right 14 :bottom 54
-                      :width 42 :height 42 :borderRadius "50%"
-                      :background "#e989aa" :color "#fff"
-                      :display "flex" :alignItems "center" :justifyContent "center"
-                      :fontSize 18 :fontWeight 700
-                      :boxShadow "0 4px 12px rgba(233,137,170,0.35)"
-                      :zIndex 20}}
-        "LA"]
+
        (when (get layout-settings :show-footer? true)
          [:div {:class "app-layout-footer"
                 :style {:position "fixed" :left content-left :right 0 :bottom 0

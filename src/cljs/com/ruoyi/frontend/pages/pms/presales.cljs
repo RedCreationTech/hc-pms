@@ -91,27 +91,31 @@
 
 (defn- submit-form
   "提交评审表单: 选择独立审核人并附说明."
-  [on-submit on-close busy?]
-  (let [[form] (antd/form-use-form)]
+  [users on-submit on-close busy?]
+  (let [[form] (antd/form-use-form)
+        user-opts (w/user-options users)]
     [antd/modal {:title "提交交接评审" :open true :onCancel on-close :okText "提交"
                  :cancelText "返回" :confirmLoading busy?
                  :onOk (fn []
-                         (.validateFields form)
-                         (.then (fn [values]
-                                  (on-submit (js->clj values :keywordize-keys true)))
-                                (fn [_] nil)))}
+                         (-> (.validateFields form)
+                             (.then (fn [values]
+                                      (on-submit (js->clj values :keywordize-keys true)))
+                                    (fn [_] nil))))}
      [antd/form {:form form :layout "vertical"}
       [antd/form-item {:name "reviewer_id" :label "独立审核人"
                        :rules [{:required true :message "请选择独立审核人"}]}
-       [antd/input-number {:min 1 :style {:width "100%"}}]]
+       (if (seq user-opts)
+         [antd/select {:options user-opts :showSearch true :optionFilterProp "label"
+                       :placeholder "选择独立审核人"}]
+         [antd/input-number {:min 1 :style {:width "100%"}}])]
       [antd/form-item {:name "reason" :label "说明"}
        [antd/text-area {:rows 3 :maxLength 500}]]]]))
 
 
 (defn- presales-view
   "售前资料交接主界面; project 提供项目标识, 版本随每次写入携带."
-  [resource id]
-  (let [{:keys [data loading? refresh!]} resource
+  [resource id users]
+  (let [{:keys [data refresh!]} resource
         [busy? set-busy!] (hooks/use-state false)
         [error set-error!] (hooks/use-state nil)
         [modal set-modal!] (hooks/use-state nil)
@@ -147,15 +151,51 @@
                         :approve (run! "approve" rid {:reason "资料齐备"})
                         :return (run! "return" rid {:reason "缺资料退回"})))})]]])]
      (when modal
-       [submit-form (fn [{:keys [reviewer_id reason]}]
-                      (run! "submit" modal {:reviewer_id reviewer_id :reason reason})
-                      (set-modal! nil))
+       [submit-form users
+        (fn [{:keys [reviewer_id reason]}]
+          (run! "submit" modal {:reviewer_id reviewer_id :reason reason})
+          (set-modal! nil))
         #(set-modal! nil) busy?])]))
 
 
 (defn presales-workspace
   "项目工作台内的售前资料交接页签; 成功写入后刷新项目统一版本."
-  [project _revision changed!]
+  [project _revision changed! & [options]]
   (let [id (:project_id project)
         resource (shared/use-resource (str "/projects/" id "/presales") {} [(:status project)])]
-    [presales-view (assoc resource :refresh! #(do ((:refresh! resource)) (changed!))) id]))
+    [presales-view (assoc resource :refresh! #(do ((:refresh! resource)) (changed!))) id (:users options)]))
+
+
+(defn- project-presales-body
+  [project users refresh-projects!]
+  (let [id (:project_id project)
+        resource (shared/use-resource (str "/projects/" id "/presales") {} [id (:version project)])]
+    [presales-view (assoc resource :refresh! #(do ((:refresh! resource)) (refresh-projects!))) id users]))
+
+
+(defn presales-page
+  "侧边栏独立入口: 选择授权项目查看并办理售前资料交接."
+  []
+  (let [projects-res (shared/use-resource "/projects" {:page 1 :size 50} [])
+        options-res (shared/use-resource "/options" {} [])
+        rows (get-in projects-res [:data :rows] [])
+        [selected-id set-selected-id!] (hooks/use-state nil)
+        active-project (or (some #(when (= selected-id (:project_id %)) %) rows) (first rows))]
+    [:div {:style {:padding 24}}
+     [shared/page-heading "PROJECT MANAGEMENT" "售前资料交接"
+      "按项目产品线核对售前应交资料清单、缺料退回补交与独立审批"
+      [antd/button {:on-click #((:refresh! projects-res))} "刷新"]]
+     [w/resource-view projects-res
+      (fn [_]
+        (if (empty? rows)
+          [shared/empty-state "当前暂无可管理的项目，请先在项目台账创建项目" nil]
+          [:div {:style {:display "grid" :gap 16}}
+           [shared/panel "选择项目" "切换查看不同项目的售前资料交接状态" nil
+            [antd/select {:value (:project_id active-project)
+                          :showSearch true :optionFilterProp "label"
+                          :style {:width "min(460px, 100%)"}
+                          :options (mapv #(hash-map :value (:project_id %)
+                                                    :label (str (:name %) " (" (:project_no %) ")")) rows)
+                          :onChange set-selected-id!}]]
+           (when active-project
+             [project-presales-body active-project (get-in options-res [:data :users]) (:refresh! projects-res)])]))]]))

@@ -24,8 +24,8 @@
   [shared/panel "WBS 工作分解" "汇总任务组织层级,任务和里程碑参与排程"
    (when editable? [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil))} "新建WBS任务"])
    [w/record-table (:tasks model)
-    [(w/text-column :wbs_code "WBS编号") (w/text-column :name "任务名称")
-     {:title "类型" :dataIndex "task_type" :render #(get w/labels % %)}
+    [(w/text-column :wbs_code "WBS编号" 120) (w/text-column :name "任务名称" 200)
+     {:title "类型" :dataIndex "task_type" :width 95 :render #(get w/labels % %)}
      {:title "范围覆盖" :key "scope" :width 170
       :render (fn [_ row]
                 (r/as-element
@@ -51,8 +51,8 @@
                          [antd/tag {:color "red"} (str "+" fv " 天")])]))))}
      {:title "节点" :dataIndex "node_id" :width 130 :render #(w/related-label (:nodes model) :node_id :node_code %)}
      {:title "阶段" :dataIndex "stage_code" :width 110 :render shared/display-value}
-     (w/text-column :owner_name "责任人") (w/text-column :duration_days "工作日")
-     (w/state-column) (w/text-column :percent_complete "进度%")
+     (w/text-column :owner_name "责任人" 110) (w/text-column :duration_days "工作日" 95)
+     (w/state-column) (w/text-column :percent_complete "进度%" 95)
      {:title "实际开始/完成" :key "actual" :width 190
       :render (fn [_ row] (let [a (aget row "actual_start") b (aget row "actual_end")] (if (or a b) (str (or a "—") " / " (or b "—")) "—")))}
      {:title "来源" :dataIndex "source_type" :width 90 :render #(get {"derived" "模板派生" "template" "模板容器" "meeting_action" "会议行动"} % (or % "手工"))}]
@@ -73,7 +73,7 @@
         uncovered (or (:uncovered-leaves cov) 0)
         pct (or (:coverage-pct cov) 0)
         codes (:uncovered-codes cov)]
-    [shared/panel "范围覆盖性审查" "叶节点为非汇总任务, 被需求 satisfies 追踪指向即视为已覆盖; 只读派生, 不阻断保存与提交"
+    [shared/panel "范围覆盖性审查" "对比非汇总任务与 URS 需求的“设计实现”追踪关系，提示尚未关联需求的工作项"
      [:div {:style {:display "flex" :gap 12 :alignItems "center" :flexWrap "wrap"}}
       [antd/tag {:color "blue"} (str "叶节点 " total)]
       [antd/tag {:color (if (and (pos? total) (zero? uncovered)) "green" "red")} (str "已覆盖 " covered " (" pct "%)")]
@@ -97,7 +97,7 @@
                           (when (:mapped item)
                             (str " → " (str/join "/" (concat (:matched_codes item) (:matched_requirements item))))))])]))]
     [shared/panel "范围排除项与验收准则映射"
-     "取最新已批准章程声明的排除项与验收准则, 逐条比对 WBS 叶节点的编号/名称/描述及覆盖该叶节点的需求正文; 只读派生, 不阻断保存与提交"
+     "核对已批准章程中的范围排除项与验收准则是否已落实到 WBS 任务或需求中"
      (if-not (:available r)
        [antd/tag {:color "default"} "章程未声明范围排除项与验收准则"]
        [:div
@@ -120,7 +120,7 @@
         pct (or (:coverage-pct m) 0)
         rows (filterv (complement :matched) (:tasks m))]
     [shared/panel "任务技能匹配"
-     "任务声明所需技能, 人力资源声明已掌握技能; 按承担该任务的人力在读取时逐条比对, 未排人力视为全部缺失; 只读派生, 不阻断保存与提交"
+     "核对任务所需技能与已分配人力的技能清单，提示缺配岗位"
      (if-not (:available m)
        [antd/tag {:color "default"} "尚无任务声明所需技能"]
        [:div
@@ -147,7 +147,7 @@
         ahead (or (:ahead v) 0)
         added (or (:added v) 0)
         worst (or (:worst-finish-slip v) 0)]
-    [shared/panel "基线进度偏差" "取最新已批准计划基线冻结排程与当前排程逐任务只读比较; 完成日延后计延后, 基线中不存在的任务计新增; 只读派生, 不阻断保存与提交"
+    [shared/panel "基线进度偏差" "对比最新已批准基线与当前排程的计划完工日，自动标记延后、提前与新增任务"
      (if-not (:available v)
        [antd/tag {:color "default"} "尚无已批准计划基线"]
        [:div {:style {:display "flex" :gap 12 :alignItems "center" :flexWrap "wrap"}}
@@ -300,7 +300,8 @@
       (when-let [spi (get-in model [:earned_value :spi])] [antd/tag {:color (if (< spi 0.9) "red" "blue")} (str "SPI " spi)])]
      [antd/tabs {:items
                  [{:key "wbs" :label "WBS与排程" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
-                                                                       [baseline-variance-section context] [scope-coverage-section context] [skill-match-section context] [scope-statement-section context] [task-section context] [dependency-section context] [views/gantt model]])}
+                                                                       [task-section context] [dependency-section context] [views/gantt model]
+                                                                       [baseline-variance-section context] [scope-coverage-section context] [skill-match-section context] [scope-statement-section context]])}
                   {:key "resources" :label "资源与日历" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
                                                                             [resource-section context] [allocation-section context]
                                                                             [calendar-section context] [views/allocation-coverage model] [views/critical-path-staffing model] [views/schedule-sensitivity model] [views/schedule-tightness model] [views/schedule-connectivity model] [views/dependency-type-mix model] [views/duration-granularity model] [views/wbs-hierarchy model] [views/resource-load-leveling model] [views/capacity-utilization model] [views/resource-type-mix model] [views/overloads model]])}

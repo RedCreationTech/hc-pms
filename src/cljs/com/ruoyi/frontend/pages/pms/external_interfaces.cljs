@@ -27,7 +27,7 @@
 
 (defn- columns
   []
-  [{:title "能力" :dataIndex "capability" :width 210
+  [{:title "能力" :dataIndex "capability" :width 210 :fixed "left"
     :render (fn [v row]
               (r/as-element [:div {:style {:fontWeight 600}} v
                              [:div {:style {:fontSize 11 :color "#8793a3" :fontWeight 400}} (aget row "key")]]))}
@@ -40,7 +40,7 @@
    {:title "所需接口字段" :dataIndex "required-fields" :width 300 :render fields-cell}
    {:title "责任方" :dataIndex "owner" :width 180
     :render (fn [v] (r/as-element [:span {:style {:fontSize 12}} v]))}
-   {:title "依赖状态" :dataIndex "status" :width 100
+   {:title "依赖状态" :dataIndex "status" :width 100 :fixed "right"
     :render (fn [v] (r/as-element [antd/tag {:color (get status-colors v "default")} v]))}
    {:title "说明" :dataIndex "notes" :width 320
     :render (fn [v] (r/as-element [:span {:style {:fontSize 12 :color "#5b6675"}} v]))}])

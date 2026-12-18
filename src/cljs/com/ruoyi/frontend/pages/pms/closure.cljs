@@ -165,15 +165,26 @@
                                                      (r/as-element [antd/progress {:percent c :size "small" :style {:width 180}}])))}])}]])]))
 
 
+(def ^:private readiness-tab-map
+  {"planning" "planning"
+   "plan" "planning"
+   "tasks" "planning"
+   "governance" "governance"
+   "quality" "governance"
+   "finance" "finance"
+   "cost" "finance"
+   "delivery" "delivery"})
+
+
 (defn- readiness-panel
-  "H14 收尾归档就绪度分类只读汇总: 把结项缺口按 计划任务/治理与质量/财务决算/交付链/收尾清单 五类分别计数并标注是否已就绪, 给出归档就绪度百分比与下一步提示; 只读派生, 不门控任何写操作 (结项准入与独立关闭审批仍由上方检查与审批决定)."
-  [{:keys [model]}]
+  "H14 收尾归档就绪度分类只读汇总: 把结项缺口按 计划任务/治理与质量/财务决算/交付链/收尾清单 五类分别计数并标注是否已就绪, 支持点击受阻类别直达处理页签."
+  [{:keys [model on-open-tab!]}]
   (let [rd (:readiness model)
         cats (:categories rd)
         state (:approval-state rd)
         state-label ({"none" "未提交" "submitted" "审批中" "approved" "已批准" "rejected" "已驳回"} state state)]
     (when rd
-      [shared/panel "收尾归档就绪度" "按计划任务/治理与质量/财务决算/交付链/收尾清单五类派生缺口计数, 给出归档就绪度与下一步提示; 只读派生, 不门控任何写操作" nil
+      [shared/panel "收尾归档就绪度" "按计划任务、治理与质量、财务决算、交付链、收尾清单五类实时汇总归档就绪度" nil
        [:div {:style {:display "grid" :gap 12}}
         [antd/space {:wrap true}
          [antd/tag {:color (if (:ready rd) "green" "volcano")}
@@ -196,11 +207,27 @@
                                                    (let [n (aget row "blocker-count") m (aget row "more")]
                                                      (r/as-element [:span (str n " 项")
                                                                     (when (pos? m) [:span {:style {:color "#8c8c8c"}} (str " (另有" m "条)")])])))}
-                                        {:title "具体缺口" :key "msg"
+                                        {:title "具体缺口" :key "msg" :align "left"
                                          :render (fn [_ row]
                                                    (let [n (aget row "blocker-count") msgs (aget row "messages")]
                                                      (r/as-element [:span {:style {:color (if (zero? n) "#45846c" "#b76537")}}
-                                                                    (if (zero? n) "无缺口" (.join msgs " / "))])))}])}]]])))
+                                                                    (if (zero? n) "无缺口" (.join msgs " / "))])))}
+                                        {:title "处理入口" :key "jump" :width 110
+                                         :render (fn [_ row]
+                                                   (let [clear (aget row "clear")
+                                                         k (aget row "key")
+                                                         label (aget row "label")
+                                                         target (or (get readiness-tab-map k)
+                                                                    (cond
+                                                                      (= label "计划任务") "planning"
+                                                                      (= label "治理与质量") "governance"
+                                                                      (= label "财务决算") "finance"
+                                                                      (= label "交付链") "delivery"))]
+                                                     (r/as-element
+                                                       (if (and (not clear) target on-open-tab!)
+                                                         [antd/button {:type "link" :size "small" :style {:padding 0}
+                                                                       :on-click #(on-open-tab! target)} "前往处理 →"]
+                                                         [:span {:style {:color "#98a2b3"}} (if clear "—" "当前页签")]))))}])}]]])))
 
 
 (defn- lesson-summary-panel
@@ -295,13 +322,13 @@
 
 (defn closure-workspace
   "基于真实读模型维护结项证据与关闭决策."
-  [project revision options changed!]
+  [project revision options changed! & [on-open-tab!]]
   (let [root (str "/projects/" (:project_id project)) base (str root "/closure")
         resource (shared/use-resource base {} [revision])
         governance (shared/use-resource (str root "/governance") {} [revision])
         [dialog set-dialog!] (hooks/use-state nil)
         context {:root root :base base :model (:data resource) :documents (get-in governance [:data :documents])
-                 :project project :options options :open! set-dialog!
+                 :project project :options options :open! set-dialog! :on-open-tab! on-open-tab!
                  :editable? (and (shared/use-permission "pms:project:edit") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))
                  :reopen? (shared/use-permission "pms:project:reopen")
                  :approve? (shared/use-permission "pms:project:close")}]

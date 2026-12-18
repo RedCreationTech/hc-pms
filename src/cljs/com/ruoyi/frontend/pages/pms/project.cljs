@@ -95,17 +95,19 @@
 
 
 (defn- use-project-url
-  "保存当前项目与筛选,详情地址可分享且刷新不会丢失."
-  [query selected]
+  "保存当前项目、工作台页签与筛选,详情地址可分享且刷新不会丢失."
+  [query selected active-tab]
   (hooks/use-effect
     (fn []
       (let [params (js/URLSearchParams.)]
-        (doseq [[key value] (assoc query :id selected)]
+        (doseq [[key value] (cond-> (assoc query :id selected)
+                              (and selected active-tab (not= "overview" active-tab))
+                              (assoc :tab active-tab))]
           (when (and (some? value) (not= "" value))
             (.set params (name key) (str value))))
         (.replaceState js/history nil "" (str "/pms/project?" (.toString params))))
       js/undefined)
-    [(:page query) (:size query) (:q query) (:status query) selected]))
+    [(:page query) (:size query) (:q query) (:status query) selected active-tab]))
 
 
 (defn- project-workspace
@@ -115,6 +117,7 @@
         params (js/URLSearchParams. (.-search js/location))
         [query set-query!] (hooks/use-state (read-query params))
         [selected set-selected!] (hooks/use-state (.get params "id"))
+        [active-tab set-active-tab!] (hooks/use-state (or (.get params "tab") "overview"))
         [creating? set-creating!] (hooks/use-state false)
         resource (shared/use-resource "/projects" query [(:page query) (:size query) (:q query) (:status query)])
         options (shared/use-resource "/options" {} [])
@@ -122,7 +125,7 @@
         can-dashboard? (shared/use-permission "pms:dashboard:query")
         can-query? (shared/use-permission "pms:project:query")
         create! (when (and can-add? (:data options)) #(set-creating! true))]
-    (use-project-url query selected)
+    (use-project-url query selected active-tab)
     [:main {:style {:padding "26px 28px" :color (:text colors) :maxWidth 1800 :margin "0 auto"}}
      [shared/page-heading "HC / PROJECT MANAGEMENT" "项目中心" "连接客户需求、项目结构与团队,让每一次交付都有清晰起点."
       [antd/space
@@ -139,7 +142,9 @@
                                    (set-creating! false) ((:refresh! resource))
                                    (set-selected! (:project_id project)))}])
      (when (and selected can-query?) [detail/project-detail
-                                      {:id selected :options (:data options) :on-close #(set-selected! nil)
+                                      {:id selected :options (:data options)
+                                       :active-tab active-tab :on-tab-change set-active-tab!
+                                       :on-close #(do (set-selected! nil) (set-active-tab! "overview"))
                                        :on-change (:refresh! resource)}])]))
 
 

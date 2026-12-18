@@ -209,7 +209,7 @@
       [:div {:style {:color "#718096"}} label]
       [:div {:style {:fontSize 24 :fontWeight 650 :margin "10px 0"}} (or (:amount summary) "—")]
       [:div {:style {:fontSize 12 :color "#718096"}}
-       (str (or (:currency summary) "") " / 收入 " (or (:revenue summary) "—") " / 毛利 " (or (:margin summary) "—"))]])])
+       (str (when (seq (:currency summary)) (str (:currency summary) " · ")) "收入 " (or (:revenue summary) "—") " · 毛利 " (or (:margin summary) "—"))]])])
 
 
 (defn- time-section
@@ -533,11 +533,11 @@
   [{:keys [base model options editable? open!] :as context}]
   (let [locked (set (:locked_periods model))]
     [shared/panel "成本版本台账" "概算 / 预算 / 核算 / 决算"
+     (when editable? [antd/button {:type "primary" :on-click #(open! (cost-dialog base options))} "新建成本版本"])
      (when (seq locked)
        [antd/alert {:type "warning" :show-icon true :style #js {:marginBottom 12}
                     :message (str "已封账会计期间: " (str/join " " (sort locked)) " - 该期间的费用版本不可新建或变更, 需先在平台配置解锁")
                     :description "封期后该期间的成本版本提交,增删明细,修订与取消均被拒绝; 已提交版本的独立审批不受影响"}])
-     (when editable? [antd/button {:type "primary" :on-click #(open! (cost-dialog base options))} "新建成本版本"])
      [w/record-table (:cost_versions model)
       [(w/text-column :name "版本名称") {:title "阶段" :dataIndex "kind" :render #(or (:label (some (fn [x] (when (= % (:value x)) x)) kinds)) %)}
        {:title "期间" :dataIndex "period" :render (fn [period] (if (locked period) (r/as-element [:span period " " [antd/tag {:color "red"} "已封账"]]) period))}
@@ -694,13 +694,16 @@
    [summary-cards (:model context)]
    [antd/tabs {:items [{:key "costs" :label "成本与分摊"
                         :children (r/as-element [:div {:style {:display "grid" :gap 20}}
-                                                 [cost-review-section context]
+                                                 [cost-section context]
+                                                 [ledger-section context selected]
+                                                 [four-count-section context]
                                                  [cost-margin-section context]
                                                  [forecast-section context]
-                                                 [change-loss-section context]
                                                  [labor-section context]
-                                                 [four-count-section context]
-                                                 [cost-section context] [ledger-section context selected] [allocation-review-section context] [allocation-history (:model context)]])}
+                                                 [change-loss-section context]
+                                                 [cost-review-section context]
+                                                 [allocation-review-section context]
+                                                 [allocation-history (:model context)]])}
                        {:key "commitments" :label "承诺与预算控制"
                         :children (r/as-element [:div {:style {:display "grid" :gap 20}}
                                                  [commitment-closure-section context]

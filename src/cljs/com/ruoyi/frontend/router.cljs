@@ -20,6 +20,7 @@
         "pms/reports" :pms-reports
         "pms/platform" :pms-platform
         "pms/notifications" :pms-notifications
+        "pms/presales" :pms-presales
         "system/user" :user
         "system/role" :role
         "system/menu" :menu
@@ -92,6 +93,7 @@
    :pms-reports "报表中心"
    :pms-platform "平台能力"
    :pms-notifications "我的通知"
+   :pms-presales "售前资料交接"
    :user "用户管理"
    :role "角色管理"
    :menu "菜单管理"

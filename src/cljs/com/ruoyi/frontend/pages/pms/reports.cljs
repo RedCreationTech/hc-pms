@@ -3,6 +3,8 @@
   (:require
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.api :as api]
+    [com.ruoyi.frontend.components.time-format :as time-format]
+    [re-frame.core :as rf]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
     [reagent.core :as r]
@@ -62,11 +64,16 @@
      (when error [shared/error-panel error nil])
      (when (and data (not (:available data)))
        [shared/empty-state "暂无生效的报表指标"
-        [:span "指标定义需在 模板与规则 - 报表指标 中创建并发布, 草稿与已退役版本不参与求值"]])
+        [:div {:style {:display "grid" :gap 10 :justifyItems "center"}}
+         [:span "指标定义需在 模板与规则 - 报表指标 中创建并发布, 草稿与已退役版本不参与求值"]
+         [antd/button {:type "primary" :size "small"
+                       :on-click #(do (rf/dispatch [:navigate :pms-config])
+                                      (rf/dispatch [:tabs/add :pms-config "模板与规则" "setting"]))}
+          "前往模板与规则配置指标"]]])
      (when data
        [antd/space {:wrap true :size 8}
         [antd/tag (str "生效指标 " (:metric_count data))]
-        [antd/tag (str "生成于 " (:generated_at data))]
+        [antd/tag (str "生成于 " (time-format/fmt-time (:generated_at data)))]
         (when (pos? (:withheld_count data))
           [antd/tag {:color "orange"} (str "因无财务权限隐藏 " (:withheld_count data) " 项费用明细指标")])])
      (when (and data (seq (:rows data)))
@@ -88,6 +95,7 @@
      [shared/panel "报表指标"
       "求值范围与登录用户的项目权限一致; 费用明细类指标另需财务查看权限, 无权限时如实隐藏而不是返回 0"
       [antd/button {:icon (r/as-element [antd/download-icon])
+                    :disabled (not (get-in resource [:data :available]))
                     :on-click #(export-csv! (fn [msg] (antd/error! msg)))}
        "导出CSV"]
       [w/resource-view resource (fn [data] [report-section {:data data}])]]]))

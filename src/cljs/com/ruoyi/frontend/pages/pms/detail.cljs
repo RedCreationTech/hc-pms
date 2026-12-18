@@ -51,19 +51,36 @@
                                     [:start_date "计划开始"] [:end_date "计划完成"]])}])
 
 
+(defn- transition-jump
+  "根据门控错误内容提供一键跳转到对应处理页签的快捷按钮."
+  [error on-jump]
+  (when (and (string? error) on-jump)
+    (let [[tab label] (cond
+                        (or (str/includes? error "基线") (str/includes? error "计划")) ["planning" "前往「计划与执行」处理 →"]
+                        (or (str/includes? error "Gate") (str/includes? error "关口") (str/includes? error "章程")) ["governance" "前往「需求与治理」处理 →"]
+                        (or (str/includes? error "决算") (str/includes? error "费用")) ["finance" "前往「项目费用」处理 →"]
+                        (or (str/includes? error "BOM") (str/includes? error "发运") (str/includes? error "装配") (str/includes? error "试验")) ["delivery" "前往「工程交付」处理 →"]
+                        (str/includes? error "收尾") ["closure" "前往「结项与移交」处理 →"])]
+      (when tab
+        [:div {:style {:marginTop -8 :marginBottom 12}}
+         [antd/button {:type "link" :size "small" :style {:padding 0}
+                       :on-click #(on-jump tab)} label]]))))
+
+
 (defn- transition-dialog
   "每次生命周期变更要求确认,取消还需填写原因."
-  [project target on-close on-saved]
+  [project target on-close on-saved & [on-jump]]
   (let [[form] (antd/form-use-form)
         cancelling? (= target "cancelled")
         reason-required? (contains? #{"cancelled" "paused"} target)
         title (case target "initiated" "确认立项" "planning" "进入计划阶段" "execution" "进入执行阶段"
                     "closing" "进入收尾阶段" "closed" "正式关闭项目" "paused" "暂停项目" "取消项目")
         {:keys [busy? error run!]} (shared/use-action on-saved)]
-    [antd/modal {:title title :open true :onCancel on-close :onOk #(.submit form)
+    [antd/modal {:title title :open true :centered true :onCancel on-close :onOk #(.submit form)
                  :okText title :cancelText "返回" :confirmLoading busy?
                  :okButtonProps {:danger cancelling?} :destroyOnHidden true}
      (when error [shared/error-panel error nil])
+     [transition-jump error on-jump]
      [:p (str "项目: " (:name project))]
      [:p {:style {:color "#7b8798"}}
       (if cancelling? "取消后项目停止推进,变更原因将保留在记录中."
@@ -188,17 +205,19 @@
 
 (defn- workbench-content
   "项目级工作台统一组织计划,治理,费用与结项."
-  [project revision options changed! edit! target! apply-template!]
+  [project revision options changed! edit! target! apply-template! active-tab on-tab-change]
   (let [members (shared/use-resource (str "/projects/" (:project_id project) "/members") {} [revision])
         ids (set (map :user_id (get-in members [:data :rows])))
         member-options (assoc options :users (filterv #(contains? ids (:user_id %)) (:users options)))]
-    [antd/tabs {:defaultActiveKey "overview" :destroyOnHidden false
+    [antd/tabs {:activeKey (or active-tab "overview")
+                :onChange (fn [k] (when on-tab-change (on-tab-change k)))
+                :destroyOnHidden false
                 :items [{:key "overview" :label "项目概况"
                          :children (r/as-element [detail-body project revision options changed! edit! target! apply-template!])}
                         {:key "planning" :label "计划与执行"
                          :children (r/as-element [planning/planning-workspace project revision member-options changed!])}
                         {:key "presales" :label "售前资料交接"
-                         :children (r/as-element [presales/presales-workspace project revision changed!])}
+                         :children (r/as-element [presales/presales-workspace project revision changed! options])}
                         {:key "cancellation" :label "取消申请"
                          :children (r/as-element [cancellation/cancellation-workspace project revision changed!])}
                         {:key "governance" :label "需求与治理"
@@ -206,7 +225,7 @@
                         {:key "delivery" :label "工程交付"
                          :children (r/as-element [delivery/delivery-workspace project revision member-options changed!])}
                         {:key "process" :label "过程看板"
-                         :children (r/as-element [process/process-workspace project revision])}
+                         :children (r/as-element [process/process-workspace project revision on-tab-change])}
                         {:key "time" :label "实际工时"
                          :children (r/as-element [finance/time-workspace project revision member-options changed!])}
                         {:key "finance" :label "项目费用"
@@ -214,32 +233,37 @@
                         {:key "integration" :label "接口运维"
                          :children (r/as-element [integration/integration-workspace project revision member-options changed!])}
                         {:key "closure" :label "结项与移交"
-                         :children (r/as-element [closure/closure-workspace project revision member-options changed!])}]}]))
+                         :children (r/as-element [closure/closure-workspace project revision member-options changed! on-tab-change])}]}]))
 
 
 (defn project-detail
   "项目详情抽屉,集中维护版本与刷新关联数据."
-  [{:keys [id options on-close on-change]}]
+  [{:keys [id options on-close on-change active-tab on-tab-change]}]
   (let [[revision set-revision!] (hooks/use-state 0)
+        [local-tab set-local-tab!] (hooks/use-state (or active-tab "overview"))
         [editing? set-editing!] (hooks/use-state false)
         [target set-target!] (hooks/use-state nil)
         [applying? set-applying!] (hooks/use-state false)
         {:keys [data loading? error refresh!]} (shared/use-resource (str "/projects/" id) {} [revision])
-        changed! (fn [] (set-revision! inc) (on-change))]
+        changed! (fn [] (set-revision! inc) (on-change))
+        current-tab (if on-tab-change (or active-tab "overview") local-tab)
+        change-tab! (or on-tab-change set-local-tab!)]
     [antd/drawer {:title (r/as-element
                            [:div {:style {:display "flex" :gap 12 :alignItems "center"}}
                             [:span (or (:name data) "项目详情")]
                             (when data [shared/status-tag (:status data)])])
-                  :open true :size "min(1440px, 100vw)"
+                  :extra (r/as-element [antd/button {:size "small" :on-click on-close} "返回项目台账"])
+                  :open true :keyboard false :size "min(1440px, 100vw)"
                   :onClose on-close :destroyOnHidden true}
      (cond
        error [shared/error-panel error refresh!]
        (and loading? (nil? data)) [:div {:style {:padding 64 :textAlign "center"}} [antd/spin]]
        :else [w/refresh-boundary loading?
-              [workbench-content data revision options changed! #(set-editing! true) set-target! #(set-applying! true)]])
+              [workbench-content data revision options changed! #(set-editing! true) set-target! #(set-applying! true) current-tab change-tab!]])
      (when applying? [template-dialog data #(set-applying! false) (fn [_] (set-applying! false) (changed!))])
      (when editing? [project-form/project-form
                      {:project data :options options :on-close #(set-editing! false)
                       :on-saved (fn [_] (set-editing! false) (changed!))}])
      (when target [transition-dialog data target #(set-target! nil)
-                   (fn [_] (set-target! nil) (changed!))])]))
+                   (fn [_] (set-target! nil) (changed!))
+                   (fn [tab] (set-target! nil) (change-tab! tab))])]))
