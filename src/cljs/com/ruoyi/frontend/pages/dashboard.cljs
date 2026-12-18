@@ -104,9 +104,8 @@
 
 (defn- pms-overview-section
   "PMS 项目优先总览卡片 + 最近项目速览."
-  [pms-data]
-  (let [summary (:summary pms-data)
-        recent (:recent pms-data)]
+  [summary recent]
+  (let [summary (or (:summary summary) summary)]
     [:div {:style {:marginBottom 16}}
      [:div {:style {:display "grid" :gridTemplateColumns "repeat(4, 1fr)" :gap 16 :marginBottom 16}}
       [:div {:style {:cursor "pointer"} :on-click #(rf/dispatch [:navigate :pms-project])}
@@ -153,6 +152,7 @@
         can-pms? (or (permission/page-allowed? user :pms-dashboard)
                      (permission/page-allowed? user :pms-project))
         pms-res (pms-shared/use-resource (when can-pms? "/dashboard") {} [can-pms?])
+        pms-recent (pms-shared/use-resource (when can-pms? "/projects") {:page 1 :size 5} [can-pms?])
         [now set-now!] (hooks/use-state (js/Date.))
         _ (hooks/use-effect
             (fn []
@@ -201,7 +201,7 @@
 
       ;; PMS 项目优先总览与最近项目
       (when (and can-pms? (:data pms-res))
-        [pms-overview-section (:data pms-res)])
+        [pms-overview-section (:data pms-res) (:rows (:data pms-recent))])
 
       ;; 系统运行统计卡片
       [:div {:style {:display "grid" :gridTemplateColumns "repeat(4, 1fr)" :gap 16 :marginBottom 16}}
