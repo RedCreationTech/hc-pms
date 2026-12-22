@@ -82,7 +82,10 @@ async function run() {
   fs.mkdirSync(rawDir, { recursive: true });
 
   const launchOpts = { headless: true };
-  if (fs.existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')) {
+  const headlessShell = '/Users/a123/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-x64/chrome-headless-shell';
+  if (fs.existsSync(headlessShell)) {
+    launchOpts.executablePath = headlessShell;
+  } else if (fs.existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')) {
     launchOpts.channel = 'chrome';
   }
   const browser = await chromium.launch(launchOpts);
