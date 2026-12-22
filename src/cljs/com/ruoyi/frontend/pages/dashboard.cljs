@@ -149,10 +149,11 @@
   (let [user @(rf/subscribe [:auth/user])
         stats @(rf/subscribe [:dashboard/stats])
         loading? @(rf/subscribe [:dashboard/loading?])
-        can-pms? (or (permission/page-allowed? user :pms-dashboard)
-                     (permission/page-allowed? user :pms-project))
-        pms-res (pms-shared/use-resource (when can-pms? "/dashboard") {} [can-pms?])
-        pms-recent (pms-shared/use-resource (when can-pms? "/projects") {:page 1 :size 5} [can-pms?])
+        can-pms-dash? (permission/page-allowed? user :pms-dashboard)
+        can-pms-list? (permission/page-allowed? user :pms-project)
+        can-pms? (or can-pms-dash? can-pms-list?)
+        pms-res (pms-shared/use-resource (when can-pms-dash? "/dashboard") {} [can-pms-dash?])
+        pms-recent (pms-shared/use-resource (when can-pms-list? "/projects") {:page 1 :size 5} [can-pms-list?])
         [now set-now!] (hooks/use-state (js/Date.))
         _ (hooks/use-effect
             (fn []
@@ -200,7 +201,7 @@
            (.toLocaleTimeString now)]]]]]
 
       ;; PMS 项目优先总览与最近项目
-      (when (and can-pms? (:data pms-res))
+      (when (and can-pms-dash? (:data pms-res))
         [pms-overview-section (:data pms-res) (:rows (:data pms-recent))])
 
       ;; 系统运行统计卡片

@@ -69,7 +69,7 @@
     [antd/select {:style {:width 140} :allowClear true :placeholder "全部状态" :value status
                   :options (clj->js (mapv (fn [[k v]] {:value k :label v}) status-labels))
                   :onChange set-status!}]
-    (when (pos? (get-in data [:summary :failed] 0))
+    (when (pos? (or (get-in data [:delivery :failed]) (get-in data [:summary :failed]) 0))
       [antd/button {:type "primary" :disabled busy? :on-click retry!} "重试失败投递"])]
    [antd/table {:size "small" :pagination false :rowKey "id"
                 :columns (clj->js (columns act! busy?))

@@ -262,6 +262,7 @@
      :rows row-list
      :summary {:total (count row-list)
                :pending (count (filter #(= "pending" (:status %)) row-list))
+               :submitted (count (filter #(= "submitted" (:status %)) row-list))
                :returned (count (filter #(= "returned" (:status %)) row-list))
                :approved (count (filter #(= "approved" (:status %)) row-list))
                :missing_all (vec (sort (distinct (mapcat :rule_missing row-list))))}}))

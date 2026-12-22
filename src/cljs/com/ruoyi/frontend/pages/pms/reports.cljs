@@ -66,10 +66,11 @@
        [shared/empty-state "暂无生效的报表指标"
         [:div {:style {:display "grid" :gap 10 :justifyItems "center"}}
          [:span "指标定义需在 模板与规则 - 报表指标 中创建并发布, 草稿与已退役版本不参与求值"]
-         [antd/button {:type "primary" :size "small"
-                       :on-click #(do (rf/dispatch [:navigate :pms-config])
-                                      (rf/dispatch [:tabs/add :pms-config "模板与规则" "setting"]))}
-          "前往模板与规则配置指标"]]])
+         (when (shared/use-permission "pms:config:edit")
+           [antd/button {:type "primary" :size "small"
+                         :on-click #(do (rf/dispatch [:navigate :pms-config])
+                                        (rf/dispatch [:tabs/add :pms-config "模板与规则" "setting"]))}
+            "前往模板与规则配置指标"])]])
      (when data
        [antd/space {:wrap true :size 8}
         [antd/tag (str "生效指标 " (:metric_count data))]
