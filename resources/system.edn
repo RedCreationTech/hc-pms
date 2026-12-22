@@ -128,6 +128,18 @@
   :file-dir #or [#env PMS_FILE_DIR "data/pms-files"]
   :file-max-mb #long #or [#env PMS_FILE_MAX_MB 50]}
 
+ :app.ai/service
+ {:query-fn #ig/ref :db.sql/query-fn
+  :db #ig/ref :db.sql/connection
+  :pms-service #ig/ref :app.pms/service
+  :bpm-service #ig/ref :app.business/bpm-service
+  :llm-defaults {:base-url #or [#env AI_LLM_BASE_URL ""]
+                 :api-key #or [#env AI_LLM_API_KEY ""]
+                 :model #or [#env AI_LLM_MODEL ""]
+                 :temperature #or [#env AI_LLM_TEMPERATURE "0.2"]
+                 :confirm-write? true
+                 :timeout-ms #long #or [#env AI_LLM_TIMEOUT_MS 60000]}}
+
  :reitit.routes/api
  {:base-path      "/api"
   :env            #ig/ref :system/env
@@ -150,7 +162,8 @@
   :leave-service        #ig/ref :app.business/leave-service
   :reimburse-service    #ig/ref :app.business/reimburse-service
   :mgmt-service         #ig/ref :app.business/bpm-mgmt-service
-  :pms-service          #ig/ref :app.pms/service}
+  :pms-service          #ig/ref :app.pms/service
+  :ai-service           #ig/ref :app.ai/service}
 
  :router/routes
  {:routes #ig/refset :reitit/routes}
@@ -191,7 +204,7 @@
  :db.sql/query-fn
  {:conn      #ig/ref :db.sql/connection
   :options   {}
-  :filenames ["queries.sql" "sql/system.sql" "sql/log.sql" "sql/job.sql" "sql/business.sql" "sql/pms.sql" "sql/pms_planning.sql" "sql/pms_planning_resources.sql" "sql/pms_planning_baselines.sql" "sql/pms_governance.sql" "sql/pms_finance.sql" "sql/pms_closure.sql" "sql/pms_integration.sql" "sql/pms_delivery.sql" "sql/pms_config.sql" "sql/pms_approval.sql"]
+  :filenames ["queries.sql" "sql/system.sql" "sql/log.sql" "sql/job.sql" "sql/business.sql" "sql/pms.sql" "sql/pms_planning.sql" "sql/pms_planning_resources.sql" "sql/pms_planning_baselines.sql" "sql/pms_governance.sql" "sql/pms_finance.sql" "sql/pms_closure.sql" "sql/pms_integration.sql" "sql/pms_delivery.sql" "sql/pms_config.sql" "sql/pms_approval.sql" "sql/ai.sql"]
   :env       #ig/ref :system/env}
 
  :db.sql/migrations

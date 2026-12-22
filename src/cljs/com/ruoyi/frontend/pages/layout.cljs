@@ -28,6 +28,8 @@
     [com.ruoyi.frontend.components.icon-picker :as icon-picker]
     [com.ruoyi.frontend.components.layout-settings :as layout-settings]
     [com.ruoyi.frontend.components.theme-switcher :as theme-switcher]
+    [com.ruoyi.frontend.pages.ai.mcp :as ai-mcp]
+    [com.ruoyi.frontend.pages.ai.workbench :as ai-workbench]
     [com.ruoyi.frontend.pages.business.bpm-admin :as bpm-admin]
     [com.ruoyi.frontend.pages.business.bpm-copy :as bpm-copy]
     [com.ruoyi.frontend.pages.business.bpm-definition :as bpm-definition]
@@ -351,6 +353,8 @@
    :pms-reports "pms/reports"
    :pms-platform "pms/platform"
    :pms-notifications "pms/notifications"
+   :ai-workbench "ai/workbench"
+   :ai-mcp "ai/mcp"
    :pms-presales "pms/presales"
    :bpm-model "office/bpm/model"
    :bpm-model-edit "office/bpm/model"
@@ -391,6 +395,8 @@
    :pms-reports ["首页" "项目管理" "报表中心"]
    :pms-platform ["首页" "项目管理" "平台能力"]
    :pms-notifications ["首页" "项目管理" "我的通知"]
+   :ai-workbench ["首页" "AI 能力" "AI 工作台"]
+   :ai-mcp ["首页" "AI 能力" "MCP 与模型"]
    :pms-presales ["首页" "项目管理" "售前资料交接"]
    :bpm-model ["首页" "办公" "流程管理" "流程模型"]
    :bpm-model-edit ["首页" "办公" "流程管理" "流程模型设计"]
@@ -457,6 +463,8 @@
    :cache "cache"
    :datasource "database"
    :swagger "swagger"
+   :ai-workbench "ThunderboltOutlined"
+   :ai-mcp "LinkOutlined"
    :profile "profile"})
 
 
@@ -954,6 +962,8 @@
             :pms-reports [pms-reports/reports-page]
             :pms-platform [pms-platform/platform-page]
             :pms-notifications [pms-notifications/notifications-page]
+            :ai-workbench [ai-workbench/workbench-page]
+            :ai-mcp [ai-mcp/mcp-page]
             :pms-presales [pms-presales/presales-page]
             :user [user/user-page]
             :role [role/role-page]

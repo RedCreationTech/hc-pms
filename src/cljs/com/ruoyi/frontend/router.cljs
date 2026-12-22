@@ -20,6 +20,8 @@
         "pms/reports" :pms-reports
         "pms/platform" :pms-platform
         "pms/notifications" :pms-notifications
+        "ai/workbench" :ai-workbench
+        "ai/mcp" :ai-mcp
         "pms/presales" :pms-presales
         "system/user" :user
         "system/role" :role
@@ -93,6 +95,8 @@
    :pms-reports "报表中心"
    :pms-platform "平台能力"
    :pms-notifications "我的通知"
+   :ai-workbench "AI 工作台"
+   :ai-mcp "MCP 与模型"
    :pms-presales "售前资料交接"
    :user "用户管理"
    :role "角色管理"

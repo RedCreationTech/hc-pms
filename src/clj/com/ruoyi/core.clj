@@ -6,6 +6,7 @@
     ;; BPM engine
     [com.ruoyi.bpm.engine]
     [com.ruoyi.config :as config]
+    [com.ruoyi.domain.ai.service]
     [com.ruoyi.domain.business.bpm]
     [com.ruoyi.domain.business.bpm-mgmt]
     [com.ruoyi.domain.business.crm]
@@ -31,6 +32,7 @@
     ;; Middleware
     [com.ruoyi.web.middleware.auth]
     ;; Routes
+    [com.ruoyi.web.routes.ai]
     [com.ruoyi.web.routes.api]
     [com.ruoyi.web.routes.auth]
     [com.ruoyi.web.routes.business]

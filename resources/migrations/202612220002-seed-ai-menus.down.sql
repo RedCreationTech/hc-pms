@@ -1,0 +1,3 @@
+DELETE FROM sys_role_menu WHERE menu_id IN (4000, 4001, 4002, 4013, 4014, 4015, 4016);
+--;;
+DELETE FROM sys_menu WHERE menu_id IN (4013, 4014, 4015, 4016, 4001, 4002, 4000);

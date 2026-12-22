@@ -1483,3 +1483,93 @@
   [pid op on-success on-error]
   (request {:method :post :uri (str "/business/bpm/instance/" pid "/" op) :params {:reason "运维"}
             :on-success on-success :on-error on-error}))
+
+;; ─── AI 工作台与 MCP 管理 ─────────────────────────────────────────
+(defn ai-list-sessions
+  [on-success on-error]
+  (request {:method :get :uri "/ai/workbench/sessions" :on-success on-success :on-error on-error}))
+
+
+(defn ai-create-session
+  [params on-success on-error]
+  (request {:method :post :uri "/ai/workbench/sessions" :params params :on-success on-success :on-error on-error}))
+
+
+(defn ai-delete-session
+  [session-id on-success on-error]
+  (request {:method :delete :uri (str "/ai/workbench/sessions/" session-id) :on-success on-success :on-error on-error}))
+
+
+(defn ai-list-messages
+  [session-id on-success on-error]
+  (request {:method :get :uri (str "/ai/workbench/sessions/" session-id "/messages") :on-success on-success :on-error on-error}))
+
+
+(defn ai-send-chat
+  [params on-success on-error]
+  (request {:method :post :uri "/ai/workbench/chat" :params params :on-success on-success :on-error on-error}))
+
+
+(defn ai-confirm-action
+  [message-id on-success on-error]
+  (request {:method :post :uri (str "/ai/workbench/actions/" message-id "/confirm") :params {} :on-success on-success :on-error on-error}))
+
+
+(defn ai-reject-action
+  [message-id on-success on-error]
+  (request {:method :post :uri (str "/ai/workbench/actions/" message-id "/reject") :params {} :on-success on-success :on-error on-error}))
+
+
+(defn ai-active-provider
+  [on-success on-error]
+  (request {:method :get :uri "/ai/workbench/active-provider" :on-success on-success :on-error on-error}))
+
+
+(defn ai-workbench-tools
+  [on-success on-error]
+  (request {:method :get :uri "/ai/workbench/tools" :on-success on-success :on-error on-error}))
+
+
+(defn ai-mcp-guide
+  [on-success on-error]
+  (request {:method :get :uri "/ai/guide" :on-success on-success :on-error on-error}))
+
+
+(defn ai-list-tools
+  [on-success on-error]
+  (request {:method :get :uri "/ai/tools" :on-success on-success :on-error on-error}))
+
+
+(defn ai-debug-invoke
+  [params on-success on-error]
+  (request {:method :post :uri "/ai/tools/invoke" :params params :on-success on-success :on-error on-error}))
+
+
+(defn ai-list-logs
+  [params on-success on-error]
+  (request {:method :get :uri "/ai/logs" :params params :on-success on-success :on-error on-error}))
+
+
+(defn ai-list-providers
+  [on-success on-error]
+  (request {:method :get :uri "/ai/providers" :on-success on-success :on-error on-error}))
+
+
+(defn ai-create-provider
+  [params on-success on-error]
+  (request {:method :post :uri "/ai/providers" :params params :on-success on-success :on-error on-error}))
+
+
+(defn ai-update-provider
+  [provider-id params on-success on-error]
+  (request {:method :put :uri (str "/ai/providers/" provider-id) :params params :on-success on-success :on-error on-error}))
+
+
+(defn ai-delete-provider
+  [provider-id on-success on-error]
+  (request {:method :delete :uri (str "/ai/providers/" provider-id) :on-success on-success :on-error on-error}))
+
+
+(defn ai-test-provider
+  [provider-id on-success on-error]
+  (request {:method :post :uri (str "/ai/providers/" provider-id "/test") :params {} :on-success on-success :on-error on-error}))

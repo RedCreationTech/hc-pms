@@ -84,7 +84,7 @@
 
 
 (def ^:private registry
-  [{:name        "whoami"
+  [{:name        "whoami" :title "查看当前身份" :module "identity" :risk :read
     :description "查看当前 MCP 令牌绑定的用户身份、角色、有效权限集合以及令牌授权范围 (read_only / read_write)。"
     :perms       :login
     :mode        :read
@@ -100,7 +100,7 @@
                     :scope_mode  scope-mode
                     :token_id    token-id})}
 
-   {:name        "pms_dashboard"
+   {:name        "pms_dashboard" :title "项目驾驶舱概览" :module "pms" :risk :read
     :description "获取当前用户授权范围内的 PMS 项目驾驶舱汇总指标（项目总数、进行中、已逾期、待立项草稿）。"
     :perms       "pms:project:list"
     :mode        :read
@@ -108,7 +108,7 @@
     :handler     (fn [{:keys [pms-service]} actor _]
                    (pms/dashboard pms-service (pms-actor pms-service actor)))}
 
-   {:name        "pms_list_projects"
+   {:name        "pms_list_projects" :title "分页查询项目台账" :module "pms" :risk :read
     :description "分页查询当前用户有权访问的项目台账，支持按关键字、状态或项目类型筛选。"
     :perms       "pms:project:list"
     :mode        :read
@@ -127,7 +127,7 @@
                              (seq (:project_type args)) (assoc :project_type (:project_type args)))]
                      (pms/projects pms-service pa q)))}
 
-   {:name        "pms_get_project"
+   {:name        "pms_get_project" :title "查询项目详情" :module "pms" :risk :read
     :description "获取指定项目的完整概况、结构节点（子项目/单机）以及项目团队成员列表。"
     :perms       "pms:project:query"
     :mode        :read
@@ -138,7 +138,7 @@
                       :nodes   (pms/nodes pms-service pa project_id)
                       :members (pms/members pms-service pa project_id)}))}
 
-   {:name        "pms_portfolio"
+   {:name        "pms_portfolio" :title "项目组合看板" :module "pms" :risk :read
     :description "获取项目组合看板：查看授权范围内全部项目的进度、齐套率、试验结论、风险问题、关口与四算摘要。"
     :perms       "pms:project:list"
     :mode        :read
@@ -146,7 +146,7 @@
     :handler     (fn [{:keys [pms-service]} actor _]
                    (pms-portfolio/portfolio pms-service (pms-actor pms-service actor)))}
 
-   {:name        "pms_my_todo"
+   {:name        "pms_my_todo" :title "我的 PMS 待办" :module "pms" :risk :read
     :description "获取当前用户的 PMS 个人待办：待我审批事项、待升级确认、我负责的到期/逾期任务与问题以及交底/现场时限。"
     :perms       ["pms:project:list" "pms:project:query"]
     :mode        :read
@@ -154,7 +154,7 @@
     :handler     (fn [{:keys [pms-service]} actor _]
                    (pms-portfolio/todo pms-service (pms-actor pms-service actor)))}
 
-   {:name        "pms_global_search"
+   {:name        "pms_global_search" :title "跨项目全局检索" :module "pms" :risk :read
     :description "跨项目按权限与密级全局检索项目、WBS 任务、URS 需求、风险、问题、交付对象与复盘经验。"
     :perms       ["pms:project:list" "pms:project:query"]
     :mode        :read
@@ -167,7 +167,7 @@
                        (update res :rows #(vec (take limit %)))
                        res)))}
 
-   {:name        "pms_get_plan"
+   {:name        "pms_get_plan" :title "查询项目计划排程" :module "pms" :risk :read
     :description "获取指定项目的 WBS 任务拆解、前后置依赖、CPM 关键路径、资源超载预警、基线偏差与 EVM 挣值分析。"
     :perms       "pms:project:query"
     :mode        :read
@@ -175,7 +175,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id]}]
                    (compact-plan (pms-planning/read-plan pms-service (pms-actor pms-service actor) project_id)))}
 
-   {:name        "pms_get_governance"
+   {:name        "pms_get_governance" :title "查询项目治理工作台" :module "pms" :risk :read
     :description "获取指定项目的治理工作台：章程与财务预算对账、URS 需求追踪覆盖率、干系人/RACI、风险、问题、变更、Gate 评审与文档目录。"
     :perms       "pms:project:query"
     :mode        :read
@@ -183,7 +183,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id]}]
                    (compact-governance (pms-governance/workspace pms-service (pms-actor pms-service actor) project_id)))}
 
-   {:name        "pms_get_document_content"
+   {:name        "pms_get_document_content" :title "读取受控文档正文" :module "pms" :risk :read
     :description "读取指定项目中某条受控文档的文本正文；机密文档需要 pms:doc:confidential 权限否则拒绝。"
     :perms       "pms:project:query"
     :mode        :read
@@ -193,7 +193,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id document_id]}]
                    (pms-governance/document-content pms-service (pms-actor pms-service actor) project_id document_id))}
 
-   {:name        "pms_get_delivery"
+   {:name        "pms_get_delivery" :title "查询工程交付状态" :module "pms" :risk :read
     :description "获取指定项目的离散装备工程交付状态：物料请购、冻结 BOM 与齐套率/缺件、装配岛六步、SIT/FAT/SAT 试验、发运与工勘现场任务。"
     :perms       "pms:project:query"
     :mode        :read
@@ -201,7 +201,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id]}]
                    (compact-delivery (pms-delivery/workspace pms-service (pms-actor pms-service actor) project_id)))}
 
-   {:name        "pms_get_finance"
+   {:name        "pms_get_finance" :title "查询项目财务四算" :module "pms" :risk :read
     :description "获取指定项目的成本四算（概算/预算/核算/决算）对比、毛利预测、承诺成本与变更损失；需 pms:finance:query 权限。"
     :perms       "pms:finance:query"
     :mode        :read
@@ -209,7 +209,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id]}]
                    (pms-finance/overview pms-service (pms-actor pms-service actor) project_id))}
 
-   {:name        "pms_get_timesheets"
+   {:name        "pms_get_timesheets" :title "查询项目工时记录" :module "pms" :risk :read
     :description "获取指定项目的工时记录列表（普通成员仅返回本人及待本人审核工时）。"
     :perms       "pms:project:query"
     :mode        :read
@@ -217,7 +217,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id]}]
                    (pms-finance/times pms-service (pms-actor pms-service actor) project_id))}
 
-   {:name        "pms_get_closure"
+   {:name        "pms_get_closure" :title "查询项目收尾检查" :module "pms" :risk :read
     :description "获取指定项目的收尾就绪检查、结项阻断条件、移交清单与复盘经验教训。"
     :perms       "pms:project:query"
     :mode        :read
@@ -225,7 +225,7 @@
     :handler     (fn [{:keys [pms-service]} actor {:keys [project_id]}]
                    (pms-closure/overview pms-service (pms-actor pms-service actor) project_id))}
 
-   {:name        "pms_quarterly_targets"
+   {:name        "pms_quarterly_targets" :title "季度经营目标看板" :module "pms" :risk :read
     :description "获取公司季度经营目标达成看板（收入、毛利、结项数、准时率及目标达标统计）。"
     :perms       ["pms:finance:query" "pms:dashboard:query"]
     :mode        :read
@@ -233,7 +233,7 @@
     :handler     (fn [{:keys [pms-service]} actor _]
                    (pms-portfolio/targets pms-service (pms-actor pms-service actor)))}
 
-   {:name        "pms_external_interfaces"
+   {:name        "pms_external_interfaces" :title "外部系统接口清单" :module "pms" :risk :read
     :description "获取 ERP、PLM、MES、SRM、CRM、OA 等外部企业系统接口就绪清单与依赖状态分布。"
     :perms       "pms:project:list"
     :mode        :read
@@ -241,7 +241,7 @@
     :handler     (fn [{:keys [pms-service]} actor _]
                    (pms-ext/catalog pms-service (pms-actor pms-service actor)))}
 
-   {:name        "bpm_my_todo"
+   {:name        "bpm_my_todo" :title "我的 BPM 审批待办" :module "bpm" :risk :read
     :description "获取当前用户在 Flowable 办公流程引擎中的待办审批任务列表。"
     :perms       :login
     :mode        :read
@@ -255,7 +255,7 @@
                                                  {:page (or (:page args) 1) :size (or (:size args) 20)})
                      {:rows [] :total 0}))}
 
-   {:name        "pms_create_risk"
+   {:name        "pms_create_risk" :title "登记项目风险" :module "pms" :risk :write
     :description "为指定项目登记一条新风险（需 read_write 令牌、pms:project:edit 权限及项目可写成员资格）。"
     :perms       "pms:project:edit"
     :mode        :write
@@ -279,7 +279,7 @@
                                 (seq due_date) (assoc :due_date due_date))]
                      (pms-governance/command! pms-service pa project_id :risks :create nil body)))}
 
-   {:name        "pms_create_issue"
+   {:name        "pms_create_issue" :title "登记项目问题" :module "pms" :risk :write
     :description "为指定项目登记一条新问题（需 read_write 令牌、pms:project:edit 权限及项目可写成员资格）。"
     :perms       "pms:project:edit"
     :mode        :write
@@ -300,7 +300,7 @@
                                 (seq due_date) (assoc :due_date due_date))]
                      (pms-governance/command! pms-service pa project_id :issues :create nil body)))}
 
-   {:name        "pms_log_timesheet"
+   {:name        "pms_log_timesheet" :title "填报实际工时" :module "pms" :risk :write
     :description "为指定项目的 WBS 任务填报实际工时并提交独立审核（需 read_write 令牌与 pms:project:edit 权限，受封期与每日 24 小时上限校验）。"
     :perms       "pms:project:edit"
     :mode        :write
@@ -336,12 +336,60 @@
                  :destructiveHint false}})
 
 
+(defn find-tool
+  "按工具标识查找注册表定义."
+  [tool-name]
+  (get registry-by-name (str tool-name)))
+
+
+(defn write-tool?
+  "判断工具是否属于写操作 (用于工作台二次确认)."
+  [tool]
+  (= :write (:mode tool)))
+
+
+(defn- ui-tool-descriptor
+  [{:keys [name title module risk perms mode description input]}]
+  {:name name
+   :title (or title name)
+   :module (or module "pms")
+   :risk (clojure.core/name (or risk (if (= :write mode) :write :read)))
+   :perms (if (= :login perms) nil perms)
+   :mode (clojure.core/name mode)
+   :description description
+   :inputSchema (json-schema/transform input)})
+
+
+(defn- openai-tool-descriptor
+  [{:keys [name description input]}]
+  {:type "function"
+   :function {:name name
+              :description description
+              :parameters (json-schema/transform input)}})
+
+
 (defn visible-tools
   "返回对当前用户与令牌范围可见的 MCP 工具描述符列表."
   [actor scope-mode]
   (->> registry
        (filter #(tool-allowed? actor scope-mode %))
        (mapv mcp-tool-descriptor)))
+
+
+(defn ui-visible-tools
+  "返回供前端能力目录与工作台抽屉展示的工具清单."
+  [actor scope-mode]
+  (->> registry
+       (filter #(tool-allowed? actor scope-mode %))
+       (mapv ui-tool-descriptor)))
+
+
+(defn openai-visible-tools
+  "返回供 OpenAI 兼容 function calling 使用的工具定义."
+  [actor scope-mode]
+  (->> registry
+       (filter #(tool-allowed? actor scope-mode %))
+       (mapv openai-tool-descriptor)))
 
 
 (defn- keywordize-args

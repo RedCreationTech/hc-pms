@@ -4,6 +4,7 @@
     [com.ruoyi.web.middleware.exception :as exception]
     [com.ruoyi.web.middleware.formats :as formats]
     [com.ruoyi.web.middleware.params :as params-mw]
+    [com.ruoyi.web.routes.ai :as ai]
     [com.ruoyi.web.routes.auth :as auth]
     [com.ruoyi.web.routes.business :as business]
     [com.ruoyi.web.routes.captcha :as captcha]
@@ -48,7 +49,8 @@
    (captcha/captcha-routes opts)
    (business/business-routes opts)
    (pms/pms-routes opts)
-   (mcp/mcp-routes opts)])
+    (mcp/mcp-routes opts)
+    (ai/ai-routes opts)])
 
 
 (derive :reitit.routes/api :reitit/routes)

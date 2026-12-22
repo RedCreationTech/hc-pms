@@ -3,6 +3,7 @@
   (:require
     [cheshire.core :as json]
     [clojure.tools.logging :as log]
+    [com.ruoyi.ai.common :as ai-common]
     [com.ruoyi.mcp.tools :as tools]
     [ring.util.response :as response]))
 
@@ -37,36 +38,40 @@
                        (some? data) (assoc :data data))})))
 
 
+(defn- record-ai-tool-audit!
+  [query-fn actor {:keys [token-id tool-name args ok? error-msg elapsed-ms]}]
+  (ai-common/record-tool-log!
+    query-fn
+    {:user-id (:user_id actor)
+     :user-name (:user_name actor)
+     :source "mcp"
+     :token-id token-id
+     :tool-name tool-name
+     :risk-level (or (:risk (tools/find-tool tool-name)) :read)
+     :args args
+     :result-summary (if ok? "MCP 调用成功" error-msg)
+     :status (if ok? "0" "1")
+     :error-msg error-msg
+     :cost-ms elapsed-ms}))
+
+
 (defn- audit-tool-call!
-  "记录 MCP 工具调用到系统操作日志 (最佳努力, 不影响主调用)."
-  [{:keys [query-fn]} actor {:keys [token-id tool-name args ok? error-msg elapsed-ms]}]
+  "记录 MCP 工具调用到系统操作日志与统一 biz_ai_tool_log (最佳努力, 不影响主调用)."
+  [{:keys [query-fn]} actor {:keys [token-id tool-name args ok? error-msg elapsed-ms] :as entry}]
   (when query-fn
     (try
-      (let [param-str (json/generate-string {:source "mcp"
-                                             :token_id token-id
-                                             :tool tool-name
-                                             :arguments (or args {})})
-            trimmed (if (> (count param-str) 1800) (str (subs param-str 0 1800) "...") param-str)]
+      (let [param-str (json/generate-string {:source "mcp" :token_id token-id :tool tool-name :arguments (or args {})})
+            trimmed (ai-common/truncate-str param-str 1800)]
         (query-fn :create-oper-log!
-                  {:title          "MCP工具调用"
-                   :business_type  0
-                   :method         (str "mcp/" tool-name)
-                   :request_method "POST"
-                   :operator_type  1
-                   :oper_name      (or (:user_name actor) "unknown")
-                   :dept_name      ""
-                   :oper_url       "/api/mcp"
-                   :oper_ip        "mcp"
-                   :oper_location  "MCP"
-                   :oper_param     trimmed
-                   :json_result    (if ok? "{\"ok\":true}" "")
-                   :status         (if ok? 0 1)
-                   :error_msg      (if error-msg
-                                     (subs (str error-msg) 0 (min 1800 (count (str error-msg))))
-                                     "")
-                   :cost_time      (long (or elapsed-ms 0))}))
+                  {:title "MCP工具调用" :business_type 0 :method (str "mcp/" tool-name)
+                   :request_method "POST" :operator_type 1 :oper_name (or (:user_name actor) "unknown")
+                   :dept_name "" :oper_url "/api/mcp" :oper_ip "mcp" :oper_location "MCP"
+                   :oper_param trimmed :json_result (if ok? "{\"ok\":true}" "")
+                   :status (if ok? 0 1) :error_msg (ai-common/truncate-str (or error-msg "") 1800)
+                   :cost_time (long (or elapsed-ms 0))}))
       (catch Exception e
-        (log/debug e "写入 MCP 操作日志失败")))))
+        (log/debug e "写入 MCP 操作日志失败")))
+    (record-ai-tool-audit! query-fn actor entry)))
 
 
 (defn- handle-initialize

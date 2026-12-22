@@ -9,6 +9,7 @@
     [com.ruoyi.infra.online :as online]
     [com.ruoyi.infra.security :as security]
     [com.ruoyi.web.controllers.common :as common]
+    [com.ruoyi.web.routes.ai :as ai-routes]
     [com.ruoyi.web.routes.api :as api]
     [com.ruoyi.web.routes.auth :as auth-routes]
     [com.ruoyi.web.routes.business :as business-routes]
@@ -113,7 +114,7 @@
 
 (deftest every-system-and-office-endpoint-declares-permissions
   (testing "系统与办公路由组的每个接口都在路由数据中声明 :perms (未声明即拒绝)"
-    (let [router (ring/router [["/api" (system-routes/system-routes {}) (business-routes/business-routes {})]]
+    (let [router (ring/router [["/api" (system-routes/system-routes {}) (business-routes/business-routes {}) (ai-routes/ai-routes {})]]
                               {:reitit.router/sequential true :conflicts nil})
           missing (for [[path data] (r/routes router)
                         method [:get :post :put :delete]
