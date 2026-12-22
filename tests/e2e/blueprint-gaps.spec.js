@@ -120,6 +120,18 @@ test('62页蓝图偏差追平项端到端验收（A06/D07/E06/B18/PBS看板/差�
     await drawer.getByRole('tab', { name: subTab }).click();
     await page.waitForTimeout(250);
   }
+  await drawer.getByRole('tab', { name: '需求/DQ与关口' }).click();
+  await expect(drawer.getByText('DQ 文件确认清单')).toBeVisible();
+  await drawer.getByRole('tab', { name: '齐套与采购' }).click();
+  await expect(drawer.getByText('缺件清单下钻（Shortage List）')).toBeVisible();
+  await expect(drawer.getByText('六类采购分类追踪')).toBeVisible();
+  await drawer.getByRole('tab', { name: '装配与SIT/FAT' }).click();
+  await expect(drawer.getByText('装配执行进度（上岛/装配/交检/下岛/交接）')).toBeVisible();
+  await expect(drawer.getByText('SIT / FAT / SAT 试验执行与整改')).toBeVisible();
+  await drawer.getByRole('tab', { name: '发运/出口与交底' }).click();
+  await expect(drawer.getByText('外向交货发运单')).toBeVisible();
+  await expect(drawer.getByText('国际项目出口申请').first()).toBeVisible();
+  await expect(drawer.getByText('项目交底与 G7 关口')).toBeVisible();
 
   // 层级筛选按钮可点击无报错
   await drawer.getByRole('button', { name: '1级' }).click();
