@@ -4,6 +4,7 @@
     ["antd" :refer [Alert]]
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.pages.pms.delivery-extended :as ext]
     [com.ruoyi.frontend.pages.pms.delivery-forms :as forms]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -785,7 +786,11 @@
                              ["direct-ships" "直发申请" direct-ships-section] ["assemblies" "装配交检" assemblies-section]
                              ["tests" "质量试验" tests-section] ["shipments" "发运签收" shipments-section]
                              ["fieldwork" "工勘与现场" fieldwork-section]
-                             ["services" "售后闭环" services-section]])}]])
+                             ["services" "售后闭环" services-section]
+                             ["order-matches" "订单匹配" ext/order-match-section]
+                             ["procurements" "采购追踪" ext/procurement-section]
+                             ["export-requests" "国际出口" ext/export-section]
+                             ["unfreezes" "交期解冻" ext/unfreeze-section]])}]])
 
 
 (defn delivery-workspace

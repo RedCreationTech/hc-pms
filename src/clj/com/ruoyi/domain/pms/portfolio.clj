@@ -63,7 +63,8 @@
    "action" ["行动核验" "需求与治理"] "dq" ["DQ签认" "需求与治理"]
    "material" ["备料审批" "工程交付"] "bom" ["BOM冻结" "工程交付"] "assembly" ["装配交检" "工程交付"]
    "test" ["试验评审" "工程交付"] "shipment" ["发运放行/签收" "工程交付"] "service" ["售后验证" "工程交付"]
-   "survey" ["工勘确认" "工程交付"]})
+   "survey" ["工勘确认" "工程交付"] "direct-ship" ["直发申请" "工程交付"]
+   "export-request" ["出口申请" "工程交付"] "unfreeze" ["交期解冻" "工程交付"]})
 
 
 (defn- item

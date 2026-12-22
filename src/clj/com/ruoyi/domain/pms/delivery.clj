@@ -2,10 +2,14 @@
   "交付执行工作台,受控业务命令及收尾阻塞检查."
   (:require
     [com.ruoyi.domain.pms.delivery.direct-ship :as direct-ship]
+    [com.ruoyi.domain.pms.delivery.export-request :as export-request]
     [com.ruoyi.domain.pms.delivery.fieldwork :as fieldwork]
     [com.ruoyi.domain.pms.delivery.materials :as materials]
+    [com.ruoyi.domain.pms.delivery.order-match :as order-match]
+    [com.ruoyi.domain.pms.delivery.procurement :as procurement]
     [com.ruoyi.domain.pms.delivery.production :as production]
     [com.ruoyi.domain.pms.delivery.shipping :as shipping]
+    [com.ruoyi.domain.pms.delivery.unfreeze :as unfreeze]
     [com.ruoyi.domain.pms.delivery.store :as d]
     [com.ruoyi.domain.pms.governance.store :as g]
     [com.ruoyi.domain.pms.kernel :as k]
@@ -19,7 +23,9 @@
   "交付工作台类型集合."
   {:material_requests "material" :direct_ships "direct-ship" :boms "bom" :assemblies "assembly"
    :tests "test" :shipments "shipment" :service_cases "service"
-   :surveys "survey" :handovers "handover" :site_tasks "site-task"})
+   :surveys "survey" :handovers "handover" :site_tasks "site-task"
+   :order_matches "order-match" :procurements "procurement"
+   :export_requests "export-request" :unfreezes "unfreeze"})
 
 
 (defn- quality-blockers
@@ -66,12 +72,31 @@
     (str "售后异常尚未独立关闭: " (:title service))))
 
 
+(defn- handover-g7-info
+  "读取项目内 G7 交底关口模板与实例状态 (B14 联动)."
+  [q project]
+  (let [tpls (filterv #(= "handover" (:gate_type %)) (g/records q project "gate-template"))
+        tpl-ids (set (map :id tpls))
+        gates (filterv #(or (= "handover" (:gate_type %)) (contains? tpl-ids (:template_id %)))
+                       (g/records q project "gate"))
+        passed? (boolean (some #(contains? #{"approved" "waived"} (:status %)) gates))
+        latest (last (sort-by :updated_at gates))]
+    {:has_template (boolean (seq tpls))
+     :required (boolean (some :required tpls))
+     :status (cond passed? "approved" latest (:status latest) (seq tpls) "not_started" :else "none")
+     :passed passed?}))
+
+
 (defn- handover-blockers
-  "配置要求交底时仍未完成的交底记录 (仅在要求时才读取)."
+  "配置要求交底时仍未完成的交底记录及未放行的必填 G7 交底关口."
   [q project config]
-  (when (:handover_required config)
-    (for [handover (d/records q project "handover") :when (= "open" (:status handover))]
-      (str "交底尚未完成: " (:code handover)))))
+  (let [g7 (handover-g7-info q project)]
+    (concat
+      (when (:handover_required config)
+        (for [handover (d/records q project "handover") :when (= "open" (:status handover))]
+          (str "交底尚未完成: " (:code handover))))
+      (when (and (:has_template g7) (:required g7) (not (:passed g7)))
+        ["项目交底 Gate (G7) 尚未批准放行"]))))
 
 
 (defn closure-blockers
@@ -112,40 +137,56 @@
        (into {})))
 
 
+(defn- attach-blueprint-summaries
+  "挂接 A06/D07/E06/B18/B14 只读汇总与 G7 联动状态."
+  [m q project g7]
+  (assoc m
+         :order_match_summary (order-match/summary (:order_matches m))
+         :procurement_summary (procurement/summary (:procurements m))
+         :export_request_summary (export-request/summary (:export_requests m))
+         :unfreeze_summary (unfreeze/summary (:unfreezes m))
+         :handover_g7 g7
+         :handovers (mapv #(assoc % :gate_g7_status (:status g7) :gate_g7_passed (:passed g7))
+                          (:handovers m))))
+
+
+(defn- enrich-delivery
+  "富化各交付集合的只读派生指标与汇总."
+  [data q project config today]
+  (let [issues (g/records q project "issue")
+        blocker-free? (not-any? #(and (= "blocker" (:severity %)) (not= "closed" (:status %))) issues)
+        remediation (fieldwork/remediation-rollup-by-test issues)
+        types (remove #{"SAT"} (:required_test_types config))
+        fat-ok? (fn [s] (every? (fn [rid] (every? #(production/type-approved? q project rid %) types)) (:assembly_ids s)))
+        g7 (handover-g7-info q project)]
+    (-> data
+        (update :surveys #(mapv (partial fieldwork/survey-read-model today) %))
+        (update :assemblies #(mapv fieldwork/assembly-read-model %))
+        (update :shipments #(mapv (fn [s] (fieldwork/shipment-read-model config (fat-ok? s) blocker-free? s)) %))
+        (update :handovers #(mapv (partial fieldwork/handover-read-model today) %))
+        (update :service_cases #(mapv (partial fieldwork/service-read-model today) %))
+        (update :site_tasks #(mapv (partial fieldwork/site-task-read-model today) %))
+        (update :procurements #(mapv (partial procurement/read-model today) %))
+        (update :tests #(mapv (comp (partial fieldwork/test-remediation-read-model remediation)
+                                    fieldwork/test-execution-read-model) %))
+        fieldwork/attach-site-task-progress fieldwork/attach-assembly-execution-progress
+        fieldwork/attach-preship-readiness fieldwork/attach-shipment-closure
+        fieldwork/attach-handover-timeliness fieldwork/attach-survey-closure
+        fieldwork/attach-service-closure fieldwork/attach-service-turnaround
+        fieldwork/attach-test-execution fieldwork/attach-test-remediation-closure
+        (attach-blueprint-summaries q project g7))))
+
+
 (defn workspace
-  "读取实际交付对象, 只读派生 (齐套卷积/装配步骤/发货前条件/交底时限/现场任务延误) 和明确的未接入外部同步状态."
+  "读取实际交付对象, 只读派生指标和明确的未接入外部同步状态."
   [svc actor id]
   (k/read! svc actor id "pms:project:query"
            (fn [q project]
              (let [config (d/configuration q project)
-                   today (LocalDate/now)
                    data (into {} (for [[section kind] sections] [section (d/records q project kind)]))
                    tasks (vec (q :planning/tasks {:project_id (:project_id project)}))
-                   nodes (vec (q :pms/nodes {:project_id (:project_id project)}))
-                   issues (g/records q project "issue")
-                   blocker-free? (not-any? #(and (= "blocker" (:severity %)) (not= "closed" (:status %))) issues)
-                   test-remediation-rollup (fieldwork/remediation-rollup-by-test issues)
-                   types (remove #{"SAT"} (:required_test_types config))
-                   fat-ok? (fn [shipment] (every? (fn [rid] (every? #(production/type-approved? q project rid %) types)) (:assembly_ids shipment)))]
-               (-> data
-                   (update :surveys #(mapv (partial fieldwork/survey-read-model today) %))
-                   (update :assemblies #(mapv fieldwork/assembly-read-model %))
-                   (update :shipments #(mapv (fn [s] (fieldwork/shipment-read-model config (fat-ok? s) blocker-free? s)) %))
-                   (update :handovers #(mapv (partial fieldwork/handover-read-model today) %))
-                   (update :service_cases #(mapv (partial fieldwork/service-read-model today) %))
-                   (update :site_tasks #(mapv (partial fieldwork/site-task-read-model today) %))
-                   (update :tests #(mapv fieldwork/test-execution-read-model %))
-                   (update :tests #(mapv (partial fieldwork/test-remediation-read-model test-remediation-rollup) %))
-                   fieldwork/attach-site-task-progress
-                   fieldwork/attach-assembly-execution-progress
-                   fieldwork/attach-preship-readiness
-                   fieldwork/attach-shipment-closure
-                   fieldwork/attach-handover-timeliness
-                   fieldwork/attach-survey-closure
-                   fieldwork/attach-service-closure
-                   fieldwork/attach-service-turnaround
-                   fieldwork/attach-test-execution
-                   fieldwork/attach-test-remediation-closure
+                   nodes (vec (q :pms/nodes {:project_id (:project_id project)}))]
+               (-> (enrich-delivery data q project config (LocalDate/now))
                    (assoc :configuration config :project_version (:version project)
                           :blockers (closure-blockers q project) :external_sync_status "not_configured"
                           :kitting_rollup (materials/kitting-rollup (:boms data) tasks nodes)
@@ -176,7 +217,13 @@
    [:assemblies :steps] fieldwork/record-step!
    [:shipments :conditions] fieldwork/confirm-conditions!
    [:handovers :complete] fieldwork/complete-handover!
-   [:site-tasks :start] fieldwork/start-site-task! [:site-tasks :complete] fieldwork/complete-site-task!})
+   [:site-tasks :start] fieldwork/start-site-task! [:site-tasks :complete] fieldwork/complete-site-task!
+   [:order-matches :create] order-match/create! [:order-matches :confirm] order-match/confirm!
+   [:procurements :create] procurement/create! [:procurements :feedback] procurement/feedback!
+   [:export-requests :create] export-request/create! [:export-requests :submit] export-request/submit!
+   [:export-requests :decision] export-request/decide!
+   [:unfreezes :create] unfreeze/create! [:unfreezes :submit] unfreeze/submit!
+   [:unfreezes :decision] unfreeze/decide!})
 
 
 (defn command!

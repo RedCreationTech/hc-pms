@@ -13,7 +13,7 @@
 (def kinds
   "交付对象白名单."
   #{"configuration" "material" "bom" "assembly" "test" "shipment" "service" "survey" "handover" "site-task"
-    "direct-ship"})
+    "direct-ship" "order-match" "procurement" "export-request" "unfreeze"})
 
 
 (defn records
