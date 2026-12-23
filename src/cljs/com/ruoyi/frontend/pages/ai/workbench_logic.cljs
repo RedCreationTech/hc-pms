@@ -5,15 +5,17 @@
 
 
 (def quick-prompts
-  "工作台开箱即用的 HC-PMS 工业项目自然语言快捷指令."
-  [{:label "项目驾驶舱概览" :prompt "查看项目驾驶舱概览" :tag "查询"}
-   {:label "查询在制项目列表" :prompt "查询项目列表" :tag "查询"}
-   {:label "项目治理风险与问题" :prompt "查看 DEMO-SEED-04 的治理风险与问题" :tag "穿透"}
-   {:label "登记项目风险（二次确认）" :prompt "为 DEMO-SEED-04 登记风险：进口伺服阀交期延期，概率4，影响5，措施启动备选供应商并每周例会跟进" :tag "写入"}
-   {:label "登记项目问题（二次确认）" :prompt "为 DEMO-SEED-04 登记问题：现场装配工位压缩空气压力波动" :tag "写入"}
-   {:label "全局检索双行星" :prompt "全局检索 双行星" :tag "检索"}
-   {:label "我的 PMS 待办" :prompt "查看我的待办" :tag "待办"}
-   {:label "外部系统接口清单" :prompt "查看外部接口清单" :tag "集成"}])
+  "工作台开箱即用的 HC-PMS 工业项目自然语言快捷指令 (按管理层/穿透/写入分组)."
+  [{:label "管理层经营全景简报" :prompt "生成管理层经营全景简报" :tag "图表" :group "executive"}
+   {:label "季度经营目标达成图" :prompt "查看季度经营目标达成" :tag "仪表" :group "executive"}
+   {:label "项目组合进度与齐套" :prompt "查看项目组合看板" :tag "对比" :group "executive"}
+   {:label "旗舰项目四算财务分析" :prompt "查看 HC-2026-EP08 财务四算" :tag "财务" :group "executive"}
+   {:label "交付齐套与六类采购" :prompt "查看 HC-2026-EP08 工程交付齐套与采购" :tag "交付" :group "project"}
+   {:label "治理风险与 G1-G8 关口" :prompt "查看 HC-2026-EP08 治理风险与关口" :tag "穿透" :group "project"}
+   {:label "项目驾驶舱概览" :prompt "查看项目驾驶舱概览" :tag "概览" :group "project"}
+   {:label "外部系统接口清单" :prompt "查看外部接口清单" :tag "集成" :group "project"}
+   {:label "登记项目风险（二次确认）" :prompt "为 HC-2026-EP08 登记风险：进口伺服阀交期延期，概率4，影响5，措施启动备选供应商" :tag "写入" :group "write"}
+   {:label "登记项目问题（二次确认）" :prompt "为 HC-2026-EP08 登记问题：现场装配工位压缩空气压力波动" :tag "写入" :group "write"}])
 
 
 (def risk-meta

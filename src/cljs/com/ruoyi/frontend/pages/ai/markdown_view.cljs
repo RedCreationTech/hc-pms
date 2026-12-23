@@ -2,6 +2,7 @@
   "XSS 安全的纯 Reagent Markdown 渲染组件 (适配 Ant Design 6 Token)."
   (:require
     [clojure.string :as str]
+    [com.ruoyi.frontend.pages.ai.ai-chart :as ai-chart]
     [com.ruoyi.frontend.pages.ai.markdown-parser :as md]))
 
 
@@ -111,23 +112,44 @@
      ^{:key i} [:<> (when (pos? i) [:br]) (render-inline line)])])
 
 
+(defn- render-suggestions
+  [raw-json on-pick]
+  (let [items (try (js->clj (js/JSON.parse (str raw-json))) (catch :default _ nil))]
+    (when (and (sequential? items) (seq items))
+      [:div {:class "ai-suggestions" :style {:marginTop 10 :paddingTop 8 :borderTop "1px dashed #e2e8f0"
+                                             :display "flex" :flexWrap "wrap" :gap 6 :alignItems "center"}}
+       [:span {:style {:fontSize 11.5 :color "#64748b" :marginRight 4}} "继续追问："]
+       (for [[i q] (map-indexed vector items)]
+         ^{:key i}
+         [:button {:type "button"
+                   :onClick #(when on-pick (on-pick (str q)))
+                   :style {:padding "4px 11px" :borderRadius 999 :fontSize 12 :cursor "pointer"
+                           :border "1px solid #bfdbfe" :background "#eff6ff" :color "#1d4ed8"}}
+          (str q " →")])])))
+
+
 (defn- render-block
-  [idx blk]
-  (let [el (case (:type blk)
+  [opts idx blk]
+  (let [lang (str/lower-case (str (or (:lang blk) "")))
+        el (case (:type blk)
              :table (render-table blk)
-             :code (render-code blk)
+             :code (cond
+                     (= lang "chart") [ai-chart/render-chart-block (:text blk)]
+                     (= lang "suggestions") (render-suggestions (:text blk) (:on-pick opts))
+                     :else (render-code blk))
              :heading (render-heading blk)
              :ul (render-list :ul (:items blk))
              :ol (render-list :ol (:items blk))
              :quote (render-quote blk)
              :hr [:hr {:style {:border "none" :borderTop "1px solid var(--ant-color-border-secondary, #e8e8e8)" :margin "10px 0"}}]
              (render-paragraph blk))]
-    (with-meta el {:key idx})))
+    (when el (with-meta el {:key idx}))))
 
 
 (defn render-markdown
-  "渲染 AI 助手返回的 Markdown 文本 (表格、代码块、标题、列表、引用与行内格式)."
-  [text]
-  (let [blocks (md/parse-blocks text)]
-    [:div {:class "ai-markdown-body" :style {:lineHeight 1.65 :fontSize 13.5 :wordBreak "break-word"}}
-     (map-indexed render-block blocks)]))
+  "渲染 AI 助手返回的 Markdown 文本 (含 ```chart 矢量图表、```suggestions 追问胶囊与 GFM 表格)."
+  ([text] (render-markdown text nil))
+  ([text opts]
+   (let [blocks (md/parse-blocks text)]
+     [:div {:class "ai-markdown-body" :style {:lineHeight 1.65 :fontSize 13.5 :wordBreak "break-word"}}
+      (keep-indexed (partial render-block opts) blocks)])))

@@ -2,7 +2,7 @@
   "面向 HC-PMS 工业项目业务的自然语言内置意图解析与 Markdown 格式化引擎."
   (:require
     [clojure.string :as str]
-    [com.ruoyi.ai.common :as ai-common]
+    [com.ruoyi.ai.chart-format :as chart-fmt]
     [com.ruoyi.mcp.tools :as tools])
   (:import
     (java.time
@@ -127,7 +127,9 @@
 
 
 (def ^:private read-rules
-  [{:re #"驾驶舱|概览|统计|汇总|首页|总览"
+  [{:re #"经营简报|管理层|高管|老板|全景报告|经营分析|经营全景"
+    :f (fn [_ _ _] {:tool "pms_executive_brief" :arguments {}})}
+   {:re #"驾驶舱|概览|统计|汇总|首页|总览"
     :f (fn [_ _ _] {:tool "pms_dashboard" :arguments {}})}
    {:re #"组合看板|项目组合"
     :f (fn [_ _ _] {:tool "pms_portfolio" :arguments {}})}
@@ -250,26 +252,17 @@
 
 
 (defn format-tool-response
-  "将 MCP 工具执行结果格式化为清晰易读的 GFM Markdown 回复."
+  "将 MCP 工具执行结果格式化为带图表与追问建议的 GFM Markdown 回复."
   [tool-name res]
-  (let [d (:data res)]
-    (cond
-      (not (:ok? res)) (str "执行 `" tool-name "` 未成功：" (or (:message res) "请检查权限或参数"))
-      (= "pms_dashboard" tool-name) (format-dashboard d)
-      (= "pms_list_projects" tool-name) (format-projects d)
-      (= "pms_get_governance" tool-name) (format-governance d)
-      (= "pms_global_search" tool-name) (format-search d)
-      (#{"pms_create_risk" "pms_create_issue" "pms_log_timesheet"} tool-name) (format-write-result tool-name d)
-      :else (str "已执行 `" tool-name "`，返回结果：\n\n```json\n"
-                 (ai-common/truncate-str (ai-common/write-json d) 3000)
-                 "\n```"))))
+  (chart-fmt/format-tool-response tool-name res))
 
 
 (def help-message
   "未命中内置指令时的中文引导说明."
-  (str "我可以帮您用自然语言查询与管理 HC-PMS 工业项目，试试这样说：\n\n"
-       "- **项目概览**：`查看项目驾驶舱概览`、`查询在制项目列表`、`查看项目组合看板`、`查看季度经营目标`\n"
-       "- **深度穿透**：`查看 DEMO-SEED-04 的治理风险与问题`、`查看 DEMO-SEED-04 排程计划`、`查看 DEMO-SEED-04 交付齐套`、`查看 DEMO-SEED-04 财务四算`\n"
+  (str "我可以帮您用自然语言生成**管理层可视化图表简报**并穿透查询 HC-PMS 工业项目，试试这样说：\n\n"
+       "- **管理层图表简报**：`生成管理层经营全景简报`、`查看季度经营目标达成`、`查看项目组合看板`\n"
+       "- **项目概览与四算**：`查看项目驾驶舱概览`、`查看 HC-2026-EP08 财务四算`、`查询在制项目列表`\n"
+       "- **交付与治理穿透**：`查看 HC-2026-EP08 工程交付齐套与采购`、`查看 HC-2026-EP08 治理风险与关口`、`查看 HC-2026-EP08 排程计划`\n"
        "- **全局检索与待办**：`全局检索 双行星`、`查看我的待办`、`查看外部接口清单`\n"
-       "- **受控写入（默认二次确认）**：`为 DEMO-SEED-04 登记风险：进口伺服阀交期延期，概率4，影响5，措施启动备选供应商`\n\n"
-       "提示：在「MCP 与模型」页面配置 OpenAI / DeepSeek / 通义千问 / Ollama 等兼容模型后，即可支持任意复杂多步对话与自动工具编排。"))
+       "- **受控写入（默认二次确认）**：`为 HC-2026-EP08 登记风险：进口伺服阀交期延期，概率4，影响5，措施启动备选供应商`\n\n"
+       "提示：所有图表均支持「图表 / 数据」切换与导出 SVG；在「MCP 与模型」页面配置外部模型后可支持更复杂多步分析。"))

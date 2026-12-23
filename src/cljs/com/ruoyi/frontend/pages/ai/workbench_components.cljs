@@ -29,8 +29,33 @@
                    :icon (r/as-element [:> DeleteOutlined])}]]]]))
 
 
+(defn- quick-prompts-panel
+  [on-quick-prompt]
+  (let [[grp set-grp!] (hooks/use-state "executive")
+        shown (filterv #(= grp (:group %)) logic/quick-prompts)]
+    [:div {:style {:borderTop "1px solid var(--ant-color-border-secondary, #e8e8e8)" :padding "10px 12px"}}
+     [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :marginBottom 8}}
+      [:span {:style {:fontSize 11 :fontWeight 600 :color "var(--ant-color-text-secondary, #64748b)"}} "快捷指令"]
+      [:> Space {:size 4}
+       (for [[k lbl] [["executive" "管理层"] ["project" "穿透"] ["write" "写入"]]]
+         ^{:key k}
+         [:> Tag {:color (when (= grp k) "blue") :style {:margin 0 :cursor "pointer" :fontSize 11}
+                  :onClick #(set-grp! k)} lbl])]]
+     [:div {:style {:display "flex" :flexDirection "column" :gap 6}}
+      (for [{:keys [label prompt tag]} shown]
+        ^{:key label}
+        [:div {:onClick #(on-quick-prompt prompt)
+               :style {:padding "6px 8px" :borderRadius 6 :cursor "pointer" :fontSize 12
+                       :border "1px solid var(--ant-color-border-secondary, #e8e8e8)"
+                       :background "var(--ant-color-fill-quaternary, #fafafa)"
+                       :color "var(--ant-color-text-tertiary, #475569)"
+                       :display "flex" :justifyContent "space-between" :alignItems "center"}}
+         [:span {:style {:overflow "hidden" :textOverflow "ellipsis" :whiteSpace "nowrap"}} label]
+         [:> Tag {:style {:margin 0 :fontSize 11}} tag]])]]))
+
+
 (defn session-sidebar
-  "左侧会话列表与 HC-PMS 快捷指令栏."
+  "左侧会话列表与 HC-PMS 分组快捷指令栏."
   [{:keys [sessions active-id on-select on-new on-delete on-quick-prompt]}]
   [:div {:style {:width 256 :flexShrink 0
                  :borderRight "1px solid var(--ant-color-border-secondary, #e8e8e8)"
@@ -38,35 +63,13 @@
                  :background "var(--ant-color-bg-container, #ffffff)"}}
    [:div {:style {:padding "14px 14px 10px"
                   :borderBottom "1px solid var(--ant-color-border-secondary, #e8e8e8)"}}
-    [:> Button {:type "primary" :block true :icon (r/as-element [:> PlusOutlined])
-                :onClick on-new}
-     "新建对话"]]
+    [:> Button {:type "primary" :block true :icon (r/as-element [:> PlusOutlined]) :onClick on-new} "新建对话"]]
    [:div {:style {:flex 1 :overflowY "auto" :padding "8px 10px"}}
-    [:div {:style {:fontSize 11 :fontWeight 600
-                   :color "var(--ant-color-text-secondary, #64748b)" :padding "4px 6px"}}
-     "历史会话"]
+    [:div {:style {:fontSize 11 :fontWeight 600 :color "var(--ant-color-text-secondary, #64748b)" :padding "4px 6px"}} "历史会话"]
     (if (seq sessions)
-      (for [s sessions]
-        ^{:key (:session_id s)} [session-row s active-id on-select on-delete])
-      [:div {:style {:padding "12px 6px" :fontSize 12
-                     :color "var(--ant-color-text-secondary, #64748b)"}}
-       "暂无历史对话"])]
-   [:div {:style {:borderTop "1px solid var(--ant-color-border-secondary, #e8e8e8)"
-                  :padding "10px 12px"}}
-    [:div {:style {:fontSize 11 :fontWeight 600 :marginBottom 8
-                   :color "var(--ant-color-text-secondary, #64748b)"}}
-     "快捷业务指令"]
-    [:div {:style {:display "flex" :flexDirection "column" :gap 6}}
-     (for [{:keys [label prompt tag]} (take 5 logic/quick-prompts)]
-       ^{:key label}
-       [:div {:onClick #(on-quick-prompt prompt)
-              :style {:padding "6px 8px" :borderRadius 6 :cursor "pointer" :fontSize 12
-                      :border "1px solid var(--ant-color-border-secondary, #e8e8e8)"
-                      :background "var(--ant-color-fill-quaternary, #fafafa)"
-                      :color "var(--ant-color-text-tertiary, #475569)"
-                      :display "flex" :justifyContent "space-between" :alignItems "center"}}
-        [:span {:style {:overflow "hidden" :textOverflow "ellipsis" :whiteSpace "nowrap"}} label]
-        [:> Tag {:style {:margin 0 :fontSize 11}} tag]])]]])
+      (for [s sessions] ^{:key (:session_id s)} [session-row s active-id on-select on-delete])
+      [:div {:style {:padding "12px 6px" :fontSize 12 :color "var(--ant-color-text-secondary, #64748b)"}} "暂无历史对话"])]
+   [quick-prompts-panel on-quick-prompt]])
 
 
 (defn- tool-trace-item
@@ -142,8 +145,8 @@
 
 
 (defn message-bubble
-  "单条对话消息渲染 (含 Markdown 表格、工具调用轨迹与待确认动作卡片)."
-  [{:keys [msg busy? on-confirm on-reject]}]
+  "单条对话消息渲染 (含矢量图表、追问胶囊、Markdown 表格、工具轨迹与待确认卡片)."
+  [{:keys [msg busy? on-confirm on-reject on-pick]}]
   (let [user? (= "user" (:role msg))
         traces (:tool_calls msg)
         pending (:pending_action msg)
@@ -152,16 +155,19 @@
                      :lineHeight 1.65 :fontSize 13.5 :wordBreak "break-word"
                      :background "var(--ant-color-primary, #1677ff)" :color "#ffffff"
                      :boxShadow "0 1px 2px rgba(0,0,0,0.06)"}
-                    {:padding "10px 14px" :borderRadius 12
+                    {:padding "12px 16px" :borderRadius 12
                      :background "var(--ant-color-bg-container, #ffffff)"
                      :color "var(--ant-color-text, #1f2937)"
                      :border "1px solid var(--ant-color-border-secondary, #e8e8e8)"
-                     :boxShadow "0 1px 2px rgba(0,0,0,0.04)"})]
+                     :boxShadow "0 1px 3px rgba(15,23,42,0.05)"})]
     [:div {:style {:display "flex" :justifyContent (if user? "flex-end" "flex-start")
                    :marginBottom 16 :gap 10}}
      (when-not user? [avatar-badge false])
-     [:div {:style {:maxWidth "80%" :minWidth 120}}
-      [:div {:style box-style} (if user? (:content msg) [md-view/render-markdown (:content msg)])]
+     [:div {:style {:maxWidth (if user? "75%" "90%") :minWidth (if user? 120 320) :width (when-not user? "90%")}}
+      [:div {:style box-style}
+       (if user?
+         (:content msg)
+         [md-view/render-markdown (:content msg) {:on-pick on-pick}])]
       (when (seq traces)
         [:div (for [[idx tr] (map-indexed vector traces)]
                 ^{:key (str (:message_id msg) "-" idx)} [tool-trace-item tr])])

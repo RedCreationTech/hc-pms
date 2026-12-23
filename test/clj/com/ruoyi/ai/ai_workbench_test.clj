@@ -170,7 +170,7 @@
       (let [guide (get-in (http-req :get "/api/ai/guide" admin nil) [:body :data])
             tools-res (get-in (http-req :get "/api/ai/tools" admin nil) [:body :data])]
         (is (str/ends-with? (:endpoint guide) "/api/mcp"))
-        (is (= 20 (count (:tools tools-res))))))
+        (is (= 21 (count (:tools tools-res))))))
 
     (testing "自然语言查询项目驾驶舱与列表返回 Markdown 表格与工具轨迹"
       (let [turn (get-in (http-req :post "/api/ai/workbench/chat" admin
@@ -220,3 +220,51 @@
         (is (contains? sources "workbench"))
         (is (contains? sources "debug"))
         (is (contains? sources "mcp"))))))
+
+
+(defn- extract-fenced-blocks
+  [text lang]
+  (let [re (re-pattern (str "(?s)```" lang "\\n(.*?)\\n```"))]
+    (mapv second (re-seq re (str text)))))
+
+
+(deftest ai-executive-charts-and-rbac-test
+  (let [admin (login! "admin")
+        limited (login! "ai_limited")
+        pa (pms/actor *pms-svc* {:user-id 1 :user-name "admin"})
+        _ (when-not (some #(= "DEMO-SEED-04" (:project_no %))
+                          (:rows (pms/projects *pms-svc* pa {:page 1 :size 20})))
+            (seed-project!))]
+    (testing "管理层经营全景简报返回合法图表协议与追问建议"
+      (let [turn (get-in (http-req :post "/api/ai/workbench/chat" admin
+                                   {:message "生成管理层经营全景简报" :confirm_write true})
+                         [:body :data])
+            am (:assistant_message turn)
+            charts (mapv #(json/parse-string % true) (extract-fenced-blocks (:content am) "chart"))
+            sugs (mapv #(json/parse-string % true) (extract-fenced-blocks (:content am) "suggestions"))]
+        (is (= "pms_executive_brief" (get-in am [:tool_calls 0 :tool])))
+        (is (some #(= "kpi" (:type %)) charts))
+        (is (some #(= "donut" (:type %)) charts))
+        (is (some #(= "hbar" (:type %)) charts))
+        (is (seq (first sugs)))))
+
+    (testing "驾驶舱/组合/目标/治理/交付/计划/接口/财务均输出结构化图表或表格而非裸JSON"
+      (doseq [prompt ["查看项目驾驶舱概览"
+                      "查看项目组合看板"
+                      "查看季度经营目标达成"
+                      "查看外部接口清单"
+                      "查看 DEMO-SEED-04 的治理风险与问题"
+                      "查看 DEMO-SEED-04 交付齐套"
+                      "查看 DEMO-SEED-04 排程计划"
+                      "查看 DEMO-SEED-04 财务四算"]]
+        (let [am (get-in (http-req :post "/api/ai/workbench/chat" admin
+                                   {:message prompt :confirm_write true})
+                           [:body :data :assistant_message])
+              txt (str (:content am))]
+          (is (not (str/includes? txt "```json")) (str "不应输出裸 JSON: " prompt))
+          (is (or (str/includes? txt "```chart") (str/includes? txt "| --- |"))
+              (str "应返回图表或表格: " prompt)))))
+
+    (testing "受限用户调用管理层简报与财务工具遵循严格 RBAC 隔离"
+      (is (= 403 (:status (http-req :post "/api/ai/workbench/chat" limited
+                                    {:message "生成管理层经营全景简报"})))))))

@@ -69,18 +69,21 @@
 
 
 (defn- compact-governance
-  "裁剪治理工作台体积, 保留章程, 预算对账, 追踪摘要, 干系人, 风险, 问题, 变更, Gate 与文档目录."
+  "裁剪治理工作台体积, 保留章程, 预算对账, 追踪摘要, 干系人, 风险, 问题, 变更, Gate/DQ 与文档目录."
   [ws]
   (select-keys ws [:charters :charter_budget_baseline :requirements :trace_summary
                    :scope_coverage :stakeholders :raci_conflicts :risks :issues
-                   :changes :gates :documents :meetings]))
+                   :changes :gates :gate_progress :dqs :documents :meetings]))
 
 
 (defn- compact-delivery
-  "裁剪工程交付读模型, 保留请购, 冻结 BOM 与齐套汇总, 装配步骤, 试验, 发运与现场任务."
+  "裁剪工程交付读模型, 保留请购, 冻结 BOM/齐套下钻, 采购分类, 订单匹配, 装配步骤, 试验, 发运, 出口与解冻."
   [ws]
-  (select-keys ws [:material_requests :boms :kitting_summary :assemblies
-                   :tests :shipments :surveys :handovers :site_tasks :service_cases]))
+  (select-keys ws [:material_requests :boms :kitting_summary :kitting_rollup
+                   :procurements :procurement_summary :order_matches :order_match_summary
+                   :export_requests :export_request_summary :unfreezes :unfreeze_summary
+                   :handover_g7 :assemblies :tests :shipments :surveys :handovers
+                   :site_tasks :service_cases]))
 
 
 (def ^:private registry
@@ -137,6 +140,24 @@
                      {:project (pms/project pms-service pa project_id)
                       :nodes   (pms/nodes pms-service pa project_id)
                       :members (pms/members pms-service pa project_id)}))}
+
+   {:name        "pms_executive_brief" :title "管理层经营全景简报" :module "pms" :risk :read
+    :description "聚合项目驾驶舱、项目组合分布、进度与齐套对比及授权季度经营目标，面向管理层生成多维图表简报。"
+    :perms       "pms:project:list"
+    :mode        :read
+    :input       [:map]
+    :handler     (fn [{:keys [pms-service]} actor _]
+                   (let [pa (pms-actor pms-service actor)
+                         can-target? (or (:admin? actor)
+                                         (contains? (:permissions actor) "pms:finance:query")
+                                         (contains? (:permissions actor) "pms:dashboard:query"))
+                         can-fin? (or (:admin? actor)
+                                      (contains? (:permissions actor) "pms:finance:query"))]
+                     {:dashboard (pms/dashboard pms-service pa)
+                      :portfolio (pms-portfolio/portfolio pms-service pa)
+                      :targets (when can-target? (pms-portfolio/targets pms-service pa))
+                      :finance_visible (boolean can-fin?)
+                      :generated_at (str (java.time.Instant/now))}))}
 
    {:name        "pms_portfolio" :title "项目组合看板" :module "pms" :risk :read
     :description "获取项目组合看板：查看授权范围内全部项目的进度、齐套率、试验结论、风险问题、关口与四算摘要。"

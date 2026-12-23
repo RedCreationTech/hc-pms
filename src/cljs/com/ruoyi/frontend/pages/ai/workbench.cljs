@@ -25,18 +25,26 @@
    [:h2 {:style {:margin "0 0 8px" :color "var(--ant-color-text, #1f2937)"}} "HC-PMS AI 智能工作台"]
    [:p {:style {:color "var(--ant-color-text-secondary, #64748b)" :marginBottom 22 :fontSize 13.5}}
     "用自然语言完成项目驾驶舱巡检、治理风险与问题穿透、受控登记及全局检索，严格遵循当前账号实时 RBAC 与项目成员权限。"]
-   [:div {:style {:display "grid" :gridTemplateColumns "repeat(2, 1fr)" :gap 10 :textAlign "left"}}
-    (for [{:keys [label prompt tag]} (take 6 logic/quick-prompts)]
-      ^{:key label}
-      [:div {:onClick #(on-pick prompt)
-             :style {:padding "12px 14px" :borderRadius 10 :cursor "pointer"
-                     :border "1px solid var(--ant-color-border-secondary, #e8e8e8)"
-                     :background "var(--ant-color-bg-container, #ffffff)"
-                     :boxShadow "0 1px 2px rgba(0,0,0,0.04)"}}
-       [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :marginBottom 4}}
-        [:strong {:style {:fontSize 13 :color "var(--ant-color-text, #1f2937)"}} label]
-        [:> Tag {:style {:margin 0}} tag]]
-       [:div {:style {:fontSize 12 :color "var(--ant-color-text-secondary, #64748b)"}} prompt]])]])
+   (let [render-cards (fn [items color]
+                        [:div {:style {:display "grid" :gridTemplateColumns "repeat(2, 1fr)" :gap 10 :textAlign "left"}}
+                         (for [{:keys [label prompt tag]} items]
+                           ^{:key label}
+                           [:div {:onClick #(on-pick prompt)
+                                  :style {:padding "12px 14px" :borderRadius 10 :cursor "pointer"
+                                          :border "1px solid var(--ant-color-border-secondary, #e8e8e8)"
+                                          :background "var(--ant-color-bg-container, #ffffff)"
+                                          :boxShadow "0 1px 2px rgba(0,0,0,0.04)"}}
+                            [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :marginBottom 4}}
+                             [:strong {:style {:fontSize 13 :color "var(--ant-color-text, #1f2937)"}} label]
+                             [:> Tag {:color color :style {:margin 0}} tag]]
+                            [:div {:style {:fontSize 12 :color "var(--ant-color-text-secondary, #64748b)"}} prompt]])])]
+     [:div {:style {:display "grid" :gap 14 :textAlign "left"}}
+      [:div
+       [:div {:style {:fontSize 12 :fontWeight 600 :color "#2563eb" :marginBottom 8}} "管理层经营洞察（可视化图表）"]
+       (render-cards (filterv #(= "executive" (:group %)) logic/quick-prompts) "blue")]
+      [:div
+       [:div {:style {:fontSize 12 :fontWeight 600 :color "#475569" :marginBottom 8}} "项目穿透与受控操作"]
+       (render-cards (take 4 (remove #(= "executive" (:group %)) logic/quick-prompts)) "default")]])])
 
 
 (defn- workbench-header
@@ -182,7 +190,7 @@
       (for [m messages]
         ^{:key (:message_id m)}
         [comp/message-bubble
-         {:msg m :busy? action-busy?
+         {:msg m :busy? action-busy? :on-pick on-pick
           :on-confirm #(handle-action! api/ai-confirm-action "操作已确认并真实执行" % set-action-busy! set-messages!)
           :on-reject #(handle-action! api/ai-reject-action "已取消该操作" % set-action-busy! set-messages!)}])
       [:div {:ref end-ref}]]

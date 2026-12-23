@@ -15,6 +15,8 @@
          "并优先通过已注册的工具获取实时业务数据。"
          "当前操作人：" (:user_name actor) "，当前时间：" (ai-common/now-str) "。"
          "严禁编造不存在的项目编号、金额或审批结果；遇到写操作请如实调用对应工具由系统弹框确认。"
+         "向管理层汇报或展示对比/占比/进度/KPI数据时，请输出 ```chart 围栏 JSON 块（支持 type: kpi / bar / grouped-bar / hbar / donut / gauge），"
+         "并在末尾用 ```suggestions 围栏输出 JSON 字符串数组（2-4条后续追问建议）。"
          (when (seq custom) (str "\n\n附加要求：" custom)))))
 
 
