@@ -5,7 +5,9 @@
     [com.ruoyi.domain.pms.governance.quality :as quality]
     [com.ruoyi.domain.pms.governance.store :as governance]
     [com.ruoyi.domain.pms.kernel :as kernel]
+    [com.ruoyi.ai.plan-generator :as ai-plan]
     [com.ruoyi.domain.pms.planning.baseline :as baseline]
+    [com.ruoyi.domain.pms.planning.builder :as builder]
     [com.ruoyi.domain.pms.planning.capacity :as capacity]
     [com.ruoyi.domain.pms.planning.earned-value :as ev]
     [com.ruoyi.domain.pms.planning.network :as network]
@@ -39,12 +41,53 @@
                                           governance/latest
                                           (filterv #(not= "discarded" (:status %))))
                         traces-by-task (group-by :target_id (filterv #(= "task" (:target_kind %)) traces))
-                        tasks (mapv #(merge % (get (:by-task bvar) (:task_id %) {}))
-                                    (mapv #(tasks/scope-read-model traces-by-task
-                                                                   (assoc % :node_paused (boolean (some->> (progress/task-node raw-tasks %) (contains? paused)))))
-                                          raw-tasks))
+                        sched-by-id (into {} (map (juxt :task_id identity) (get-in snapshot [:schedule :tasks])))
+                        raw-by-id (into {} (map (juxt :task_id identity) raw-tasks))
+                        deps-by-succ (group-by :successor_id (:dependencies snapshot))
+                        tree-meta (progress/tree-rollup raw-tasks)
+                        tasks (mapv (fn [t]
+                                      (let [tid (:task_id t)
+                                            sched (get sched-by-id tid)
+                                            meta (get tree-meta tid)
+                                            level (or (:wbs_level meta) 1)
+                                            preds (mapv (fn [d]
+                                                          (let [pt (get raw-by-id (:predecessor_id d))]
+                                                            {:dependency_id (:dependency_id d)
+                                                             :predecessor_id (:predecessor_id d)
+                                                             :wbs_code (:wbs_code pt)
+                                                             :name (:name pt)
+                                                             :dependency_type (:dependency_type d)
+                                                             :lag_days (:lag_days d)}))
+                                                        (get deps-by-succ tid))
+                                            scoped (tasks/scope-read-model traces-by-task
+                                                                           (assoc t :node_paused (boolean (some->> (progress/task-node raw-tasks t) (contains? paused)))))]
+                                        (merge scoped
+                                               (get (:by-task bvar) tid {})
+                                               {:planned_start (or (:start_date sched) (:start_date t))
+                                                :planned_end (or (:end_date sched) (:start_date t))
+                                                :total_float (:total_float sched)
+                                                :critical (boolean (:critical sched))
+                                                :wbs_level level
+                                                :child_count (or (:child_count meta) 0)
+                                                :rollup_percent (or (:rollup_percent meta) (or (:percent_complete t) 0))
+                                                :rollup_status (or (:rollup_status meta) (or (:status t) "todo"))
+                                                :plan_level_label (progress/plan-level-label (:task_type t) level)
+                                                :predecessors preds})))
+                                    raw-tasks)
                         nodes (vec (q :pms/nodes {:project_id (:project_id project)}))
                         stages (network/effective-stages q project)
+                        rollup (assoc (progress/rollup tasks nodes stages) :source (network/stage-weight-source q project))
+                        gate-count (count (governance/records q project "gate-template"))
+                        unpublished-count (if-not (get-in bvar [:summary :available])
+                                            (count raw-tasks)
+                                            (count (filter #(contains? #{"added" "behind" "ahead"} (:baseline_state %)) tasks)))
+                        plan-summary {:plan_count (count (filter #(= "summary" (:task_type %)) raw-tasks))
+                                      :task_count (count (filter #(= "task" (:task_type %)) raw-tasks))
+                                      :milestone_count (count (filter #(= "milestone" (:task_type %)) raw-tasks))
+                                      :gate_count gate-count
+                                      :unpublished_count unpublished-count
+                                      :total_count (count raw-tasks)
+                                      :overall_percent (:overall_percent rollup)}
                         today (str (java.time.LocalDate/now))
                         entries (q :finance/times {:project_id (:project_id project)})
                         evm (ev/earned-value raw-tasks (:schedule snapshot) (:calendar snapshot) entries nodes today)
@@ -53,7 +96,7 @@
                                       (ev/variance-coverage gov-actions))
                         overloads (capacity/overloads q project snapshot)]
                     (merge snapshot
-                           {:tasks tasks :nodes nodes :stages (or stages [])
+                           {:tasks tasks :nodes nodes :stages (or stages []) :plan_summary plan-summary
                             :stage_weight_source (network/stage-weight-source q project)
                             :stage_weights (first (governance/records q project "stage-weights"))
                             :node_pauses (governance/records q project "node-pause")
@@ -64,7 +107,7 @@
                                           (scope/statements (:scope_exclusions charter))
                                           (scope/statements (:acceptance_criteria charter)))
                             :baseline_variance (:summary bvar)
-                            :progress_rollup (assoc (progress/rollup tasks nodes stages) :source (network/stage-weight-source q project))
+                            :progress_rollup rollup
                             :plan_conflicts (network/conflicts raw-tasks (:schedule snapshot) nodes)
                             :earned_value evm :performance_variances variances
                             :variance_closure (ev/variance-closure-summary variances gov-actions)
@@ -221,6 +264,22 @@
 (def set-stage-weights!
   "项目级阶段权重覆盖 (B02)."
   network/set-stage-weights!)
+
+
+(def batch-create-plan!
+  "批量构建多级 WBS 计划树与依赖 (AI 草案落库/外部调用)."
+  builder/batch-create-plan!)
+
+
+(def clone-plan!
+  "从标杆项目复制多级计划树并按日期平移/倒排."
+  builder/clone-plan!)
+
+
+(defn ai-plan-draft!
+  "生成只读 AI 多级计划草案 (供渐进式预览与人工确认写入)."
+  [svc actor id body]
+  (ai-plan/generate-plan-draft! svc actor id body))
 
 
 (defn snapshot-now!

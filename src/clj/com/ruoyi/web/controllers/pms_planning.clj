@@ -135,3 +135,21 @@
   "手动生成进度快照与逾期提醒."
   [svc request]
   (http/invoke svc request #(planning/snapshot-now! %1 %2 (http/project-id request) (:body-params request))))
+
+
+(defn batch-create-plan
+  "受控批量写入多级 WBS 计划树与依赖."
+  [svc request]
+  (http/invoke svc request #(planning/batch-create-plan! %1 %2 (http/project-id request) (:body-params request))))
+
+
+(defn clone-plan
+  "从标杆项目复制多级计划树."
+  [svc request]
+  (http/invoke svc request #(planning/clone-plan! %1 %2 (http/project-id request) (:body-params request))))
+
+
+(defn ai-plan-draft
+  "生成只读 AI 多级计划草案."
+  [svc request]
+  (http/invoke svc request #(planning/ai-plan-draft! %1 %2 (http/project-id request) (:body-params request))))

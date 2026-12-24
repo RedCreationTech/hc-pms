@@ -490,11 +490,17 @@
         (is (= "manufacturing" (:stage kitting))))
       (is (= 8 (count (:gate_progress ws))))
       (is (every? #(= "not_started" (:status %)) (:gate_progress ws)))
-      ;; 计划容器: 8 个阶段 + 3 个结构节点计划, 带阶段/节点映射.
+      ;; 计划容器: 8 个阶段 + 3 个结构节点计划, 带阶段/节点映射; 单机计划容器嵌套在所属子项目容器下.
       (is (= 11 (:task_count instance)))
       (is (= 8 (count (filter :stage_code (:tasks plan)))))
       (is (= 3 (count (filter :node_id (:tasks plan)))))
       (is (every? #(= "summary" (:task_type %)) (:tasks plan)))
+      (let [by-node (into {} (map (juxt :node_id identity) (filter :node_id (:tasks plan))))
+            machine-node (first (filter #(= "machine" (:node_type %)) nodes))
+            parent-container (get by-node (:parent_id machine-node))
+            machine-container (get by-node (:node_id machine-node))]
+        (is (= (:task_id parent-container) (:parent_id machine-container)))
+        (is (= 2 (:wbs_level machine-container))))
       ;; 交付要求与收尾清单.
       (is (true? (:delivery_configured instance)))
       (is (= 3 (:closure_item_count instance)))

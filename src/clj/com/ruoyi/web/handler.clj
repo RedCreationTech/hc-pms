@@ -1,11 +1,134 @@
 (ns com.ruoyi.web.handler
   (:require
+    [clojure.java.io :as io]
     [clojure.string :as str]
     [com.ruoyi.web.middleware.core :as middleware]
     [integrant.core :as ig]
     [reitit.ring :as ring]
     [reitit.swagger-ui :as swagger-ui]
-    [ring.util.response :as response]))
+    [ring.util.mime-type :as mime]
+    [ring.util.response :as response])
+  (:import
+    (java.net URLDecoder)
+    (java.nio.file Files LinkOption Path)))
+
+
+(def ^:private docs-mime-types
+  {".html" "text/html; charset=utf-8"
+   ".htm"  "text/html; charset=utf-8"
+   ".js"   "application/javascript; charset=utf-8"
+   ".mjs"  "application/javascript; charset=utf-8"
+   ".css"  "text/css; charset=utf-8"
+   ".svg"  "image/svg+xml"
+   ".png"  "image/png"
+   ".jpg"  "image/jpeg"
+   ".jpeg" "image/jpeg"
+   ".webp" "image/webp"
+   ".gif"  "image/gif"
+   ".json" "application/json; charset=utf-8"
+   ".woff2" "font/woff2"
+   ".woff" "font/woff"
+   ".ico"  "image/x-icon"
+   ".pdf"  "application/pdf"})
+
+
+(defn- docs-content-type
+  [^Path file-path]
+  (let [name-str (str/lower-case (str (.getFileName file-path)))
+        dot-idx  (.lastIndexOf name-str ".")
+        ext      (when (nat-int? dot-idx) (subs name-str dot-idx))]
+    (or (get docs-mime-types ext)
+        (mime/ext-mime-type name-str)
+        "application/octet-stream")))
+
+
+(defn- safe-regular-file
+  [^Path root-path ^Path candidate]
+  (try
+    (let [norm (.normalize candidate)]
+      (when (and (.startsWith norm root-path)
+                 (Files/isRegularFile norm (make-array LinkOption 0)))
+        (let [real (.toRealPath norm (make-array LinkOption 0))]
+          (when (.startsWith real root-path)
+            real))))
+    (catch Exception _ nil)))
+
+
+(defn- resolve-docs-file
+  [^Path root-path ^String rel]
+  (let [candidate (.normalize (.resolve root-path rel))]
+    (when (.startsWith candidate root-path)
+      (if (or (str/blank? rel) (str/ends-with? rel "/"))
+        (safe-regular-file root-path (.resolve candidate "index.html"))
+        (or (safe-regular-file root-path candidate)
+            (safe-regular-file root-path (.resolve root-path (str rel ".html")))
+            (safe-regular-file root-path (.resolve candidate "index.html")))))))
+
+
+(defn- docs-file-response
+  [request ^Path file-path status cache-control]
+  (let [f            (.toFile file-path)
+        size         (.length f)
+        content-type (docs-content-type file-path)
+        headers      {"Content-Type"           content-type
+                      "Content-Length"         (str size)
+                      "Cache-Control"          cache-control
+                      "X-Content-Type-Options" "nosniff"}]
+    {:status  status
+     :headers headers
+     :body    (when (not= :head (:request-method request)) f)}))
+
+
+(defn wrap-docs-site
+  "当配置了 DOCS_SITE_DIR 且目录存在时, 将 /docs 及 /docs/* 映射为磁盘静态站点(支持 cleanUrls),
+   绕过 SPA fallback / JWT / operlog, 便于文档站点独立秒级热更新."
+  ([handler]
+   (wrap-docs-site handler (System/getenv "DOCS_SITE_DIR")))
+  ([handler docs-dir]
+   (let [root-dir (when (and (string? docs-dir) (not (str/blank? docs-dir)))
+                    (io/file docs-dir))]
+     (if-not (and root-dir (.isDirectory root-dir))
+       handler
+       (let [root-path (.toRealPath (.toPath root-dir) (make-array LinkOption 0))]
+         (fn [request]
+           (let [uri    (or (:uri request) "")
+                 method (:request-method request)]
+             (cond
+               (and (#{:get :head} method) (= uri "/docs"))
+               (response/redirect "/docs/")
+
+               (and (#{:get :head} method) (str/starts-with? uri "/docs/"))
+               (let [raw-rel (subs uri (count "/docs/"))
+                     decoded (try
+                               (URLDecoder/decode (str/replace raw-rel "+" "%2B") "UTF-8")
+                               (catch Exception _ nil))]
+                 (if (or (nil? decoded)
+                         (str/includes? decoded "\u0000")
+                         (str/includes? decoded "\\"))
+                   {:status  403
+                    :headers {"Content-Type" "text/plain; charset=utf-8"}
+                    :body    (when (not= :head method) "Forbidden")}
+                   (let [normalized-rel (str/replace decoded #"^/+" "")
+                         candidate      (.normalize (.resolve root-path normalized-rel))]
+                     (if-not (.startsWith candidate root-path)
+                       {:status  403
+                        :headers {"Content-Type" "text/plain; charset=utf-8"}
+                        :body    (when (not= :head method) "Forbidden")}
+                       (if-let [target (resolve-docs-file root-path normalized-rel)]
+                         (let [ct            (docs-content-type target)
+                               cache-control (if (and (str/starts-with? uri "/docs/assets/")
+                                                      (not (str/starts-with? ct "text/html")))
+                                               "public, max-age=3600"
+                                               "no-cache")]
+                           (docs-file-response request target 200 cache-control))
+                         (if-let [not-found (safe-regular-file root-path (.resolve root-path "404.html"))]
+                           (docs-file-response request not-found 404 "no-cache")
+                           {:status  404
+                            :headers {"Content-Type" "text/plain; charset=utf-8"}
+                            :body    (when (not= :head method) "Not found")}))))))
+
+               :else
+               (handler request)))))))))
 
 
 (defn- spa-not-found-handler
@@ -77,7 +200,8 @@
                       (constantly (-> {:status 406, :body "Not acceptable"}
                                       (response/content-type "text/plain")))}))
                  {:middleware [(middleware/wrap-base opts)]})
-        actual (wrap-no-cache-static actual)]
+        actual (wrap-no-cache-static actual)
+        actual (wrap-docs-site actual)]
     (reset! ring-handler-atom actual)
     ring-handler))
 

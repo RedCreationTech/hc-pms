@@ -209,10 +209,37 @@
            :title (s/text! item :title 200) :required (if (false? (:required item)) false true)}) items))
 
 
+(defn- wbs-blueprint!
+  [items]
+  (when-not (and (vector? items) (<= (count items) 200)) (r/fail! 400 "WBS蓝图最多200条"))
+  (mapv (fn [t]
+          (r/object! t [:wbs_code :name :task_type :parent_code :duration_days :stage_code :description])
+          {:wbs_code (s/text! t :wbs_code 64)
+           :name (s/text! t :name 200)
+           :task_type (s/enum! (or (:task_type t) "task") #{"summary" "task" "milestone"} "task_type")
+           :parent_code (s/optional-text! t :parent_code 64)
+           :duration_days (let [d (:duration_days t)] (if (integer? d) (max 0 (min 3650 d)) 0))
+           :stage_code (s/optional-text! t :stage_code 50)
+           :description (s/optional-text! t :description 1000)})
+        items))
+
+
+(defn- default-deps!
+  [items]
+  (when-not (and (vector? items) (<= (count items) 300)) (r/fail! 400 "默认依赖最多300条"))
+  (mapv (fn [d]
+          (r/object! d [:predecessor_code :successor_code :dependency_type :lag_days])
+          {:predecessor_code (s/text! d :predecessor_code 64)
+           :successor_code (s/text! d :successor_code 64)
+           :dependency_type (s/enum! (or (:dependency_type d) "FS") #{"FS" "SS" "FF" "SF"} "dependency_type")
+           :lag_days (let [l (:lag_days d)] (if (integer? l) l 0))})
+        items))
+
+
 (defn- template!
   [body]
   (r/object! body [:code :title :description :project_types :stages :structure :gate_templates :team_roles
-                   :document_categories :delivery :closure_items :reason])
+                   :document_categories :delivery :closure_items :wbs_blueprint :default_dependencies :reason])
   (let [types (:project_types body)]
     (when-not (and (vector? types) (seq types) (every? project-types types)) (r/fail! 400 "适用项目类别不合法"))
     {:code (s/text! body :code 100) :title (s/text! body :title 200)
@@ -222,7 +249,9 @@
      :team_roles (strings! (or (:team_roles body) []) "团队角色" 20)
      :document_categories (strings! (or (:document_categories body) []) "文档类别" 20)
      :delivery (delivery! (or (:delivery body) {:required_stages ["materials" "assembly" "quality" "shipment"] :required_test_types ["SIT" "FAT" "SAT"]}))
-     :closure_items (closure-items! (or (:closure_items body) []))}))
+     :closure_items (closure-items! (or (:closure_items body) []))
+     :wbs_blueprint (wbs-blueprint! (or (:wbs_blueprint body) []))
+     :default_dependencies (default-deps! (or (:default_dependencies body) []))}))
 
 
 (def placeholder

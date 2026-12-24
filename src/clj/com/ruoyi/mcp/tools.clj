@@ -341,7 +341,44 @@
                                        :hours hours
                                        :reviewer_id reviewer_id}
                                 (seq note) (assoc :note note))]
-                     (pms-time/submit! pms-service pa project_id body)))}])
+                     (pms-time/submit! pms-service pa project_id body)))}
+
+   {:name        "pms_batch_create_plan" :title "批量生成多级项目计划" :module "pms" :risk :write
+    :description "为指定项目批量创建 1-5 级 WBS 树状计划（含汇总计划、任务、里程碑）及无环前置依赖，支持按目标完工日自动倒排（需 read_write 令牌、pms:project:edit 权限及工作台二次确认）。"
+    :perms       "pms:project:edit"
+    :mode        :write
+    :input       [:map
+                  [:project_id {:description "项目 UUID"} [:string {:min 1}]]
+                  [:tasks {:description "任务列表（先父后子或带 parent_code），task_type 为 summary/task/milestone"}
+                   [:vector {:min 1 :max 200}
+                    [:map
+                     [:wbs_code [:string {:min 1 :max 64}]]
+                     [:name [:string {:min 1 :max 200}]]
+                     [:task_type [:enum "summary" "task" "milestone"]]
+                     [:parent_code {:optional true} [:maybe :string]]
+                     [:duration_days {:optional true} :int]
+                     [:start_date {:optional true} [:maybe :string]]
+                     [:stage_code {:optional true} [:maybe :string]]
+                     [:description {:optional true} [:maybe :string]]]]]
+                  [:dependencies {:optional true :description "前置依赖列表（仅连接非汇总节点）"}
+                   [:vector
+                    [:map
+                     [:predecessor_code :string]
+                     [:successor_code :string]
+                     [:dependency_type {:optional true} [:enum "FS" "SS" "FF" "SF"]]
+                     [:lag_days {:optional true} :int]]]]
+                  [:target_end_date {:optional true :description "可选目标完工日期 YYYY-MM-DD（自动倒排）"} [:maybe :string]]
+                  [:reason {:optional true :description "生成说明"} [:maybe :string]]]
+    :handler     (fn [{:keys [pms-service]} actor {:keys [project_id tasks dependencies target_end_date reason]}]
+                   (let [pa (pms-actor pms-service actor)
+                         ver (current-version pms-service pa project_id)
+                         body (cond-> {:version ver
+                                       :tasks (vec tasks)
+                                       :dependencies (vec (or dependencies []))
+                                       :source_type "ai_draft"}
+                                (seq target_end_date) (assoc :target_end_date target_end_date)
+                                (seq reason) (assoc :reason reason))]
+                     (pms-planning/batch-create-plan! pms-service pa project_id body)))}])
 
 
 (def ^:private registry-by-name

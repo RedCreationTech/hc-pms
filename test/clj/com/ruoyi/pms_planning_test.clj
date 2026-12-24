@@ -1314,6 +1314,44 @@
       (is (= v-before (version id)))
       (is (= v-before (:project_version model))))))
 
+
+(deftest wbs-five-level-tree-rollup-and-summary
+  (let [id (project!)
+        l1 (summary! id "A1.D")
+        l2 (summary! id "A1.D.01" l1)
+        l3 (summary! id "A1.D.01.01" l2)
+        l4 (summary! id "A1.D.01.01.01" l3)
+        l5 (summary! id "A1.D.01.01.01.01" l4)
+        t1 (:result (command! plan/create-task! id [] {:wbs_code "T-1" :name "设计任务" :task_type "task"
+                                                       :parent_id l5 :duration_days 2 :owner_id 9201}))
+        m1 (:result (command! plan/create-task! id [] {:wbs_code "M-1" :name "评审里程碑" :task_type "milestone"
+                                                       :parent_id l5 :duration_days 0 :owner_id 9201}))
+        _ (command! plan/create-dependency! id [] {:predecessor_id (:task_id t1) :successor_id (:task_id m1)
+                                                   :dependency_type "FS" :lag_days 0})
+        model (plan/read-plan *svc* (actor 9201) id)
+        by-code (into {} (map (juxt :wbs_code identity) (:tasks model)))
+        s (:plan_summary model)]
+    (is (= "一级计划" (:plan_level_label (by-code "A1.D"))))
+    (is (= 1 (:wbs_level (by-code "A1.D"))))
+    (is (= "二级计划" (:plan_level_label (by-code "A1.D.01"))))
+    (is (= "三级计划" (:plan_level_label (by-code "A1.D.01.01"))))
+    (is (= "四级计划" (:plan_level_label (by-code "A1.D.01.01.01"))))
+    (is (= "五级计划" (:plan_level_label (by-code "A1.D.01.01.01.01"))))
+    (is (= 5 (:wbs_level (by-code "A1.D.01.01.01.01"))))
+    (is (= "任务" (:plan_level_label (by-code "T-1"))))
+    (is (= 6 (:wbs_level (by-code "T-1"))))
+    (is (= "里程碑" (:plan_level_label (by-code "M-1"))))
+    (is (= "T-1" (:wbs_code (first (:predecessors (by-code "M-1"))))))
+    (is (= "FS" (:dependency_type (first (:predecessors (by-code "M-1"))))))
+    (is (some? (:planned_start (by-code "A1.D"))))
+    (is (some? (:planned_end (by-code "A1.D"))))
+    (is (= "todo" (:status (by-code "A1.D"))))
+    (is (= 5 (:plan_count s)))
+    (is (= 1 (:task_count s)))
+    (is (= 1 (:milestone_count s)))
+    (is (= 7 (:total_count s)))
+    (is (= 7 (:unpublished_count s)))))
+
 (deftest resource-load-leveling-is-derived-read-only
   (testing "纯函数口径: 各排定工作日负荷相同 -> level, peak-to-avg=1.0 cv=0 无空转日"
     (let [sched [{:task_id "a" :working_dates ["2026-09-21"]}

@@ -64,3 +64,14 @@ __pycache__/
 
 # 本地临时笔记 (不入库)
 doc/.local/
+
+# VitePress 选择性发布站点自动生成与构建产物 (仅保留配置与 published.json)
+docs-site/node_modules/
+docs-site/package-lock.json
+docs-site/src/posts/
+docs-site/src/index.md
+docs-site/src/archive.md
+docs-site/src/public/assets/
+docs-site/src/.vitepress/cache/
+docs-site/src/.vitepress/dist/
+docs-site/src/.vitepress/published-nav.mjs

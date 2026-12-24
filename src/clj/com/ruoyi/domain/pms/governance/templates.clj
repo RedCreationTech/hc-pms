@@ -60,15 +60,26 @@
 
 
 (defn- plan!
-  "主计划按阶段建容器, 子项目/单机各建一个带节点映射的容器 (B03 主/子/单机计划)."
+  "主计划按阶段建容器, 子项目/单机各建一个带节点映射的容器并沿结构父子嵌套 (B03 主/子/单机计划)."
   [q project actor template nodes]
-  (let [start (or (:start_date project) (str (LocalDate/now)))]
-    (vec (remove nil?
-                 (concat (for [stage (:stages template)]
-                           (container! q project actor start {:wbs_code (:code stage) :name (:name stage) :stage_code (:code stage)}))
-                         (for [node nodes]
-                           (container! q project actor start {:wbs_code (:node_code node) :name (str (:name node) "计划")
-                                                              :node_id (:node_id node)})))))))
+  (let [start (or (:start_date project) (str (LocalDate/now)))
+        stage-tasks (doall (for [stage (:stages template)]
+                             (container! q project actor start {:wbs_code (:code stage) :name (:name stage) :stage_code (:code stage)})))
+        existing-node-tasks (->> (q :planning/tasks {:project_id (:project_id project)})
+                                 (filter #(and (:node_id %) (= "summary" (:task_type %))))
+                                 (into {} (map (juxt :node_id :task_id))))
+        node-containers (atom existing-node-tasks)
+        node-tasks (doall (for [node nodes
+                                :let [parent-task-id (get @node-containers (:parent_id node))
+                                      created (container! q project actor start
+                                                          (cond-> {:wbs_code (:node_code node) :name (str (:name node) "计划")
+                                                                   :node_id (:node_id node)}
+                                                            parent-task-id (assoc :parent_id parent-task-id)))
+                                      tid (or (:task_id created)
+                                              (:task_id (q :planning/task-code {:project_id (:project_id project) :wbs_code (:node_code node)})))]]
+                            (do (when tid (swap! node-containers assoc (:node_id node) tid))
+                                created)))]
+    (vec (remove nil? (concat stage-tasks node-tasks)))))
 
 
 (defn- delivery!
@@ -112,6 +123,8 @@
                               {:code (:code template) :template_config_id (:id template) :template_revision (:revision template)
                                :title (:title template) :stages (:stages template) :team_roles (:team_roles template)
                                :document_categories (:document_categories template)
+                               :wbs_blueprint (or (:wbs_blueprint template) [])
+                               :default_dependencies (or (:default_dependencies template) [])
                                :node_count (count nodes) :gate_template_count (count gates) :task_count (count tasks)
                                :delivery_configured (boolean configuration) :closure_item_count closure-count
                                :reason (s/optional-text! body :reason 500)}

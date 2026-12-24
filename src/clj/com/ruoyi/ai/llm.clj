@@ -91,11 +91,14 @@
 
 (defn chat-completions!
   "向 OpenAI 兼容端点发送多轮对话与工具定义, 返回 {:content :tool-calls :usage :raw-message}."
-  [{:keys [base-url api-key model temperature timeout-ms]} messages tools]
+  [{:keys [base-url api-key model temperature timeout-ms max-tokens thinking response-format]} messages tools]
   (let [url (completions-url base-url)
         payload (cond-> {:model model
                          :messages messages
                          :temperature (parse-double-safe temperature 0.2)}
+                  max-tokens (assoc :max_tokens max-tokens)
+                  thinking (assoc :thinking thinking)
+                  response-format (assoc :response_format response-format)
                   (seq tools) (assoc :tools tools :tool_choice "auto"))
         {:keys [status body]} (try
                                 (post-json! url api-key payload timeout-ms)

@@ -1,0 +1,121 @@
+{
+  "site": {
+    "title": "HC-PMS 共识文档",
+    "subtitle": "面向客户与团队的工业项目管理系统设计、数据流与业务白皮书",
+    "description": "精选发布的产品共识文档库，支持全文检索与原生 Mermaid 架构图。",
+    "author": "红创 HC-PMS 团队",
+    "repoUrl": "https://github.com/RedCreationTech/hc-pms"
+  },
+  "docs": [
+    {
+      "slug": "shangshui-integration-architecture",
+      "source": "docs-site/custom-pages/shangshui-integration-architecture.md",
+      "title": "尚水智能 · 集成架构总览（①–㉖ 数字主线）",
+      "category": "架构与集成",
+      "audience": "尚水智能高层 / IT 与集成团队",
+      "date": "2026-12-24",
+      "featured": true,
+      "summary": "面向尚水智能（301513.SZ）的 HC-PMS 集成架构总览大图（含 PNG/SVG 原图），完整呈现 11 个外围系统、①–㉖ 共 26 条数字主线及 AI/MCP 生态。",
+      "published": true
+    },
+    {
+      "slug": "system-data-flow",
+      "source": "docs/pms/19-system-data-flow.md",
+      "title": "HC-PMS 系统数据流全景设计",
+      "category": "架构与集成",
+      "audience": "客户架构师 / 研发团队",
+      "date": "2026-12-24",
+      "featured": true,
+      "summary": "系统内部 6 大核心数据流（订单主链、工时四算、实时 RBAC 与双审批、只读派生看板、AI/MCP、物理表地图）及外部 8 大企业系统 22 项对接全景。",
+      "published": true
+    },
+    {
+      "slug": "business-process-guide",
+      "source": "docs/pms/20-business-process-guide.md",
+      "title": "HC-PMS 端到端业务过程全景详解",
+      "category": "产品与业务",
+      "audience": "客户高层 / PMO / 业务与实施团队",
+      "date": "2026-12-24",
+      "featured": true,
+      "summary": "面向跨部门交流的 9 大业务过程（售前交接→立项→计划→研发→齐套→装配试验→发运现场→例外治理→四算结项），含 6 张流程图、RACI 表、①–㉖ 联动对照与 10 项待拍板规则清单。",
+      "published": true
+    },
+    {
+      "slug": "intelligent-plan-authoring",
+      "source": "docs/pms/21-intelligent-plan-authoring.md",
+      "title": "HC-PMS 智能项目计划制定专题指南",
+      "category": "产品与业务",
+      "audience": "客户高层 / PMO / 项目经理 / 实施团队",
+      "date": "2026-12-24",
+      "featured": true,
+      "summary": "详述四种项目计划制定方式（0→5+ 级无缝树状 WBS、5 级标准模板蓝图、标杆项目复用与 AI 渐进式制定计划工作室），含流程图、MCP 工具 #22 与安全护栏。",
+      "published": true
+    },
+    {
+      "slug": "product-whitepaper",
+      "source": "docs/pms/HC-PMS-产品功能白皮书.md",
+      "title": "HC-PMS 产品功能白皮书与分角色指南",
+      "category": "产品与业务",
+      "audience": "客户管理层 / 关键用户",
+      "date": "2026-12-22",
+      "featured": true,
+      "summary": "从真实使用者视角拆解六大角色协作泳道、端到端功能覆盖与培训落地要点，避免晦涩技术术语。",
+      "published": true
+    },
+    {
+      "slug": "product-overview",
+      "source": "docs/pms/01-product-overview.md",
+      "title": "产品定位与建设边界",
+      "category": "产品与业务",
+      "audience": "客户决策层 / PMO",
+      "date": "2026-11-13",
+      "featured": false,
+      "summary": "明确非标装备订单项目边界、角色分工与目标交付范围，对齐双方建设预期。",
+      "published": true
+    },
+    {
+      "slug": "business-blueprint",
+      "source": "docs/pms/02-business-blueprint.md",
+      "title": "业务蓝图总览",
+      "category": "产品与业务",
+      "audience": "业务负责人 / 实施团队",
+      "date": "2026-11-13",
+      "featured": true,
+      "summary": "两级项目网络、三类计划基线、四算成本、五大过程管理与企业系统集成总览。",
+      "published": true
+    },
+    {
+      "slug": "c4-context",
+      "source": "docs/pms/03-c4-context.md",
+      "title": "C4 系统上下文与事实所有权",
+      "category": "架构与集成",
+      "audience": "IT / 集成负责人",
+      "date": "2026-11-13",
+      "featured": false,
+      "summary": "界定 HC-PMS 与 CRM、OA/IAM、PLM、SAP、MES、SRM、销服及 BI 的权威数据归属。",
+      "published": true
+    },
+    {
+      "slug": "user-guide",
+      "source": "docs/pms/12-user-guide.md",
+      "title": "系统操作体验指南（示例：未发布）",
+      "category": "操作手册",
+      "audience": "内部测试 / 试点用户",
+      "date": "2026-11-13",
+      "featured": false,
+      "summary": "将 published 改为 true 即可一键加入发布站点，当前默认不打包输出。",
+      "published": false
+    },
+    {
+      "slug": "domain-model",
+      "source": "docs/pms/05-domain-model.md",
+      "title": "领域模型设计（示例：未发布）",
+      "category": "架构与集成",
+      "audience": "内部后端研发",
+      "date": "2026-11-13",
+      "featured": false,
+      "summary": "内部工程设计文档示例，默认保持 published: false 不对外发布。",
+      "published": false
+    }
+  ]
+}

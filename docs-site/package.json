@@ -1,0 +1,20 @@
+{
+  "name": "hc-pms-docs-site",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "HC-PMS 选择性发布 Markdown 博客与共识文档站（VitePress + Mermaid）",
+  "scripts": {
+    "sync": "node scripts/sync-published.mjs",
+    "dev": "node scripts/sync-published.mjs && vitepress dev src --port 5173",
+    "build": "node scripts/sync-published.mjs && vitepress build src",
+    "build:subpath": "DOCS_BASE=/docs/ node scripts/sync-published.mjs && DOCS_BASE=/docs/ vitepress build src",
+    "deploy:gpu": "bash scripts/deploy-gpu.sh",
+    "preview": "vitepress preview src --port 4173"
+  },
+  "devDependencies": {
+    "mermaid": "^11.4.1",
+    "vitepress": "^1.6.3",
+    "vitepress-plugin-mermaid": "^2.0.17"
+  }
+}

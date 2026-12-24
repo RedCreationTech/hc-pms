@@ -6,6 +6,8 @@
     [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.pms.approval :as approval]
     [com.ruoyi.frontend.pages.pms.plan-forms :as forms]
+    [com.ruoyi.frontend.pages.pms.plan-ai-studio :as ai-studio]
+    [com.ruoyi.frontend.pages.pms.plan-tree :as plan-tree]
     [com.ruoyi.frontend.pages.pms.plan-views :as views]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -301,7 +303,7 @@
       (when-let [spi (get-in model [:earned_value :spi])] [antd/tag {:color (if (< spi 0.9) "red" "blue")} (str "SPI " spi)])]
      [antd/tabs {:items
                  [{:key "wbs" :label "WBS与排程" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
-                                                                       [task-section context] [dependency-section context] [views/gantt model]
+                                                                       [plan-tree/wbs-tree-section context] [dependency-section context] [views/gantt model]
                                                                        [baseline-variance-section context] [scope-coverage-section context] [skill-match-section context] [scope-statement-section context]])}
                   {:key "resources" :label "资源与日历" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
                                                                             [resource-section context] [allocation-section context]
@@ -318,14 +320,23 @@
         resource (shared/use-resource (str base "/planning") {} [revision])
         [dialog set-dialog!] (hooks/use-state nil)
         [comparing set-comparing!] (hooks/use-state nil)
+        [ai-open? set-ai-open!] (hooks/use-state false)
+        [clone-open? set-clone-open!] (hooks/use-state false)
         can-edit? (shared/use-permission "pms:project:edit")
         can-approve? (and (shared/use-permission "pms:plan:approve") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))
         editable? (and can-edit? (not (contains? #{"closed" "cancelled" "paused" "closing"} (:status project)))
                        (not= "submitted" (get-in resource [:data :plan_status])))
         context {:base base :model (:data resource) :project project :options options :editable? editable?
-                 :can-approve? can-approve? :can-feedback? can-edit? :open! set-dialog! :compare! set-comparing!}]
+                 :can-approve? can-approve? :can-feedback? can-edit? :open! set-dialog! :compare! set-comparing!
+                 :open-ai! #(set-ai-open! true) :open-clone! #(set-clone-open! true)}]
     [:div
      [w/resource-view resource (fn [_] [planning-content context])]
      (when dialog [w/mutation-dialog (merge dialog {:project project :on-close #(set-dialog! nil)
                                                     :on-saved (fn [_] (set-dialog! nil) (changed!))})])
-     (when comparing [views/baseline-diff base comparing #(set-comparing! nil)])]))
+     (when comparing [views/baseline-diff base comparing #(set-comparing! nil)])
+     (when ai-open? [ai-studio/ai-plan-modal {:base base :project project :model (:data resource)
+                                              :on-close #(set-ai-open! false)
+                                              :on-saved (fn [] (set-ai-open! false) (changed!))}])
+     (when clone-open? [ai-studio/clone-plan-modal {:base base :project project
+                                                    :on-close #(set-clone-open! false)
+                                                    :on-saved (fn [] (set-clone-open! false) (changed!))}])]))

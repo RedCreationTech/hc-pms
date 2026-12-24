@@ -1,0 +1,134 @@
+:root {
+  --vp-c-brand-1: #1677ff;
+  --vp-c-brand-2: #4096ff;
+  --vp-c-brand-3: #0958d9;
+  --vp-c-brand-soft: rgba(22, 119, 255, 0.12);
+  --vp-font-family-base: "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "Segoe UI", sans-serif;
+}
+
+.hc-post-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 22px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  font-size: 13px;
+  color: var(--vp-c-text-2);
+}
+
+.hc-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.hc-meta-item {
+  color: var(--vp-c-text-2);
+}
+
+.hc-home-note {
+  max-width: 1152px;
+  margin: 36px auto 0;
+  padding: 20px 24px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+}
+
+.hc-home-note h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.hc-home-note p {
+  margin: 0;
+  line-height: 1.75;
+  color: var(--vp-c-text-2);
+}
+
+.hc-archive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 16px;
+  margin: 14px 0 28px;
+}
+
+.hc-archive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  text-decoration: none !important;
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.hc-archive-card:hover {
+  border-color: var(--vp-c-brand-1);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+.hc-archive-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.hc-archive-date {
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+}
+
+.hc-archive-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+  line-height: 1.45;
+}
+
+.hc-archive-summary {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+  flex: 1;
+}
+
+.hc-archive-foot {
+  font-size: 12.5px;
+  color: var(--vp-c-text-3);
+}
+
+.hc-archive-foot span {
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+}
+
+/* Keep Mermaid diagrams crisp, centered, and scrollable on narrow screens */
+.mermaid {
+  margin: 20px 0;
+  padding: 16px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.dark .mermaid {
+  background: #f8fafc;
+}
+
+.vp-doc table {
+  display: table;
+  width: 100%;
+  font-size: 13.5px;
+}

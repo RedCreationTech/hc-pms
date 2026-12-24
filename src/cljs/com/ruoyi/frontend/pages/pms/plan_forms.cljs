@@ -5,6 +5,38 @@
     [com.ruoyi.frontend.pages.pms.widgets :as w]))
 
 
+(defn next-child-code
+  "根据父级编码与已有任务列表, 自动建议不冲突的下一子项 WBS 编码 (如 S2 -> S2.01, A1.D -> A1.D.01)."
+  [parent-code tasks]
+  (let [used (set (keep :wbs_code tasks))
+        prefix (if (str/blank? (or parent-code "")) "P" (str parent-code "."))]
+    (loop [n 1]
+      (let [candidate (str prefix (when (< n 10) "0") n)]
+        (if (contains? used candidate)
+          (recur (inc n))
+          candidate)))))
+
+
+(defn- parent-options
+  "生成带缩进层级的汇总父项下拉选项."
+  [tasks]
+  (let [summaries (filter #(= "summary" (:task_type %)) tasks)
+        by-id (into {} (map (juxt :task_id identity) summaries))
+        depth-of (fn [t]
+                   (loop [cur t d 0 seen #{}]
+                     (let [pid (:parent_id cur)]
+                       (if (or (nil? pid) (seen pid) (not (contains? by-id pid)) (> d 20))
+                         d
+                         (recur (get by-id pid) (inc d) (conj seen (:task_id cur)))))))
+        label-of (fn [t]
+                   (let [d (depth-of t)
+                         pad (apply str (repeat d "　"))
+                         arrow (when (pos? d) "└ ")
+                         lvl (get {0 "一级计划" 1 "二级计划" 2 "三级计划" 3 "四级计划" 4 "五级计划"} d (str (inc d) "级计划"))]
+                     (str pad arrow (:wbs_code t) " · " (:name t) "（" lvl "）")))]
+    (mapv (fn [t] {:value (:task_id t) :label (label-of t)}) (sort-by :wbs_code summaries))))
+
+
 (defn task-fields
   "选择汇总父项,责任人和明确的任务类型."
   [model options]
@@ -12,7 +44,7 @@
    {:key :name :label "任务名称" :required? true}
    {:key :task_type :label "任务类型" :type :select :required? true :options (w/choices ["summary" "task" "milestone"])}
    {:key :parent_id :label "汇总父项" :type :select
-    :options (w/options (filter #(= "summary" (:task_type %)) (:tasks model)) :task_id :name)}
+    :options (parent-options (:tasks model))}
    {:key :owner_id :label "责任人" :type :select :options (w/user-options (:users options))}
    {:key :node_id :label "结构节点 (主/子/单机计划)" :type :select
     :options (mapv #(hash-map :value (:node_id %) :label (str (:node_code %) " · " (:name %))) (:nodes model))
@@ -28,13 +60,15 @@
 
 
 (defn task-dialog
-  "构造任务新增或编辑配置."
-  [base model options task]
-  {:title (if task "编辑WBS任务" "新建WBS任务")
-   :path (str base "/tasks" (when task (str "/" (:task_id task))))
-   :method (if task :put :post) :fields (task-fields model options)
-   :initial (if task (select-keys task [:wbs_code :name :task_type :parent_id :owner_id :duration_days :start_date :description :node_id :stage_code :required_skills])
-                {:task_type "task" :duration_days 1})})
+  "构造任务新增或编辑配置 (可选第 5 参数 preset 用于从树节点预设父项与编码)."
+  ([base model options task]
+   (task-dialog base model options task nil))
+  ([base model options task preset]
+   {:title (if task "编辑WBS任务" "新建WBS任务")
+    :path (str base "/tasks" (when task (str "/" (:task_id task))))
+    :method (if task :put :post) :fields (task-fields model options)
+    :initial (if task (select-keys task [:wbs_code :name :task_type :parent_id :owner_id :duration_days :start_date :description :node_id :stage_code :required_skills])
+                 (merge {:task_type "task" :duration_days 1} preset))}))
 
 
 (defn dependency-dialog

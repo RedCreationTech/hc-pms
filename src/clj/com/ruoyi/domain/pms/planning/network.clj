@@ -4,6 +4,7 @@
   (:require
     [com.ruoyi.domain.pms.governance.store :as gov]
     [com.ruoyi.domain.pms.kernel :as kernel]
+    [com.ruoyi.domain.pms.planning.builder :as builder]
     [com.ruoyi.domain.pms.planning.progress :as progress]
     [com.ruoyi.domain.pms.planning.schedule :as schedule]
     [com.ruoyi.domain.pms.planning.store :as store]
@@ -131,12 +132,15 @@
   [q project actor node instance start counters]
   (let [tasks (store/rows q project :planning/tasks)
         by-code (into {} (map (juxt :wbs_code identity) tasks))
+        parent-container (when (:parent_id node)
+                           (first (filter #(and (= (:parent_id node) (:node_id %)) (= "summary" (:task_type %))) tasks)))
         container (or (by-code (:node_code node))
                       (first (filter #(and (= (:node_id node) (:node_id %)) (= "summary" (:task_type %))) tasks))
                       (tasks/create-record! q project actor
-                                            {:wbs_code (:node_code node) :name (str (:name node) "计划") :task_type "summary"
-                                             :duration_days 0 :start_date start
-                                             :node_id (:node_id node) :source_type "template" :description ""}))
+                                            (cond-> {:wbs_code (:node_code node) :name (str (:name node) "计划") :task_type "summary"
+                                                     :duration_days 0 :start_date start
+                                                     :node_id (:node_id node) :source_type "template" :description ""}
+                                              parent-container (assoc :parent_id (:task_id parent-container)))))
         applicable (filter #(some #{(:node_type node)} (stage-levels %)) (:stages instance))]
     (chain! q project actor container applicable
             (fn [stage] (str (:node_code node) "-" (:code stage)))
@@ -164,10 +168,18 @@
                        (derive-main-plan! q project actor main-stages start counters)
                        (doseq [node selected]
                          (derive-node-plan! q project actor node instance start counters))
-                       (when (and (empty? main-stages) (empty? selected)) (rules/fail! 409 "模板阶段没有可派生的层级"))
-                       {:node_count (count selected) :main_stage_count (count main-stages)
-                        :derived_count (count @(:created counters)) :skipped_count @(:skipped counters)
-                        :dependency_count @(:linked counters) :tasks @(:created counters)}))))
+                       (let [bp (:wbs_blueprint instance)
+                             bp-res (when (seq bp)
+                                      (builder/apply-batch! q project actor bp (or (:default_dependencies instance) [])
+                                                            {:default-source "template_blueprint"
+                                                             :default-start start}))]
+                         (when (and (empty? main-stages) (empty? selected) (empty? bp)) (rules/fail! 409 "模板阶段没有可派生的层级"))
+                         {:node_count (count selected) :main_stage_count (count main-stages)
+                          :derived_count (+ (count @(:created counters)) (or (:created_count bp-res) 0))
+                          :skipped_count (+ @(:skipped counters) (or (:skipped_count bp-res) 0))
+                          :dependency_count (+ @(:linked counters) (or (:dependency_count bp-res) 0))
+                          :blueprint_count (or (:created_count bp-res) 0)
+                          :tasks (into @(:created counters) (:tasks bp-res))})))) )
 
 
 (defn conflicts

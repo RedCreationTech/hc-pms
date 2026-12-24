@@ -170,7 +170,7 @@
       (let [guide (get-in (http-req :get "/api/ai/guide" admin nil) [:body :data])
             tools-res (get-in (http-req :get "/api/ai/tools" admin nil) [:body :data])]
         (is (str/ends-with? (:endpoint guide) "/api/mcp"))
-        (is (= 21 (count (:tools tools-res))))))
+        (is (= 22 (count (:tools tools-res))))))
 
     (testing "自然语言查询项目驾驶舱与列表返回 Markdown 表格与工具轨迹"
       (let [turn (get-in (http-req :post "/api/ai/workbench/chat" admin

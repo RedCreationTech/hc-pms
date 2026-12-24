@@ -1,0 +1,608 @@
+(ns com.ruoyi.frontend.pages.pms.plan-tree
+  "参照企业级多级项目计划树状表格 (0 项目计划 -> 一级..五级计划 -> 任务/里程碑) 的 WBS 视图."
+  (:require
+    [clojure.string :as str]
+    [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.pages.pms.plan-forms :as forms]
+    [com.ruoyi.frontend.pages.pms.shared :as shared]
+    [com.ruoyi.frontend.pages.pms.widgets :as w]
+    [reagent.core :as r]
+    [reagent.hooks :as hooks]))
+
+
+(def ^:private level-labels
+  {0 "项目计划" 1 "一级计划" 2 "二级计划" 3 "三级计划" 4 "四级计划" 5 "五级计划"})
+
+
+(defn- task-type-label
+  [row]
+  (cond
+    (:is_root row) "项目计划"
+    (= "summary" (:task_type row)) (get level-labels (:tree_depth row) (str (:tree_depth row) "级计划"))
+    (= "milestone" (:task_type row)) "里程碑"
+    :else "任务"))
+
+
+(defn- remove-dialog
+  [path title]
+  {:title title :path path :method :delete :fields []
+   :description "确认删除这条计划记录? 此操作将记录在项目审计轨迹中."})
+
+
+(defn- code-sort-key
+  [row]
+  [(or (:wbs_code row) "") (or (:name row) "")])
+
+
+(defn- root-row
+  [project model]
+  (let [sched (:schedule model)
+        rollup (:progress_rollup model)
+        pct (or (:overall_percent rollup) 0)]
+    {:tree_key "__root__"
+     :is_root true
+     :virtual? true
+     :task_type "summary"
+     :wbs_code (:project_no project)
+     :name (str (:name project) " -- 整体里程碑计划")
+     :owner_name (:manager_name project)
+     :planned_start (or (:start_date sched) (:start_date project))
+     :planned_end (or (:end_date sched) (:end_date project))
+     :rollup_percent pct
+     :rollup_status (or (:status project) "draft")
+     :status (or (:status project) "draft")
+     :tree_depth 0
+     :has_children false
+     :ancestors_last []
+     :is_last true}))
+
+
+(defn- attach-layout
+  "递归赋予树节点 depth / ancestors_last / is_last / has_children / tree_key 与 children."
+  [node children-map depth ancestors-last is-last]
+  (let [raw-children (get children-map (:tree_key node) [])
+        cnt (count raw-children)
+        next-ancestors (if (zero? depth) [] (conj ancestors-last is-last))]
+    (assoc node
+           :tree_depth depth
+           :ancestors_last next-ancestors
+           :is_last is-last
+           :has_children (pos? cnt)
+           :children (vec (map-indexed
+                            (fn [idx child]
+                              (attach-layout child children-map (inc depth) next-ancestors (= idx (dec cnt))))
+                            raw-children)))))
+
+
+(defn- build-default-tree
+  "严格依据 parent_id 构造真实 WBS 树, 根为项目级虚拟节点 (0 级)."
+  [project model]
+  (let [tasks (vec (or (:tasks model) []))
+        by-id (into {} (map (juxt :task_id identity) tasks))
+        items (mapv #(assoc % :tree_key (:task_id %)) tasks)
+        grouped (group-by (fn [t]
+                            (let [pid (:parent_id t)]
+                              (if (and pid (contains? by-id pid)) pid "__root__")))
+                          items)
+        sorted-map (into {} (map (fn [[k vs]] [k (vec (sort-by code-sort-key vs))]) grouped))]
+    (attach-layout (root-row project model) sorted-map 0 [] true)))
+
+
+(defn- roll-group-metrics
+  "为阶段×结构视图中的分组汇总节点聚合起止时间与进度."
+  [node]
+  (if-not (seq (:children node))
+    node
+    (let [kids (mapv roll-group-metrics (:children node))
+          starts (keep :planned_start kids)
+          ends (keep :planned_end kids)
+          leaf-pcts (map (fn [c]
+                           (let [d (max 1 (or (:duration_days c) 1))]
+                             [d (or (:rollup_percent c) (:percent_complete c) 0)]))
+                         kids)
+          wsum (reduce + 0 (map first leaf-pcts))
+          pct (if (pos? wsum) (int (Math/round (/ (reduce + 0 (map #(* (first %) (second %)) leaf-pcts)) wsum))) 0)
+          statuses (map #(or (:rollup_status %) (:status %) "todo") kids)
+          st (cond
+               (every? #(= "done" %) statuses) "done"
+               (some #(= "blocked" %) statuses) "blocked"
+               (or (some #(#{"in_progress" "done"} %) statuses) (pos? pct)) "in_progress"
+               :else "todo")]
+      (if (:virtual? node)
+        (assoc node
+               :children kids
+               :planned_start (or (:planned_start node) (when (seq starts) (first (sort starts))))
+               :planned_end (or (:planned_end node) (when (seq ends) (last (sort ends))))
+               :rollup_percent (if (:is_root node) (:rollup_percent node) pct)
+               :rollup_status (if (:is_root node) (:rollup_status node) st))
+        (assoc node :children kids)))))
+
+
+(defn- build-stage-structure-tree
+  "阶段×结构视图: 一级为阶段 (S1..S8), 下层按 主计划任务 + 子项目(sub) -> 单机(machine) -> 阶段任务 展示."
+  [project model]
+  (let [tasks (vec (or (:tasks model) []))
+        nodes (vec (or (:nodes model) []))
+        stages (vec (or (:stages model) []))
+        node-by-id (into {} (map (juxt :node_id identity) nodes))
+        task-by-id (into {} (map (juxt :task_id identity) tasks))
+        leaves (filterv #(not= "summary" (:task_type %)) tasks)
+        stage-summaries (->> tasks
+                             (filter #(and (= "summary" (:task_type %)) (some? (:stage_code %)) (nil? (:node_id %))))
+                             (into {} (map (juxt :stage_code identity))))
+        node-summaries (->> tasks
+                            (filter #(and (= "summary" (:task_type %)) (some? (:node_id %))))
+                            (into {} (map (juxt :node_id identity))))
+        inherit-stage (fn [t]
+                        (loop [cur t depth 0]
+                          (cond (nil? cur) nil
+                                (some? (:stage_code cur)) (:stage_code cur)
+                                (> depth 30) nil
+                                :else (recur (get task-by-id (:parent_id cur)) (inc depth)))))
+        inherit-node (fn [t]
+                       (loop [cur t depth 0]
+                         (cond (nil? cur) nil
+                               (some? (:node_id cur)) (:node_id cur)
+                               (> depth 30) nil
+                               :else (recur (get task-by-id (:parent_id cur)) (inc depth)))))
+        stage-codes (let [known (mapv :code stages)
+                          extra (distinct (keep inherit-stage leaves))]
+                      (vec (distinct (concat known extra))))
+        stage-name (into {} (map (juxt :code :name) stages))
+        make-children-for-stage
+        (fn [scode]
+          (let [stg-leaves (filterv #(= scode (inherit-stage %)) leaves)
+                main-leaves (->> stg-leaves
+                                 (filter #(nil? (inherit-node %)))
+                                 (sort-by code-sort-key)
+                                 (mapv #(assoc % :tree_key (str scode "::" (:task_id %)))))
+                leaves-by-node (group-by inherit-node (filter #(some? (inherit-node %)) stg-leaves))
+                relevant-nodes (let [direct (set (keys leaves-by-node))
+                                     with-anc (reduce (fn [acc nid]
+                                                        (loop [cur (get node-by-id nid) s acc d 0]
+                                                          (if (or (nil? cur) (= "main" (:node_type cur)) (> d 15))
+                                                            s
+                                                            (recur (get node-by-id (:parent_id cur)) (conj s (:node_id cur)) (inc d)))))
+                                                      direct direct)]
+                                 (filterv #(contains? with-anc (:node_id %)) nodes))
+                node-parent-key (fn [n]
+                                  (let [pid (:parent_id n)
+                                        pn (get node-by-id pid)]
+                                    (if (and pn (not= "main" (:node_type pn)))
+                                      (str scode "::node::" pid)
+                                      (str scode "::root"))))
+                sub-items (for [n (sort-by :node_code relevant-nodes)]
+                            (let [summary (get node-summaries (:node_id n))]
+                              {:tree_key (str scode "::node::" (:node_id n))
+                               :parent_group (node-parent-key n)
+                               :virtual? true
+                               :node_group? true
+                               :task_type "summary"
+                               :wbs_code (or (:node_code summary) (:node_code n))
+                               :name (:name n)
+                               :node_id (:node_id n)
+                               :stage_code scode
+                               :owner_name (:owner_name summary)
+                               :status "todo"
+                               :rollup_status "todo"
+                               :rollup_percent 0}))
+                node-leaf-items (for [[nid ls] leaves-by-node
+                                      t (sort-by code-sort-key ls)]
+                                  (assoc t :tree_key (str scode "::" (:task_id t))
+                                         :parent_group (str scode "::node::" nid)))
+                by-parent (group-by :parent_group (concat sub-items node-leaf-items))
+                build-sub (fn rec [parent-k]
+                            (vec (for [c (get by-parent parent-k [])]
+                                   (assoc c :children (rec (:tree_key c))))))]
+            (vec (concat (mapv #(assoc % :children []) main-leaves)
+                         (build-sub (str scode "::root"))))))
+        stage-nodes (vec (for [scode stage-codes
+                               :let [stg-summary (get stage-summaries scode)
+                                     kids (make-children-for-stage scode)]
+                               :when (or stg-summary (seq kids))]
+                           (if stg-summary
+                             (assoc stg-summary :tree_key (str "stg::" scode) :children kids)
+                             {:tree_key (str "stg::" scode)
+                              :virtual? true
+                              :task_type "summary"
+                              :wbs_code scode
+                              :name (or (stage-name scode) scode)
+                              :stage_code scode
+                              :status "todo"
+                              :rollup_status "todo"
+                              :rollup_percent 0
+                              :children kids})))
+        unassigned (->> leaves
+                        (filter #(nil? (inherit-stage %)))
+                        (sort-by code-sort-key)
+                        (mapv #(assoc % :tree_key (str "un::" (:task_id %)) :children [])))
+        root-kids (cond-> stage-nodes
+                    (seq unassigned) (conj {:tree_key "stg::__unassigned__"
+                                            :virtual? true
+                                            :task_type "summary"
+                                            :wbs_code "MISC"
+                                            :name "未归属阶段任务"
+                                            :status "todo"
+                                            :rollup_status "todo"
+                                            :rollup_percent 0
+                                            :children unassigned}))
+        raw-root (assoc (root-row project model) :children root-kids)
+        rolled (roll-group-metrics raw-root)
+        index-children (fn rec [node cmap]
+                         (let [kids (or (:children node) [])
+                               m (assoc cmap (:tree_key node) (mapv #(dissoc % :children) kids))]
+                           (reduce #(rec %2 %1) m kids)))]
+    (attach-layout (dissoc rolled :children) (index-children rolled {}) 0 [] true)))
+
+
+(defn- collect-expandable-keys
+  ([node] (collect-expandable-keys node 99))
+  ([node max-depth]
+   (loop [stack [node] acc #{}]
+     (if (empty? stack)
+       acc
+       (let [cur (peek stack)
+             rest-s (pop stack)
+             kids (:children cur)
+             add? (and (seq kids) (< (:tree_depth cur) max-depth))]
+         (recur (if add? (into rest-s kids) rest-s)
+                (if add? (conj acc (:tree_key cur)) acc)))))))
+
+
+(defn- matches-query?
+  [node q]
+  (let [lq (str/lower-case (str/trim (or q "")))]
+    (or (str/blank? lq)
+        (str/includes? (str/lower-case (or (:name node) "")) lq)
+        (str/includes? (str/lower-case (or (:wbs_code node) "")) lq)
+        (str/includes? (str/lower-case (or (:owner_name node) "")) lq))))
+
+
+(defn- filter-tree
+  [node q]
+  (let [lq (str/trim (or q ""))]
+    (if (str/blank? lq)
+      node
+      (let [kids (vec (keep #(filter-tree % lq) (:children node)))]
+        (when (or (:is_root node) (matches-query? node lq) (seq kids))
+          (let [cnt (count kids)
+                re-layout (fn rec [n depth anc last?]
+                            (let [cs (or (:children n) [])
+                                  nc (count cs)
+                                  nanc (if (zero? depth) [] (conj anc last?))]
+                              (assoc n :tree_depth depth :ancestors_last nanc :is_last last?
+                                     :has_children (pos? nc)
+                                     :children (vec (map-indexed #(rec %2 (inc depth) nanc (= %1 (dec nc))) cs)))))]
+            (re-layout (assoc node :children kids) 0 [] true)))))))
+
+
+(defn- flatten-visible
+  [node expanded-keys searching?]
+  (when node
+    (let [open? (or searching? (contains? expanded-keys (:tree_key node)))]
+      (into [(dissoc node :children)]
+            (when open?
+              (mapcat #(flatten-visible % expanded-keys searching?) (:children node)))))))
+
+
+(defn- avatar-color
+  [name-str]
+  (let [palette ["#1677ff" "#13c2c2" "#52c41a" "#722ed1" "#fa8c16" "#eb2f96"]
+        h (reduce #(+ (* 31 %1) (.charCodeAt (str %2) 0)) 0 (or name-str "U"))]
+    (nth palette (mod (Math/abs h) (count palette)))))
+
+
+(defn- node-icon
+  ([row] (node-icon row 6))
+  ([row mr]
+   (cond
+     (or (:is_root row) (= "summary" (:task_type row)))
+     [:span {:style {:display "inline-block" :width 8 :height 8 :borderRadius "50%"
+                     :background "#52c41a" :flexShrink 0 :marginRight mr}}]
+     (= "milestone" (:task_type row))
+     [:span {:style {:display "inline-block" :width 8 :height 8 :background "#1677ff"
+                     :transform "rotate(45deg)" :flexShrink 0 :marginRight mr}}]
+     :else
+     [:span {:style {:display "inline-block" :width 8 :height 8 :borderRadius 2
+                     :background "#fa8c16" :flexShrink 0 :marginRight mr}}])))
+
+
+(defn- tree-name-cell
+  [row expanded? toggle!]
+  (let [depth (or (:tree_depth row) 0)
+        anc (:ancestors_last row)
+        is-last (:is_last row)
+        has-kids (:has_children row)
+        line-color "#cbd5e1"
+        slot-w 20
+        trunk-x (fn [k] (+ 41 (* k slot-w)))]
+    ;; 注意: 外层 div 保持 position: static 且不设 overflow: hidden,
+    ;; 使绝对定位连线直接锚定到零纵向 padding 的 <td> 上, 跨行 100% 无缝贯通.
+    [:div {:style {:display "flex" :alignItems "center" :minHeight 40 :whiteSpace "nowrap"}}
+     ;; 1. 祖先层级持续竖线
+     (for [k (range (max 0 (dec depth)))
+           :when (not (nth anc k true))]
+       ^{:key (str "anc-" k)}
+       [:span {:style {:position "absolute" :left (trunk-x k) :top 0 :bottom -1
+                       :borderLeft (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}}])
+     ;; 2. 当前层级来自父级的竖线 + 横向折线 (├ or └)
+     (when (pos? depth)
+       [:<>
+        [:span {:style (merge {:position "absolute" :left (trunk-x (dec depth)) :top 0
+                               :borderLeft (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}
+                              (if is-last {:height "50%"} {:bottom -1}))}]
+        [:span {:style {:position "absolute" :left (trunk-x (dec depth)) :top "50%"
+                        :width (if has-kids 14 17)
+                        :borderTop (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}}]])
+     ;; 3. 已展开父节点的向下引出主干线 (从 [−] 正中心连到首条子项)
+     (when (and has-kids expanded?)
+       [:span {:style {:position "absolute" :left (trunk-x depth) :top "50%" :bottom -1
+                       :borderLeft (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}}])
+     ;; 层级号 (0 / 1 / 2 / 3 / 4 / 5)
+     [:span {:style {:width 20 :fontSize 11 :color "#8c8c8c" :textAlign "center"
+                     :fontVariantNumeric "tabular-nums" :flexShrink 0 :marginRight 4
+                     :position "relative" :zIndex 1}}
+      depth]
+     ;; 层级缩进占位
+     (when (pos? depth)
+       [:span {:style {:display "inline-block" :width (* depth slot-w) :flexShrink 0}}])
+     ;; 当前节点槽位: 有子项放 [−]/[+], 叶节点直接放图标让折线无缝衔接
+     [:span {:style {:display "inline-flex" :alignItems "center" :justifyContent "center"
+                     :width slot-w :flexShrink 0 :position "relative" :zIndex 1}}
+      (if has-kids
+        [:button {:type "button"
+                  :aria-label (if expanded? "折叠" "展开")
+                  :on-click (fn [e] (.stopPropagation e) (toggle! (:tree_key row)))
+                  :style {:width 14 :height 14 :lineHeight "11px" :fontSize 11 :padding 0
+                          :border "1px solid #91caff" :borderRadius 2 :background "#e6f4ff"
+                          :color "#1677ff" :cursor "pointer" :textAlign "center" :fontWeight 600}}
+         (if expanded? "−" "+")]
+        [node-icon row 0])]
+     ;; 有子项时图标紧跟在折叠按钮右侧
+     (if has-kids
+       [:span {:style {:display "inline-flex" :alignItems "center" :marginLeft 2 :marginRight 6 :flexShrink 0}}
+        [node-icon row 0]]
+       [:span {:style {:display "inline-block" :width 4 :flexShrink 0}}])
+     [:span {:title (:name row)
+             :style {:overflow "hidden" :textOverflow "ellipsis" :minWidth 0 :flex "0 1 auto"
+                     :color (cond (:is_root row) "#1677ff"
+                                  (= "summary" (:task_type row)) "#1f2328"
+                                  :else "#334155")
+                     :fontWeight (if (or (:is_root row) (= "summary" (:task_type row))) 600 400)}}
+      (:name row)]
+     (when (:critical row)
+       [antd/tag {:color "red" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "关键"])
+     (when (:node_paused row)
+       [antd/tag {:color "orange" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "暂停"])]))
+
+
+(defn- progress-bar-cell
+  [pct status]
+  (let [p (max 0 (min 100 (or pct 0)))
+        bar-color (cond (= status "blocked") "#ff4d4f"
+                        (>= p 100) "#52c41a"
+                        (pos? p) "#1677ff"
+                        :else "#d9d9d9")]
+    [:div {:style {:display "flex" :alignItems "center" :gap 8}}
+     [:div {:style {:flex 1 :height 6 :background "#f0f0f0" :borderRadius 3 :overflow "hidden" :minWidth 60}}
+      [:div {:style {:width (str p "%") :height "100%" :background bar-color :borderRadius 3 :transition "width 0.2s"}}]]
+     [:span {:style {:fontSize 12 :color "#595959" :minWidth 32 :textAlign "right" :fontVariantNumeric "tabular-nums"}}
+      (str p "%")]]))
+
+
+(defn- owner-cell
+  [owner-name]
+  (if (str/blank? (or owner-name ""))
+    [:span {:style {:color "#bfbfbf"}} "—"]
+    [:span {:style {:display "inline-flex" :alignItems "center" :gap 6 :whiteSpace "nowrap"}}
+     [:span {:style {:display "inline-flex" :alignItems "center" :justifyContent "center"
+                     :width 20 :height 20 :borderRadius "50%" :fontSize 11 :color "#fff"
+                     :background (avatar-color owner-name) :flexShrink 0}}
+      (subs owner-name 0 1)]
+     [:span {:style {:fontSize 12 :color "#334155"}} owner-name]]))
+
+
+(defn- kpi-strip
+  [summary]
+  (let [item (fn [label val color]
+               [:span {:style {:display "inline-flex" :alignItems "center" :gap 3 :fontSize 13 :color "#475569"}}
+                label
+                [:strong {:style {:color (or color "#1f2328") :fontVariantNumeric "tabular-nums"}}
+                 (str "[" (or val 0) "]")]
+                "条"])]
+    [:div {:style {:display "flex" :gap 16 :alignItems "center" :flexWrap "wrap"
+                   :padding "8px 12px" :background "#f8fafc" :border "1px solid #e2e8f0"
+                   :borderRadius 6 :marginBottom 12}}
+     (item "计划" (:plan_count summary) "#1677ff")
+     (item "任务" (:task_count summary) "#fa8c16")
+     (item "关口" (:gate_count summary) "#722ed1")
+     (item "里程碑" (:milestone_count summary) "#13c2c2")
+     (item "未发布计划" (:unpublished_count summary) (if (pos? (or (:unpublished_count summary) 0)) "#cf1322" "#389e0d"))
+     (when (some? (:overall_percent summary))
+       [:span {:style {:marginLeft "auto" :fontSize 12 :color "#64748b"}}
+        "整体进度：" [:strong {:style {:color "#1677ff"}} (str (:overall_percent summary) "%")]])]))
+
+
+(defn wbs-tree-section
+  "企业级多级树状项目计划工作台 (兼容原有 E2E 选择器与所有业务操作)."
+  [{:keys [base model options editable? can-feedback? project open! open-ai! open-clone!]}]
+  (let [[view-mode set-view-mode!] (hooks/use-state "default")
+        [query set-query!] (hooks/use-state "")
+        [depth-limit set-depth-limit!] (hooks/use-state 99)
+        [expanded set-expanded!] (hooks/use-state nil)
+        tasks (or (:tasks model) [])
+        raw-tree (if (= view-mode "stage")
+                   (build-stage-structure-tree project model)
+                   (build-default-tree project model))
+        all-keys (collect-expandable-keys raw-tree 99)
+        active-expanded (if (nil? expanded) all-keys expanded)
+        filtered (filter-tree raw-tree query)
+        searching? (not (str/blank? (str/trim (or query ""))))
+        rows (or (flatten-visible filtered active-expanded searching?) [])
+        apply-depth! (fn [d]
+                       (set-depth-limit! d)
+                       (set-expanded! (collect-expandable-keys raw-tree d)))
+        toggle! (fn [k]
+                  (set-expanded! (let [cur (if (nil? expanded) all-keys expanded)]
+                                   (if (contains? cur k) (disj cur k) (conj cur k)))))
+        summary (or (:plan_summary model)
+                    {:plan_count (count (filter #(= "summary" (:task_type %)) tasks))
+                     :task_count (count (filter #(= "task" (:task_type %)) tasks))
+                     :milestone_count (count (filter #(= "milestone" (:task_type %)) tasks))
+                     :gate_count 0
+                     :unpublished_count (count tasks)
+                     :overall_percent (get-in model [:progress_rollup :overall_percent] 0)})
+        columns
+        [{:title "名称" :key "name" :width 340 :fixed "left"
+          :onCell (fn [_ _] #js {:style #js {:padding "0 8px" :position "relative"}})
+          :render (fn [_ js-row]
+                    (let [row (js->clj js-row :keywordize-keys true)]
+                      (r/as-element [tree-name-cell row (or searching? (contains? active-expanded (:tree_key row))) toggle!])))}
+         {:title "类型" :key "plan_level_label" :width 92
+          :render (fn [_ js-row]
+                    (let [row (js->clj js-row :keywordize-keys true)]
+                      (r/as-element [:span {:style {:color (if (= "summary" (:task_type row)) "#1f2328" "#475569")
+                                                    :fontSize 12}}
+                                     (task-type-label row)])))}
+         {:title "状态" :key "status" :width 96
+          :render (fn [_ js-row]
+                    (let [row (js->clj js-row :keywordize-keys true)
+                          st (if (or (:is_root row) (= "summary" (:task_type row)))
+                               (or (:rollup_status row) (:status row))
+                               (:status row))]
+                      (r/as-element [w/badge st])))}
+         {:title "编码" :dataIndex "wbs_code" :width 180 :ellipsis true
+          :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12 :color "#334155"}} (shared/display-value v)]))}
+         {:title "前置任务" :key "predecessors" :width 210
+          :render (fn [_ js-row]
+                    (let [preds (js->clj (aget js-row "predecessors") :keywordize-keys true)]
+                      (if (seq preds)
+                        (r/as-element [:div {:style {:display "flex" :gap 4 :flexWrap "wrap" :overflow "hidden" :maxWidth "100%"}}
+                                       (for [p preds]
+                                         (let [lbl (str (or (:wbs_code p) "?") "(" (:dependency_type p) ")")]
+                                           ^{:key (:dependency_id p)}
+                                           [antd/tag {:title lbl
+                                                      :style {:marginRight 0 :fontSize 11 :maxWidth "100%"
+                                                              :overflow "hidden" :textOverflow "ellipsis" :whiteSpace "nowrap"}}
+                                            lbl]))])
+                        "—")))}
+         {:title "执行人" :key "owner_name" :width 155
+          :render (fn [_ js-row]
+                    (r/as-element [owner-cell (aget js-row "owner_name")]))}
+         {:title "计划开始时间" :dataIndex "planned_start" :width 115 :render shared/display-value}
+         {:title "计划完成时间" :dataIndex "planned_end" :width 115 :render shared/display-value}
+         {:title "实际进度" :key "progress" :width 145
+          :render (fn [_ js-row]
+                    (let [row (js->clj js-row :keywordize-keys true)
+                          pct (if (or (:is_root row) (= "summary" (:task_type row)))
+                                (or (:rollup_percent row) 0)
+                                (or (:percent_complete row) 0))
+                          st (if (or (:is_root row) (= "summary" (:task_type row)))
+                               (or (:rollup_status row) (:status row))
+                               (:status row))]
+                      (r/as-element [progress-bar-cell pct st])))}
+         {:title "实际开始/完成" :key "actual" :width 185
+          :render (fn [_ js-row]
+                    (let [a (aget js-row "actual_start") b (aget js-row "actual_end")]
+                      (if (or a b) (str (or a "—") " / " (or b "—")) "—")))}
+         {:title "来源" :dataIndex "source_type" :width 90
+          :render #(get {"derived" "模板派生" "template" "模板容器" "meeting_action" "会议行动"} % (or % "手工"))}
+         {:title "范围/基线" :key "scope_base" :width 185
+          :render (fn [_ js-row]
+                    (let [leaf? (aget js-row "scope_leaf")
+                          cov? (aget js-row "scope_covered")
+                          st (aget js-row "baseline_state")
+                          fv (aget js-row "baseline_finish_variance")
+                          virt? (aget js-row "virtual?")]
+                      (r/as-element
+                        (if virt?
+                          [:span {:style {:color "#bfbfbf"}} "—"]
+                          [:span {:style {:display "inline-flex" :gap 4 :flexWrap "wrap"}}
+                           (when leaf?
+                             [antd/tag {:color (if cov? "green" "orange") :style {:marginRight 0 :fontSize 11}}
+                              (if cov? "已覆盖" "未覆盖")])
+                           (when st
+                             [antd/tag {:color (case st "behind" "red" "ahead" "green" "added" "orange" "blue")
+                                        :style {:marginRight 0 :fontSize 11}}
+                              (str (get {"behind" "延后" "ahead" "提前" "added" "新增" "on_baseline" "持平"} st st)
+                                   (when (and (= "behind" st) (number? fv) (pos? fv)) (str "+" fv "天")))])]))))}
+         {:title "操作" :key "actions" :width 215 :fixed "right"
+          :render (fn [_ js-row]
+                    (let [row (js->clj js-row :keywordize-keys true)]
+                      (r/as-element
+                        [:div {:style {:display "flex" :alignItems "center" :gap 2 :whiteSpace "nowrap"}}
+                         (cond
+                           (:is_root row)
+                           (when editable?
+                             [w/edit-button "+ 一级计划"
+                              #(open! (forms/task-dialog base model options nil
+                                                         {:task_type "summary" :duration_days 0
+                                                          :wbs_code (forms/next-child-code "" tasks)}))])
+
+                           (:virtual? row)
+                           [:span {:style {:color "#bfbfbf" :fontSize 12}} "分组视图"]
+
+                           :else
+                           [:<>
+                            (when (and editable? (= "summary" (:task_type row)))
+                              [w/edit-button "+ 子项"
+                               #(open! (forms/task-dialog base model options nil
+                                                          {:parent_id (:task_id row)
+                                                           :wbs_code (forms/next-child-code (:wbs_code row) tasks)
+                                                           :stage_code (:stage_code row)
+                                                           :node_id (:node_id row)
+                                                           :task_type "task" :duration_days 1}))])
+                            (when editable?
+                              [w/edit-button "编辑" #(open! (forms/task-dialog base model options row))])
+                            (when editable?
+                              [w/edit-button "删除" #(open! (remove-dialog (str base "/tasks/" (:task_id row)) "删除WBS任务"))])
+                            (when (and can-feedback? (= "execution" (:status project)) (not= "summary" (:task_type row)))
+                              [w/edit-button "反馈进度" #(open! (forms/feedback-dialog base row))])])])))}]
+        scroll-x (reduce (fn [acc c] (+ acc (or (:width c) 120))) 0 columns)]
+    [shared/panel "项目计划与 WBS 树" "支持项目计划 → 一级至五级计划 → 任务/里程碑多级分解, 汇总节点自动卷积进度与状态"
+     (when editable?
+       [antd/space {:size 8 :wrap true}
+        (when open-ai!
+          [antd/button {:style {:borderColor "#1677ff" :color "#1677ff" :background "#f0f7ff" :fontWeight 600}
+                        :on-click open-ai!}
+           "✦ AI 智能制定计划"])
+        (when (seq (:stages model))
+          [antd/button {:on-click #(open! (forms/derive-dialog base))}
+           "模板派生计划"])
+        (when open-clone!
+          [antd/button {:on-click open-clone!}
+           "复用标杆计划"])
+        [antd/button {:on-click #(open! (forms/task-dialog base model options nil
+                                                           {:task_type "summary" :duration_days 0
+                                                            :wbs_code (forms/next-child-code "" tasks)}))}
+         "新建一级计划"]
+        [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil))}
+         "新建WBS任务"]])
+     [:div
+      [kpi-strip summary]
+      [:div {:style {:display "flex" :gap 10 :alignItems "center" :flexWrap "wrap" :marginBottom 12}}
+       [antd/input {:allowClear true :value query :placeholder "请输入搜索关键字 (编码 / 名称 / 执行人)"
+                    :on-change #(set-query! (.. % -target -value))
+                    :style {:width 260 :height 34 :minHeight 34}}]
+       [antd/select {:value view-mode :style {:width 155 :height 34 :minHeight 34}
+                     :on-change (fn [v] (set-view-mode! v) (set-expanded! nil))
+                     :options [{:value "default" :label "默认树状视图"}
+                               {:value "stage" :label "阶段×结构视图"}]}]
+       [antd/select {:value depth-limit :style {:width 125 :height 34 :minHeight 34}
+                     :on-change apply-depth!
+                     :options [{:value 99 :label "全部展开"}
+                               {:value 1 :label "展开到 1 级"}
+                               {:value 2 :label "展开到 2 级"}
+                               {:value 3 :label "展开到 3 级"}
+                               {:value 4 :label "展开到 4 级"}
+                               {:value 0 :label "全部折叠"}]}]
+       [:span {:style {:marginLeft "auto" :fontSize 12 :color "#8c8c8c"}}
+        (str "当前显示 " (count rows) " 行"
+             (when (= view-mode "stage") " · 阶段×结构视图为只读分组, 真实任务行可直接编辑/反馈"))]]
+      [antd/table {:rowKey (fn [^js r _] (or (.-tree_key r) (.-task_id r)))
+                   :size "small"
+                   :dataSource (clj->js rows)
+                   :pagination false
+                   :scroll {:x scroll-x}
+                   :locale {:emptyText "暂无计划记录"}
+                   :columns (clj->js columns)}]]]))

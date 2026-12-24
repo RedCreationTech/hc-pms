@@ -78,3 +78,74 @@
      :stages stage-rows
      :unassigned_task_count (count unassigned) :unassigned_percent (weighted-percent unassigned)
      :nodes node-rows}))
+
+
+(def ^:private level-labels
+  "汇总计划层级中文名称."
+  {1 "一级计划" 2 "二级计划" 3 "三级计划" 4 "四级计划" 5 "五级计划"})
+
+
+(defn plan-level-label
+  "根据任务类型与树深度生成计划层级标签."
+  [task-type level]
+  (case task-type
+    "summary" (get level-labels level (str level "级计划"))
+    "milestone" "里程碑"
+    "任务"))
+
+
+(defn- wbs-depth
+  "沿 parent_id 计算 1-based WBS 层级, 带环检测."
+  [by-id task-id]
+  (loop [id task-id seen #{} depth 1]
+    (let [pid (when-let [t (get by-id id)] (not-empty (:parent_id t)))]
+      (if (or (nil? pid) (seen pid) (not (contains? by-id pid)) (> depth 40))
+        depth
+        (recur pid (conj seen id) (inc depth))))))
+
+
+(defn- descendant-leaves
+  "收集某个汇总任务下所有后代非汇总任务 (带 visited 环守卫)."
+  [children-by-parent root-id]
+  (loop [stack (vec (get children-by-parent root-id)) seen #{root-id} leaves []]
+    (if (empty? stack)
+      leaves
+      (let [cur (peek stack)
+            rest-stack (pop stack)
+            tid (:task_id cur)]
+        (if (seen tid)
+          (recur rest-stack seen leaves)
+          (if (= "summary" (:task_type cur))
+            (recur (into rest-stack (get children-by-parent tid)) (conj seen tid) leaves)
+            (recur rest-stack (conj seen tid) (conj leaves cur))))))))
+
+
+(defn- rollup-status
+  "按后代叶子状态派生汇总节点展示状态 (不写库)."
+  [leaves percent]
+  (cond
+    (empty? leaves) "todo"
+    (every? #(= "done" (:status %)) leaves) "done"
+    (some #(= "blocked" (:status %)) leaves) "blocked"
+    (or (some #(#{"in_progress" "done"} (:status %)) leaves) (pos? percent)) "in_progress"
+    :else "todo"))
+
+
+(defn tree-rollup
+  "计算每个任务的树形只读派生信息: wbs_level / child_count / rollup_percent / rollup_status."
+  [tasks]
+  (let [by-id (into {} (map (juxt :task_id identity) tasks))
+        children-by-parent (group-by :parent_id tasks)]
+    (into {} (map (fn [t]
+                    (let [tid (:task_id t)
+                          level (wbs-depth by-id tid)
+                          child-count (count (get children-by-parent tid))]
+                      [tid (if (= "summary" (:task_type t))
+                             (let [leaves (descendant-leaves children-by-parent tid)
+                                   pct (weighted-percent leaves)]
+                               {:wbs_level level :child_count child-count
+                                :rollup_percent pct :rollup_status (rollup-status leaves pct)})
+                             {:wbs_level level :child_count child-count
+                              :rollup_percent (or (:percent_complete t) 0)
+                              :rollup_status (or (:status t) "todo")})]))
+                  tasks))))

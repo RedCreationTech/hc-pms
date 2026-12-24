@@ -113,3 +113,16 @@
 
 Gate 检查项例外放行 (B12/B15, 治理模块): `POST /governance/gates/:id/checks` 的每个检查项可带 `waived=true` 与 `waiver_reason` (必填, 最多 500 字): 例外项不能同时 `passed=true` (400), 例外项计入通过数并在 `gate_progress[].waived_checks` 单独标注; 提交与批准时的证据校验把 `passed` 或 `waived` 都视为通过, 但例外项缺少说明 409. 检查项目录 (assembly-test-handover AT-1..AT-4, sat-confirm SAT-1..SAT-5) 为工程默认, 企业口径待业务批准.
 
+## 智能计划编制: 5级模板蓝图、标杆复用与 AI 渐进式建树
+
+| 操作 | 路径 | 请求字段 | 权限 |
+| --- | --- | --- | --- |
+| AI 生成只读计划草案 | POST /planning/ai-draft | prompt?, depth? (3–5, 默认 5), start_date?, target_end_date? (可选倒排) | `pms:project:edit` |
+| 原子批量写入多级计划 | POST /planning/batch-create | version, tasks[], dependencies[], source_type?, target_end_date?, reason? | `pms:project:edit` |
+| 克隆标杆项目计划树 | POST /planning/clone | version, source_project_id, start_date?, target_end_date?, reason? | `pms:project:edit` |
+
+- **只读推演 (`ai-draft`)**: 优先调用当前激活的 OpenAI 兼容大模型（对思考模型显式传入 `thinking: {type: "disabled"}` 与 `response_format: {type: "json_object"}`, `max_tokens: 4096`, `timeout_ms: 75000`）; 自动清洗编码/类型/工期/无环依赖并试算 CPM 排程 (`schedule_preview`) 及可选 `target_end_date` 倒排。外部模型不可用或异常时自动降级为内置工业装备 5 级排程引擎并返回 `fallback: true` 与 `fallback_reason`。不写数据库。
+- **原子批量写入 (`batch-create`)**: 校验项目 `version`（冲突 409）, 按父子拓扑序插入多级节点与逻辑依赖（遇环 400）, 同步递增 `plan_revision` 并记录审计。供前端 AI 工作室确认提交与 MCP 工具 #22 `pms_batch_create_plan`（带 `confirm_write` 二次确认护栏）共同复用。
+- **标杆项目克隆 (`clone`)**: 校验源项目可读权限, 完整复制源项目 1–5 级 WBS 节点与依赖, 自动替换编码前缀为目标项目编号并按 `start_date` 平移或按 `target_end_date` 倒排。
+- **5 级模板蓝图 (`wbs_blueprint` / `default_dependencies`)**: 平台模板（内置 `TPL-SHANGSHUI-LINE`）实例化时保存蓝图快照, `POST /planning/derive` 幂等物化蓝图节点与默认 `FS/SS` 依赖。
+

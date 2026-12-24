@@ -416,6 +416,7 @@
         "pms_global_search" (format-search d)
         "pms_my_todo" (format-todo d)
         ("pms_create_risk" "pms_create_issue" "pms_log_timesheet") (format-write-result tool-name d)
+        "pms_batch_create_plan" (str "### 已成功写入多级项目计划\n\n" (md-table ["指标" "数量"] [["新建任务/计划" (get-in d [:result :created_count] 0)] ["跳过重复编码" (get-in d [:result :skipped_count] 0)] ["建立前置依赖" (get-in d [:result :dependency_count] 0)] ["最新项目版本" (or (:project_version d) "-")]]))
         (str "已执行 `" tool-name "`，核心结果如下：\n\n"
              (md-table ["字段" "值"]
                        (for [[k v] (take 12 (if (map? d) d {:result d}))]

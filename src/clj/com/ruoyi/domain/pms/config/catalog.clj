@@ -102,6 +102,55 @@
     :delivery {:required_stages ["materials" "assembly" "quality" "shipment"] :required_test_types ["SIT" "FAT" "SAT"]}
     :closure_items [{:kind "check" :title "整线交付物清单归档" :required true} {:kind "check" :title "四算决算已批准" :required true}
                     {:kind "check" :title "客户遗留问题移交" :required true}]}
+   {:code "TPL-SHANGSHUI-LINE" :title "新能源装备整线 5 级标准计划模板"
+    :description "预置 5 级工业 WBS 蓝图（立项→设计准备/长周期预投→研发设计→单元→产品线→单机细分→齐套G4→六步装配→SIT/FAT→发运交底G7/SAT）与 FS/SS 默认依赖"
+    :project_types ["line" "equipment"] :stages order-stages
+    :structure [{:node_type "sub" :suffix "U1" :name "制浆主线单元" :machines [{:suffix "M1" :name "双行星搅拌机#1"} {:suffix "M2" :name "涂布辊压机#2"}]}
+                {:node_type "sub" :suffix "U2" :name "配料输送单元" :machines []}]
+    :gate_templates (gate-templates ["requirement-confirm" "host-summary" "attachment-summary" "kitting" "assembly-test-handover" "fat-confirm" "handover" "sat-confirm"])
+    :team_roles ["项目经理" "整线工艺负责人" "机械负责人" "电气负责人" "软件负责人" "质量工程师" "采购接口人" "现场经理"]
+    :document_categories ["立项" "设计" "DQ" "制造" "验证" "过程" "现场"]
+    :delivery {:required_stages ["materials" "assembly" "quality" "shipment"] :required_test_types ["SIT" "FAT" "SAT"]}
+    :closure_items [{:kind "check" :title "整线交付物清单归档" :required true} {:kind "check" :title "四算决算已批准" :required true}
+                    {:kind "check" :title "客户遗留问题移交" :required true}]
+    :wbs_blueprint [{:wbs_code "BP.A" :name "立项管理" :task_type "summary" :duration_days 0 :stage_code "S1"}
+                    {:wbs_code "BP.A.01" :name "项目章程与团队任命" :task_type "task" :parent_code "BP.A" :duration_days 3 :stage_code "S1"}
+                    {:wbs_code "BP.B" :name "费用与预算管理" :task_type "summary" :duration_days 0 :stage_code "S1"}
+                    {:wbs_code "BP.B.01" :name "概算转预算基线评审" :task_type "task" :parent_code "BP.B" :duration_days 3 :stage_code "S1"}
+                    {:wbs_code "BP.C" :name "设计准备与长周期预投" :task_type "summary" :duration_days 0 :stage_code "S1"}
+                    {:wbs_code "BP.C.01" :name "长周期物料预投" :task_type "task" :parent_code "BP.C" :duration_days 5 :stage_code "S1"}
+                    {:wbs_code "BP.C.02" :name "原材料预投" :task_type "task" :parent_code "BP.C" :duration_days 4 :stage_code "S1"}
+                    {:wbs_code "BP.D" :name "研发设计" :task_type "summary" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01" :name "新能源装备事业单元" :task_type "summary" :parent_code "BP.D" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01" :name "高效制浆整线产品线" :task_type "summary" :parent_code "BP.D.01" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.01" :name "双行星搅拌机#1" :task_type "summary" :parent_code "BP.D.01.01" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.01.01" :name "主机详细设计包" :task_type "summary" :parent_code "BP.D.01.01.01" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.01.01.01" :name "机械结构出图与BOM" :task_type "task" :parent_code "BP.D.01.01.01.01" :duration_days 12 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.01.01.02" :name "电气控制与PLC程序" :task_type "task" :parent_code "BP.D.01.01.01.01" :duration_days 10 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.01.01.03" :name "DQ设计确认里程碑" :task_type "milestone" :parent_code "BP.D.01.01.01.01" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.02" :name "涂布辊压机#2" :task_type "summary" :parent_code "BP.D.01.01" :duration_days 0 :stage_code "S2"}
+                    {:wbs_code "BP.D.01.01.02.01" :name "整线联机接口设计" :task_type "task" :parent_code "BP.D.01.01.02" :duration_days 8 :stage_code "S2"}
+                    {:wbs_code "BP.F" :name "零件齐套管理 (G4)" :task_type "summary" :duration_days 0 :stage_code "S3"}
+                    {:wbs_code "BP.F.01" :name "冻结BOM与六类采购跟进" :task_type "task" :parent_code "BP.F" :duration_days 10 :stage_code "S3"}
+                    {:wbs_code "BP.F.02" :name "齐套确认G4里程碑" :task_type "milestone" :parent_code "BP.F" :duration_days 0 :stage_code "S3"}
+                    {:wbs_code "BP.G" :name "车间六步装配与试验" :task_type "summary" :duration_days 0 :stage_code "S4"}
+                    {:wbs_code "BP.G.01" :name "上岛装配与双交检" :task_type "task" :parent_code "BP.G" :duration_days 14 :stage_code "S4"}
+                    {:wbs_code "BP.G.02" :name "SIT联调与FAT出厂验收" :task_type "task" :parent_code "BP.G" :duration_days 8 :stage_code "S5"}
+                    {:wbs_code "BP.H" :name "发运交底与现场SAT" :task_type "summary" :duration_days 0 :stage_code "S7"}
+                    {:wbs_code "BP.H.01" :name "发运放行/交底G7/现场SAT" :task_type "task" :parent_code "BP.H" :duration_days 10 :stage_code "S7"}
+                    {:wbs_code "BP.H.02" :name "客户终验与结项归档" :task_type "milestone" :parent_code "BP.H" :duration_days 0 :stage_code "S8"}]
+    :default_dependencies [{:predecessor_code "BP.A.01" :successor_code "BP.B.01" :dependency_type "SS" :lag_days 0}
+                           {:predecessor_code "BP.A.01" :successor_code "BP.C.01" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.C.01" :successor_code "BP.C.02" :dependency_type "SS" :lag_days 1}
+                           {:predecessor_code "BP.C.01" :successor_code "BP.D.01.01.01.01.01" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.D.01.01.01.01.01" :successor_code "BP.D.01.01.01.01.02" :dependency_type "SS" :lag_days 2}
+                           {:predecessor_code "BP.D.01.01.01.01.02" :successor_code "BP.D.01.01.01.01.03" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.D.01.01.01.01.03" :successor_code "BP.F.01" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.F.01" :successor_code "BP.F.02" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.F.02" :successor_code "BP.G.01" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.G.01" :successor_code "BP.G.02" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.G.02" :successor_code "BP.H.01" :dependency_type "FS" :lag_days 0}
+                           {:predecessor_code "BP.H.01" :successor_code "BP.H.02" :dependency_type "FS" :lag_days 0}]}
    {:code "TPL-SERVICE" :title "技术服务项目" :description "无制造与发运环节, 以现场服务与验收为主"
     :project_types ["service"]
     :stages [{:code "V1" :name "需求确认" :weight 20} {:code "V2" :name "服务实施" :weight 60} {:code "V3" :name "验收关闭" :weight 20}]
