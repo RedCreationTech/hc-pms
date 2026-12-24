@@ -6,6 +6,7 @@
     [com.ruoyi.frontend.pages.pms.plan-forms :as forms]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
+    [re-frame.core :as rf]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
 
@@ -372,8 +373,12 @@
       (:name row)]
      (when (:critical row)
        [antd/tag {:color "red" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "关键"])
-     (when (:node_paused row)
-       [antd/tag {:color "orange" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "暂停"])]))
+     (when (or (:node_paused row) (= "paused" (:status row)))
+       [antd/tag {:color "orange" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "暂停"])
+     (when (= "cancelled" (:status row))
+       [antd/tag {:color "default" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "已取消"])
+     (when (and (not (:is_root row)) (not= "summary" (:task_type row)) (nil? (:owner_id row)))
+       [:span {:title "未指派负责人" :style {:marginLeft 5 :color "#fa8c16" :fontWeight 700 :fontSize 12}} "(!)"])]))
 
 
 (defn- progress-bar-cell
@@ -430,6 +435,25 @@
         [query set-query!] (hooks/use-state "")
         [depth-limit set-depth-limit!] (hooks/use-state 99)
         [expanded set-expanded!] (hooks/use-state nil)
+        [selected-ids set-selected-ids!] (hooks/use-state [])
+        [batch-busy? set-batch-busy!] (hooks/use-state false)
+        run-batch! (fn [action label]
+                     (when (and (seq selected-ids) (not batch-busy?))
+                       (set-batch-busy! true)
+                       (shared/request! :post (str base "/planning/batch-action")
+                                        {:version (:version project)
+                                         :action action
+                                         :task_ids (vec selected-ids)
+                                         :reason (str "WBS 树批量" label)}
+                                        (fn [_]
+                                          (set-batch-busy! false)
+                                          (set-selected-ids! [])
+                                          (antd/success! (str "已批量" label " " (count selected-ids) " 条任务"))
+                                          (when-let [cb (:on-refresh project)] (cb))
+                                          (js/window.dispatchEvent (js/CustomEvent. "pms-plan-refresh")))
+                                        (fn [msg]
+                                          (set-batch-busy! false)
+                                          (antd/error! (str "批量操作失败：" msg))))))
         tasks (or (:tasks model) [])
         raw-tree (if (= view-mode "stage")
                    (build-stage-structure-tree project model)
@@ -453,12 +477,12 @@
                      :unpublished_count (count tasks)
                      :overall_percent (get-in model [:progress_rollup :overall_percent] 0)})
         columns
-        [{:title "名称" :key "name" :width 340 :fixed "left"
+        [{:title "名称" :key "name" :width 320
           :onCell (fn [_ _] #js {:style #js {:padding "0 8px" :position "relative"}})
           :render (fn [_ js-row]
                     (let [row (js->clj js-row :keywordize-keys true)]
                       (r/as-element [tree-name-cell row (or searching? (contains? active-expanded (:tree_key row))) toggle!])))}
-         {:title "类型" :key "plan_level_label" :width 92
+         {:title "类型" :key "plan_level_label" :width 96
           :render (fn [_ js-row]
                     (let [row (js->clj js-row :keywordize-keys true)]
                       (r/as-element [:span {:style {:color (if (= "summary" (:task_type row)) "#1f2328" "#475569")
@@ -501,6 +525,13 @@
                                (or (:rollup_status row) (:status row))
                                (:status row))]
                       (r/as-element [progress-bar-cell pct st])))}
+         {:title "进度偏差" :key "variance" :width 95
+          :render (fn [_ js-row]
+                    (let [fv (aget js-row "baseline_finish_variance")]
+                      (if (and (number? fv) (not (zero? fv)))
+                        (r/as-element [antd/tag {:color (if (pos? fv) "red" "green") :style {:marginRight 0 :fontSize 11}}
+                                       (str (when (pos? fv) "+") fv "天")])
+                        "—")))}
          {:title "实际开始/完成" :key "actual" :width 185
           :render (fn [_ js-row]
                     (let [a (aget js-row "actual_start") b (aget js-row "actual_end")]
@@ -557,7 +588,10 @@
                             (when editable?
                               [w/edit-button "删除" #(open! (remove-dialog (str base "/tasks/" (:task_id row)) "删除WBS任务"))])
                             (when (and can-feedback? (= "execution" (:status project)) (not= "summary" (:task_type row)))
-                              [w/edit-button "反馈进度" #(open! (forms/feedback-dialog base row))])])])))}]
+                              [w/edit-button "反馈进度" #(open! (forms/feedback-dialog base row))])
+                            (when (and (not= "summary" (:task_type row))
+                                       (re-find #"预投|包材|直发|交货|出口|物料匹配" (str (:name row))))
+                              [w/edit-button "业务单据→" #(rf/dispatch [:navigate :pms-project {:id (:project_id project) :tab "delivery"}])])])])))}]
         scroll-x (reduce (fn [acc c] (+ acc (or (:width c) 120))) 0 columns)]
     [shared/panel "项目计划与 WBS 树" "支持项目计划 → 一级至五级计划 → 任务/里程碑多级分解, 汇总节点自动卷积进度与状态"
      (when editable?
@@ -596,10 +630,21 @@
                                {:value 3 :label "展开到 3 级"}
                                {:value 4 :label "展开到 4 级"}
                                {:value 0 :label "全部折叠"}]}]
+       (when (and editable? (seq selected-ids))
+         [antd/space {:size 6}
+          [antd/tag {:color "blue" :style {:marginRight 0}} (str "已选 " (count selected-ids) " 条")]
+          [antd/button {:size "small" :loading batch-busy? :on-click #(run-batch! "pause" "暂停")} "批量暂停"]
+          [antd/button {:size "small" :loading batch-busy? :on-click #(run-batch! "resume" "重启")} "批量重启"]
+          [antd/button {:size "small" :danger true :loading batch-busy? :on-click #(run-batch! "cancel" "取消")} "批量取消"]])
        [:span {:style {:marginLeft "auto" :fontSize 12 :color "#8c8c8c"}}
         (str "当前显示 " (count rows) " 行"
              (when (= view-mode "stage") " · 阶段×结构视图为只读分组, 真实任务行可直接编辑/反馈"))]]
       [antd/table {:rowKey (fn [^js r _] (or (.-tree_key r) (.-task_id r)))
+                   :rowSelection (when editable?
+                                   {:selectedRowKeys (clj->js selected-ids)
+                                    :onChange (fn [ks] (set-selected-ids! (vec (js->clj ks))))
+                                    :getCheckboxProps (fn [^js r]
+                                                        #js {:disabled (or (true? (.-virtual r)) (nil? (.-task_id r)))})})
                    :size "small"
                    :dataSource (clj->js rows)
                    :pagination false

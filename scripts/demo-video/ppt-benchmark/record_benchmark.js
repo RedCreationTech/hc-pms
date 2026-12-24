@@ -128,6 +128,10 @@ async function closeDrawer(page) {
   }
 }
 
+function drawerOrPage(page, text) {
+  return page.getByText(text).first();
+}
+
 async function scrollMain(page, y) {
   await page.evaluate((pos) => {
     const drawerBody = document.querySelector('.ant-drawer-body');
@@ -406,12 +410,14 @@ async function run() {
     await scrollMain(page, 0);
   });
   await speak('c08-3', async () => {
-    const matrix = page.getByText('成本分项预核算差异矩阵 (F08)').first();
-    await matrix.scrollIntoViewIfNeeded().catch(() => scrollMain(page, 900));
+    const matrix = drawerOrPage(page, '四算全景与 10 项工业成本差异矩阵 (F08)');
+    await matrix.scrollIntoViewIfNeeded().catch(() => scrollMain(page, 700));
+    await page.getByRole('tab', { name: '10 项工业成本差异矩阵' }).click().catch(() => {});
   });
   await speak('c08-4', async () => {
+    await page.getByRole('tab', { name: /四算全景/ }).click().catch(() => {});
     const margin = page.getByText('成本毛利看板').first();
-    await margin.scrollIntoViewIfNeeded().catch(() => scrollMain(page, 1280));
+    await margin.scrollIntoViewIfNeeded().catch(() => scrollMain(page, 1080));
   });
 
   // ── Ch09: P58–P60 文档、风险与 AI 工作台 ──
@@ -419,8 +425,10 @@ async function run() {
   await speak('c09-1', async () => {
     const drawer = await openProject(page);
     await drawer.getByRole('tab', { name: '需求与治理' }).click();
-    await page.waitForTimeout(450);
-    await scrollMain(page, 620);
+    await page.waitForTimeout(500);
+    await drawer.getByRole('tab', { name: '证据版本' }).click().catch(() => {});
+    await page.waitForTimeout(600);
+    await scrollMain(page, 0);
   });
   await speak('c09-2', async () => {
     await closeDrawer(page);

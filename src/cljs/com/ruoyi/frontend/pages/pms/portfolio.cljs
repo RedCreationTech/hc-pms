@@ -1,12 +1,14 @@
 (ns com.ruoyi.frontend.pages.pms.portfolio
-  "项目组合看板 (G02): 多项目进度/齐套/试验/问题/关口/成本卷积, 展开行下钻主/子/单机结构进度, 点击进入项目工作台."
+  "项目组合看板与跨项目问题/风险总表 (G02 + PPT P59-60)."
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.components.time-format :as time-format]
+    [com.ruoyi.frontend.pages.ai.ai-chart :as ai-chart]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.todo :as todo]
-    [reagent.core :as r]))
+    [reagent.core :as r]
+    [reagent.hooks :as hooks]))
 
 
 (def node-labels {"main" "主项目" "sub" "子项目" "machine" "单机"})
@@ -14,13 +16,12 @@
 
 (defn- metric
   [label value color]
-  [:div {:style {:padding "16px 20px" :borderRadius 10 :border "1px solid #e4e8ee" :minWidth 150}}
+  [:div {:style {:padding "14px 18px" :borderRadius 10 :border "1px solid #e4e8ee" :minWidth 140 :background "#fff"}}
    [:div {:style {:fontSize 12 :color "#718096"}} label]
-   [:div {:style {:fontSize 30 :fontWeight 650 :color (or color "#1f2937")}} value]])
+   [:div {:style {:fontSize 28 :fontWeight 650 :color (or color "#1f2937")}} value]])
 
 
 (defn- node-table
-  "展开行: 结构节点进度下钻."
   [nodes]
   [antd/table {:rowKey "node_id" :size "small" :pagination false :dataSource (clj->js nodes)
                :columns (clj->js [{:title "层级" :dataIndex "node_type" :width 90 :render (fn [v] (get node-labels v v))}
@@ -58,43 +59,139 @@
    {:title "阶段" :dataIndex "stages" :width 260
     :render (fn [v] (r/as-element (into [antd/space {:wrap true}] (map (fn [s] [antd/tag {:color (cond (>= (:percent s) 100) "green" (pos? (:percent s)) "blue" :else "default")} (str (:name s) " " (:percent s) "%")]) (js->clj v :keywordize-keys true)))))}
    {:title "齐套" :dataIndex "kit_percent" :width 110 :render (fn [v row] (r/as-element [:span (str v "% " (when (pos? (aget row "shortage_count")) (str "缺 " (aget row "shortage_count"))))]))}
-   {:title "试验" :key "tests" :width 150
+   {:title "问题/风险" :key "issues" :width 140
     :render (fn [_ row]
-              (let [required (js->clj (aget row "tests_required")) approved (set (js->clj (aget row "tests_approved")))]
-                (r/as-element (into [antd/space {:wrap true}] (map (fn [t] [antd/tag {:color (if (approved t) "green" "default")} t]) required)))))}
-   {:title "问题/风险" :key "issues" :width 130
-    :render (fn [_ row]
-              (r/as-element [antd/space
+              (r/as-element [antd/space {:size 4}
                              [antd/tag {:color (if (pos? (aget row "blocker_issues")) "red" "default")} (str "阻断 " (aget row "blocker_issues"))]
-                             [antd/tag (str "问题 " (aget row "open_issues"))] [antd/tag (str "风险 " (aget row "open_risks"))]]))}
-   {:title "Gate" :key "gates" :width 90 :render (fn [_ row] (str (aget row "gates_passed") "/" (aget row "gates_total")))}
-   {:title "交付" :dataIndex "shipments_received" :width 80 :render (fn [v] (str "签收 " v))}
+                             [antd/tag (str "问题 " (aget row "open_issues"))]]))}
+   {:title "Gate" :key "gates" :width 80 :render (fn [_ row] (str (aget row "gates_passed") "/" (aget row "gates_total")))}
    {:title "计划完成" :dataIndex "end_date" :width 130
     :render (fn [v row] (let [d (aget row "days_to_end")] (r/as-element [:div v (when (and (some? d) (neg? d) (not (#{"closed" "cancelled"} (aget row "status")))) [antd/tag {:color "red" :style {:marginLeft 6}} "逾期"])])))}
+   {:title "客户认可交期" :dataIndex "customer_delivery_date" :width 140
+    :render (fn [v row]
+              (let [end (aget row "end_date")
+                    slip? (and v end (pos? (compare end v)))]
+                (r/as-element (if (seq v)
+                                [:div v (when slip? [antd/tag {:color "red" :style {:marginLeft 4 :fontSize 10.5}} "超交期"])]
+                                "—"))))}
    {:title "四算" :dataIndex "finance" :width 220 :render (fn [v] (finance-cell (js->clj v :keywordize-keys true)))}])
 
 
+(defn- portfolio-overview-tab
+  [data]
+  (let [summary (:summary data)
+        projects (vec (or (:projects data) []))
+        by-status (frequencies (map :status projects))
+        status-lbl {"draft" "草稿" "initiated" "立项" "planning" "计划" "execution" "执行" "paused" "暂停" "closing" "收尾" "closed" "关闭" "cancelled" "取消"}
+        donut {:type "donut" :title "项目生命周期分布" :subtitle (str "共 " (count projects) " 个项目")
+               :data (mapv (fn [[k n]] {:label (get status-lbl k k) :value n}) by-status)}
+        hbar {:type "hbar" :title "项目整体进度对比 (%)" :unit "%"
+              :data (mapv (fn [p] {:label (:project_no p) :value (or (:overall_percent p) 0)}) (take 8 projects))}]
+    [:div {:style {:display "grid" :gap 16}}
+     [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(145px, 1fr))" :gap 12}}
+      [metric "项目总数" (:total summary) nil] [metric "进行中" (:active summary) "#1d4ed8"]
+      [metric "已逾期" (:overdue summary) (when (pos? (:overdue summary 0)) "#cf1322")]
+      [metric "阻断问题" (:blocker_issues summary) (when (pos? (:blocker_issues summary 0)) "#cf1322")]
+      [metric "待确认升级" (:escalations summary) "#722ed1"] [metric "平均进度" (str (:average_percent summary) "%") nil]]
+     (when (seq projects)
+       [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(360px, 1fr))" :gap 14}}
+        [ai-chart/render-chart-block (js/JSON.stringify (clj->js donut))]
+        [ai-chart/render-chart-block (js/JSON.stringify (clj->js hbar))]])
+     [shared/panel "多项目渗透跟踪" (str "数据时点 " (time-format/fmt-time (:generated_at data)) " · 展开行查看结构节点进度") nil
+      [antd/table {:rowKey "project_id" :size "small" :pagination false :scroll {:x 1860}
+                   :dataSource (clj->js (:projects data)) :columns (clj->js (columns))
+                   :expandable {:expandedRowRender (fn [row] (r/as-element [node-table (js->clj (aget row "nodes") :keywordize-keys true)]))
+                                :rowExpandable (fn [row] (pos? (count (aget row "nodes"))))}}]]]))
+
+
+(defn- issues-board-tab
+  [revision]
+  (let [res (shared/use-resource "/issues-board" {} [revision])
+        [sev set-sev!] (hooks/use-state "all")
+        [q set-q!] (hooks/use-state "")]
+    (cond
+      (:error res) [shared/error-panel (:error res) (:refresh! res)]
+      (and (:loading? res) (nil? (:data res))) [antd/spin]
+      :else
+      (let [data (:data res)
+            s (:summary data)
+            ql (str/lower-case (str/trim (or q "")))
+            rows (filterv (fn [r]
+                            (and (or (= sev "all") (= sev (:severity r)))
+                                 (or (empty? ql) (str/includes? (str/lower-case (str (:code r) " " (:title r) " " (:project_no r) " " (:project_name r))) ql))))
+                          (:rows data))]
+        [:div {:style {:display "grid" :gap 14}}
+         [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(140px, 1fr))" :gap 12}}
+          [metric "问题总数" (:total s 0) nil]
+          [metric "未关闭" (:open s 0) "#d97706"]
+          [metric "阻断级" (:blocker s 0) (when (pos? (:blocker s 0)) "#cf1322")]
+          [metric "已逾期" (:overdue s 0) (when (pos? (:overdue s 0)) "#cf1322")]
+          [metric "已关闭" (:closed s 0) "#389e0d"]]
+         [shared/panel "跨项目问题管理总表" "集中检索与追踪所有授权项目的问题状态、严重度与责任人" nil
+          [:div {:style {:display "flex" :gap 8 :marginBottom 12 :flexWrap "wrap"}}
+           [antd/input {:size "small" :allowClear true :placeholder "搜索编号 / 标题 / 项目"
+                        :value q :onChange #(set-q! (.. % -target -value)) :style {:width 240 :height 32}}]
+           [antd/select {:value sev :style {:width 140 :height 32} :onChange set-sev!
+                         :options [{:value "all" :label "全部严重度"} {:value "blocker" :label "阻断 (Blocker)"}
+                                   {:value "major" :label "严重 (Major)"} {:value "minor" :label "一般 (Minor)"}]}]]
+          [antd/table {:rowKey "id" :size "small" :dataSource (clj->js rows) :pagination {:pageSize 15}
+                       :columns (clj->js
+                                  [{:title "编号" :dataIndex "code" :width 115}
+                                   {:title "问题标题" :dataIndex "title"}
+                                   {:title "所属项目" :dataIndex "project_name" :width 210
+                                    :render (fn [v r] (r/as-element [antd/button {:type "link" :size "small" :style {:padding 0}
+                                                                                  :on-click #(todo/open-project! (aget r "project_id") "governance")} v]))}
+                                   {:title "严重度" :dataIndex "severity" :width 100
+                                    :render #(r/as-element [antd/tag {:color (case % "blocker" "red" "major" "orange" "default")} %])}
+                                   {:title "负责人" :dataIndex "owner_name" :width 110}
+                                   {:title "到期日" :dataIndex "due_date" :width 115 :render shared/display-value}
+                                   {:title "状态" :dataIndex "status" :width 95
+                                    :render #(r/as-element [antd/tag {:color (if (= "closed" %) "green" "blue")} %])}])}]]]))))
+
+
+(defn- risks-board-tab
+  [revision]
+  (let [res (shared/use-resource "/risks-board" {} [revision])]
+    (cond
+      (:error res) [shared/error-panel (:error res) (:refresh! res)]
+      (and (:loading? res) (nil? (:data res))) [antd/spin]
+      :else
+      (let [data (:data res) s (:summary data)]
+        [:div {:style {:display "grid" :gap 14}}
+         [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(140px, 1fr))" :gap 12}}
+          [metric "风险总数" (:total s 0) nil]
+          [metric "高分风险(>=15)" (:high s 0) (when (pos? (:high s 0)) "#cf1322")]
+          [metric "已升级" (:escalated s 0) "#722ed1"]
+          [metric "跟踪中" (:open s 0) "#d97706"]
+          [metric "已关闭" (:closed s 0) "#389e0d"]]
+         [shared/panel "跨项目风险总览" "按风险评分降序排列，高分与升级风险一目了然" nil
+          [antd/table {:rowKey "id" :size "small" :dataSource (clj->js (:rows data)) :pagination {:pageSize 15}
+                       :columns (clj->js
+                                  [{:title "编号" :dataIndex "code" :width 115}
+                                   {:title "风险标题" :dataIndex "title"}
+                                   {:title "所属项目" :dataIndex "project_name" :width 210
+                                    :render (fn [v r] (r/as-element [antd/button {:type "link" :size "small" :style {:padding 0}
+                                                                                  :on-click #(todo/open-project! (aget r "project_id") "governance")} v]))}
+                                   {:title "类别" :dataIndex "category" :width 100}
+                                   {:title "评分" :dataIndex "score" :width 80
+                                    :render #(r/as-element [antd/tag {:color (cond (>= % 15) "red" (>= % 9) "orange" :else "blue")} (str %)])}
+                                   {:title "负责人" :dataIndex "owner_name" :width 110}
+                                   {:title "状态" :dataIndex "status" :width 95}])}]]]))))
+
+
 (defn portfolio-page
-  "项目组合看板."
   []
-  (let [resource (shared/use-resource "/portfolio" {} [])]
+  (let [[rev set-rev!] (hooks/use-state 0)
+        resource (shared/use-resource "/portfolio" {} [rev])]
     [:div {:style {:padding 24}}
-     [shared/page-heading "PROJECT MANAGEMENT" "项目组合看板"
-      "当前授权范围内所有项目的进度/偏差/交付/齐套/试验/成本卷积, 展开行下钻主/子/单机结构; 数据时点为读取时刻, 不落库"
-      [antd/button {:on-click #((:refresh! resource))} "刷新"]]
+     [shared/page-heading "PROJECT MANAGEMENT" "项目组合与风险问题中心"
+      "多项目进度/四算/交期总览，联动跨项目问题管理总表与风险监控"
+      [antd/button {:on-click #(set-rev! inc)} "刷新"]]
      (cond
        (:error resource) [shared/error-panel (:error resource) (:refresh! resource)]
        (and (:loading? resource) (nil? (:data resource))) [antd/spin]
        :else
-       (let [data (:data resource) summary (:summary data)]
-         [:div {:style {:display "grid" :gap 20}}
-          [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(150px, 1fr))" :gap 12}}
-           [metric "项目总数" (:total summary) nil] [metric "进行中" (:active summary) "#1d4ed8"]
-           [metric "已逾期" (:overdue summary) (when (pos? (:overdue summary 0)) "#cf1322")]
-           [metric "阻断问题" (:blocker_issues summary) (when (pos? (:blocker_issues summary 0)) "#cf1322")]
-           [metric "待确认升级" (:escalations summary) "#722ed1"] [metric "平均进度" (str (:average_percent summary) "%") nil]]
-          [shared/panel "多项目渗透跟踪" (str "数据时点 " (time-format/fmt-time (:generated_at data)) " · 展开行查看结构节点进度") nil
-           [antd/table {:rowKey "project_id" :size "small" :pagination false :scroll {:x 1800}
-                        :dataSource (clj->js (:projects data)) :columns (clj->js (columns))
-                        :expandable {:expandedRowRender (fn [row] (r/as-element [node-table (js->clj (aget row "nodes") :keywordize-keys true)]))
-                                     :rowExpandable (fn [row] (pos? (count (aget row "nodes"))))}}]]]))]))
+       [antd/tabs
+        {:items [{:key "overview" :label "多项目总览" :children (r/as-element [portfolio-overview-tab (:data resource)])}
+                 {:key "issues" :label "跨项目问题管理" :children (r/as-element [issues-board-tab rev])}
+                 {:key "risks" :label "跨项目风险总览" :children (r/as-element [risks-board-tab rev])}]}])]))

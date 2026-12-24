@@ -39,7 +39,8 @@
                          :post (endpoint opts "新增结构节点" pms/create-node)}]
           ["/:id/members" {:get (endpoint opts "项目成员" pms/members)
                            :post (endpoint opts "维护项目成员" pms/set-member)}]
-          ["/:id/events" {:get (endpoint opts "项目审计" pms/events)}]]
+          ["/:id/events" {:get (endpoint opts "项目审计" pms/events)}]
+          ["/:id/save-as-template" {:post (endpoint opts "另存为项目模板" pms/save-as-template)}]]
          ["/dashboard" {:get (endpoint opts "项目驾驶舱" pms/dashboard)}]
          ["/options" {:get (endpoint opts "项目基础选项" pms/options)}]]
         (concat (planning/planning-routes (:pms-service opts))

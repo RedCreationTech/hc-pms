@@ -2,6 +2,8 @@
   "批量计划树构建, 标杆项目计划复制, 目标交期倒排与模板蓝图落库 (原子事务 + 防环 + 幂等)."
   (:require
     [clojure.string :as str]
+    [com.ruoyi.domain.pms.config :as config]
+    [com.ruoyi.domain.pms.governance.store :as gov-store]
     [com.ruoyi.domain.pms.kernel :as kernel]
     [com.ruoyi.domain.pms.planning.schedule :as schedule]
     [com.ruoyi.domain.pms.planning.store :as store]
@@ -300,3 +302,144 @@
                                                 :default-source "cloned"
                                                 :default-start new-start})]
                          (assoc res :source_project_no src-no :source_project_name (:name (:project src-data))))))))
+
+
+(def ^:private batch-status-map
+  {"pause" "paused"
+   "cancel" "cancelled"
+   "resume" "todo"})
+
+
+(defn batch-action-tasks!
+  "对项目内选定 WBS 任务执行批量暂停 / 取消 / 重启 / 改负责人 (PPT P52)."
+  [svc actor id body]
+  (rules/object! body [:version :action :task_ids :reason :owner_id])
+  (let [action (some-> (:action body) str str/trim str/lower-case)
+        task-ids (vec (distinct (remove str/blank? (map str (or (:task_ids body) [])))))
+        reason (rules/text! (:reason body) "操作原因" 500 false)]
+    (when-not (contains? #{"pause" "cancel" "resume" "reassign"} action)
+      (rules/fail! 400 "无效批量操作类型，仅支持 pause/cancel/resume/reassign"))
+    (when (empty? task-ids)
+      (rules/fail! 400 "请至少选择一条任务"))
+    (when (> (count task-ids) 200)
+      (rules/fail! 400 "单次批量操作最多支持 200 条任务"))
+    (store/mutation! svc actor id body (str "planning.tasks.batch_" action)
+                     (fn [q project]
+                       (let [pid (:project_id project)
+                             tasks-by-id (into {} (map (juxt :task_id identity) (store/rows q project :planning/tasks)))
+                             missing (filterv #(not (contains? tasks-by-id %)) task-ids)]
+                         (when (seq missing)
+                           (rules/fail! 404 "存在不属于当前项目的任务"))
+                         (if (= action "reassign")
+                           (let [owner-id (kernel/user! q project (:owner_id body) "目标负责人")]
+                             (doseq [tid task-ids]
+                               (q :planning/update-task-owner! {:project_id pid :task_id tid :owner_id owner-id}))
+                             {:action action :count (count task-ids) :task_ids task-ids :owner_id owner-id :reason reason})
+                           (let [new-status (get batch-status-map action)]
+                             (doseq [tid task-ids]
+                               (q :planning/update-task-status! {:project_id pid :task_id tid :status new-status}))
+                             {:action action :status new-status :count (count task-ids) :task_ids task-ids :reason reason})))))))
+
+
+(def ^:private default-template-stages
+  [{:code "S1" :name "设计准备" :weight 10 :levels ["main"] :default_days 10}
+   {:code "S2" :name "研发设计" :weight 20 :levels ["main" "sub"] :default_days 20}
+   {:code "S3" :name "齐套备料" :weight 10 :levels ["sub" "machine"] :default_days 15}
+   {:code "S4" :name "装配调试" :weight 20 :levels ["machine"] :default_days 15}
+   {:code "S5" :name "测试验证" :weight 15 :levels ["sub" "machine"] :default_days 10}
+   {:code "S6" :name "发货交付" :weight 10 :levels ["main"] :default_days 5}
+   {:code "S7" :name "现场SAT" :weight 10 :levels ["main" "machine"] :default_days 10}
+   {:code "S8" :name "收尾归档" :weight 5 :levels ["main"] :default_days 5}])
+
+
+(defn- safe-suffix
+  [raw fallback idx seen]
+  (let [base (-> (str (or raw fallback))
+                 (str/replace #"[^A-Za-z0-9_-]" "")
+                 (as-> s (if (str/blank? s) (str fallback idx) s)))
+        trimmed (subs base 0 (min 16 (count base)))
+        cand (if (contains? @seen trimmed) (subs (str trimmed idx) 0 (min 20 (count (str trimmed idx)))) trimmed)]
+    (swap! seen conj cand)
+    cand))
+
+
+(defn save-as-template!
+  "将现有项目沉淀为平台级可复用项目模板 (PPT P52: 另存为模板)."
+  [svc actor id body]
+  (rules/permit! actor "pms:config:edit")
+  (rules/object! body [:code :title :description :publish])
+  (let [code (rules/text! (:code body) "模板编码" 100 true)
+        title (rules/text! (:title body) "模板名称" 200 true)
+        desc (rules/text! (:description body) "模板说明" 2000 false)
+        publish? (boolean (:publish body))
+        snap (kernel/read! svc actor id "pms:project:query"
+                           (fn [q project]
+                             {:project project
+                              :nodes (vec (q :pms/nodes {:project_id (:project_id project)}))
+                              :tasks (store/rows q project :planning/tasks)
+                              :deps (store/rows q project :planning/dependencies)
+                              :instance (first (gov-store/records q project "template-instance"))}))
+        project (:project snap)
+        inst (:instance snap)
+        seen-suf (atom #{})
+        nodes (:nodes snap)
+        subs (filterv #(= "sub" (:node_type %)) nodes)
+        structure (mapv (fn [idx sub-node]
+                          (let [machines (->> nodes
+                                              (filter #(and (= "machine" (:node_type %)) (= (:node_id sub-node) (:parent_id %))))
+                                              (map-indexed (fn [mi mn]
+                                                             {:suffix (safe-suffix (:node_code mn) "M" (inc mi) seen-suf)
+                                                              :name (subs (str (:name mn)) 0 (min 200 (count (str (:name mn)))))}))
+                                              vec)]
+                            {:node_type "sub"
+                             :suffix (safe-suffix (:node_code sub-node) "U" (inc idx) seen-suf)
+                             :name (subs (str (:name sub-node)) 0 (min 200 (count (str (:name sub-node)))))
+                             :machines machines}))
+                        (range (count subs)) subs)
+        src-tasks (:tasks snap)
+        by-id (into {} (map (juxt :task_id identity) src-tasks))
+        code-of (fn [tid] (when-let [t (get by-id tid)] (:wbs_code t)))
+        blueprint (vec (take 200
+                             (map (fn [t]
+                                    {:wbs_code (:wbs_code t)
+                                     :name (:name t)
+                                     :task_type (:task_type t)
+                                     :parent_code (code-of (:parent_id t))
+                                     :duration_days (if (= "task" (:task_type t)) (max 1 (or (:duration_days t) 1)) 0)
+                                     :stage_code (:stage_code t)
+                                     :description (:description t)})
+                                  src-tasks)))
+        bp-codes (set (map :wbs_code blueprint))
+        default-deps (vec (take 300
+                                (keep (fn [d]
+                                        (let [pc (code-of (:predecessor_id d))
+                                              sc (code-of (:successor_id d))]
+                                          (when (and pc sc (contains? bp-codes pc) (contains? bp-codes sc))
+                                            {:predecessor_code pc
+                                             :successor_code sc
+                                             :dependency_type (or (:dependency_type d) "FS")
+                                             :lag_days (or (:lag_days d) 0)})))
+                                      (:deps snap))))
+        stages (let [s (:stages inst)]
+                 (if (and (vector? s) (seq s))
+                   (mapv #(select-keys % [:code :name :weight :levels :default_days]) s)
+                   default-template-stages))
+        payload {:code code
+                 :title title
+                 :description (if (seq desc) desc (str "源自项目 " (:project_no project) " · " (:name project)))
+                 :project_types [(:project_type project)]
+                 :stages stages
+                 :structure structure
+                 :gate_templates []
+                 :team_roles (vec (or (seq (:team_roles inst)) ["项目经理" "研发负责人" "质量工程师" "交付经理"]))
+                 :document_categories (vec (or (seq (:document_categories inst)) ["立项" "设计" "制造" "验证" "现场"]))
+                 :delivery {:required_stages ["materials" "assembly" "quality" "shipment"]
+                            :required_test_types ["SIT" "FAT" "SAT"]}
+                 :closure_items [{:kind "check" :title "交付物归档确认" :required true}
+                                 {:kind "check" :title "四算决算已批准" :required true}]
+                 :wbs_blueprint blueprint
+                 :default_dependencies default-deps}
+        created (config/create! svc actor "project-template" payload)]
+    (if publish?
+      (config/publish! svc actor "project-template" (:id created) {:reason (str "由项目 " (:project_no project) " 另存并发布")})
+      created)))

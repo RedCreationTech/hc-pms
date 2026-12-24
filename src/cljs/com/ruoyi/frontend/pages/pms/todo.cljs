@@ -1,5 +1,5 @@
 (ns com.ruoyi.frontend.pages.pms.todo
-  "我的待办 (C07/C09 本地提醒): 跨项目待我审批, 待我确认升级, 我负责的到期/逾期事项; 只读派生, 不投递外部消息."
+  "统一任务中心 / 我的待办 (PPT P15 四分类 Tab): 项目任务 / 流程与审批 / 升级与行动项 / 全部待办."
   (:require
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.api :as api]
@@ -12,14 +12,13 @@
 
 
 (def tab-label->key
-  {"项目概况" "overview" "计划与执行" "planning" "售前资料交接" "presales"
+  {"项目概况" "overview" "计划与执行" "planning" "PBS全景看板" "pbs" "售前资料交接" "presales"
    "取消申请" "cancellation" "需求与治理" "governance" "工程交付" "delivery"
    "过程看板" "process" "实际工时" "time" "项目费用" "finance"
    "接口运维" "integration" "结项与移交" "closure"})
 
 
 (defn open-project!
-  "跳转到项目中心并打开该项目详情, 可选指定目标页签(键或中文名)."
   ([project-id] (open-project! project-id nil))
   ([project-id tab]
    (let [tab-key (get tab-label->key tab tab)]
@@ -28,7 +27,6 @@
 
 
 (defn countdown-tag
-  "按剩余天数呈现逾期/临期/剩余."
   [days overdue]
   (cond (nil? days) [:span {:style {:color "#98a2b3"}} "无到期日"]
         overdue [antd/tag {:color "red"} (str "已逾期 " (- days) " 天")]
@@ -50,7 +48,6 @@
 
 
 (defn- approval-table
-  "按审批策略逐级审批的待办, 当前级审批人可直接通过或驳回."
   [rows on-decide]
   [w/record-table rows
    [{:title "项目" :dataIndex "project_name" :width 200
@@ -61,7 +58,6 @@
 
 
 (defn- office-todo
-  "办公流程 (请假/报销/自定义表单) 待办汇总, 在办公 \"我的待办\" 处理."
   []
   (let [[rows set-rows!] (hooks/use-state nil)]
     (hooks/use-effect
@@ -81,42 +77,59 @@
 (defn- summary-cards
   [summary]
   (let [item-tag (fn [color label cnt]
-                   [antd/tag {:color (if (pos? cnt) color "default") :style {:fontSize 14 :padding "4px 10px"}}
+                   [antd/tag {:color (if (pos? cnt) color "default") :style {:fontSize 13.5 :padding "4px 10px"}}
                     (str label " " cnt)])]
-    [antd/space {:wrap true :style {:marginBottom 20}}
+    [antd/space {:wrap true :style {:marginBottom 14}}
+     (item-tag "geekblue" "项目任务" (:owned summary 0))
+     (item-tag "volcano" "系统提醒" (:reminders summary 0))
      (item-tag "magenta" "逐级审批" (:approvals summary 0))
      (item-tag "blue" "待我审批" (:reviews summary 0))
-     (item-tag "purple" "待我确认升级" (:escalations summary 0))
-     (item-tag "geekblue" "我负责的事项" (:owned summary 0))
-     (item-tag "volcano" "系统提醒" (:reminders summary 0))
+     (item-tag "purple" "升级确认" (:escalations summary 0))
      (item-tag "red" "已逾期" (:overdue summary 0))
-     (item-tag "gold" "3天内到期" (:due_soon summary 0))]))
+     (item-tag "gold" "3天内临期" (:due_soon summary 0))]))
 
 
 (defn todo-page
-  "我的待办."
   []
   (let [resource (shared/use-resource "/todo" {} [])
         [deciding set-deciding!] (hooks/use-state nil)]
     [:div {:style {:padding 24}}
-     [shared/page-heading "PROJECT MANAGEMENT" "我的待办"
-      "跨项目汇总待我独立审批, 待我确认的升级处置, 以及我负责的到期/逾期事项 (按服务器日期读取时派生, 本地提醒, 不投递外部消息)"
+     [shared/page-heading "PROJECT MANAGEMENT" "统一任务中心 / 我的待办"
+      "按项目任务、流程与审批、升级与行动项、全部待办四大分类汇总（本地提醒，实时权限过滤）"
       [antd/button {:on-click #((:refresh! resource))} "刷新"]]
      [w/resource-view resource
       (fn [data]
-        [:div {:style {:display "grid" :gap 20}}
-         [summary-cards (:summary data)]
-         [shared/panel "逐级审批" "按 \"模板与规则 > 审批策略\" 配置的多级审批中, 轮到我处理的级别 (计划基线/项目章程/费用版本/项目结项)" nil
-          [approval-table (:approvals data) set-deciding!]]
-         [shared/panel "待我审批" "章程/变更/文档发布/Gate/风险复评/问题验证/行动核验/DQ/备料/BOM/装配/试验/发运/售后/工勘/工时/费用版本/计划基线/关闭与重开" nil
-          [item-table (:reviews data)]]
-         [shared/panel "待我确认升级" "超阈值风险与阻断/逾期追溯升级的问题, 须由登记人之外的独立质量审批人确认" nil
-          [item-table (:escalations data)]]
-         [shared/panel "我负责的事项" "未关闭的问题/行动/风险复审, 待完成的交底与现场任务, 按逾期优先排序" nil
-          [item-table (:owned data)]]
-         [shared/panel "系统提醒" "每日 06:00 定时扫描 (或手动快照) 登记的逾期任务/问题/行动/交底/现场任务, 责任人与项目经理可见; 对象不再逾期时自动关闭" nil
-          [item-table (:reminders data)]]
-         [office-todo]])]
+        (let [s (:summary data)
+              n-task (+ (:owned s 0) (:reminders s 0))
+              n-flow (+ (:approvals s 0) (:reviews s 0))
+              n-esc (:escalations s 0)
+              n-all (+ n-task n-flow n-esc)]
+          [:div {:style {:display "grid" :gap 12}}
+           [summary-cards s]
+           [antd/tabs
+            {:items
+             [{:key "tasks" :label (str "项目任务 (" n-task ")")
+               :children (r/as-element [:div {:style {:display "grid" :gap 16}}
+                                        [shared/panel "我负责的事项" "未关闭的问题/行动/风险复审，待完成的交底与现场任务" nil
+                                         [item-table (:owned data)]]
+                                        [shared/panel "系统提醒" "每日扫描登记的逾期任务/问题/行动/交底/现场任务" nil
+                                         [item-table (:reminders data)]]])}
+              {:key "flows" :label (str "流程与审批 (" n-flow ")")
+               :children (r/as-element [:div {:style {:display "grid" :gap 16}}
+                                        [shared/panel "逐级审批" "按审批策略配置的多级审批中轮到我处理的级别" nil
+                                         [approval-table (:approvals data) set-deciding!]]
+                                        [shared/panel "待我审批" "章程/变更/文档发布/Gate/交付/费用/基线等独立审批" nil
+                                         [item-table (:reviews data)]]
+                                        [office-todo]])}
+              {:key "esc" :label (str "升级与行动项 (" n-esc ")")
+               :children (r/as-element [shared/panel "待我确认升级" "超阈值风险与阻断/逾期追溯升级问题，须独立质量审批人确认" nil
+                                        [item-table (:escalations data)]])}
+              {:key "all" :label (str "全部待办 (" n-all ")")
+               :children (r/as-element [:div {:style {:display "grid" :gap 16}}
+                                        [shared/panel "逐级审批" nil nil [approval-table (:approvals data) set-deciding!]]
+                                        [shared/panel "待我审批" nil nil [item-table (:reviews data)]]
+                                        [shared/panel "升级确认" nil nil [item-table (:escalations data)]]
+                                        [shared/panel "我负责与系统提醒" nil nil [item-table (concat (:owned data) (:reminders data))]]])}]}]]))]
      (when deciding
        [approval/decide-dialog {:item deciding :on-close #(set-deciding! nil)
                                 :on-saved (fn [_] (set-deciding! nil) ((:refresh! resource)))}])]))

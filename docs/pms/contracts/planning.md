@@ -125,4 +125,6 @@ Gate 检查项例外放行 (B12/B15, 治理模块): `POST /governance/gates/:id/
 - **原子批量写入 (`batch-create`)**: 校验项目 `version`（冲突 409）, 按父子拓扑序插入多级节点与逻辑依赖（遇环 400）, 同步递增 `plan_revision` 并记录审计。供前端 AI 工作室确认提交与 MCP 工具 #22 `pms_batch_create_plan`（带 `confirm_write` 二次确认护栏）共同复用。
 - **标杆项目克隆 (`clone`)**: 校验源项目可读权限, 完整复制源项目 1–5 级 WBS 节点与依赖, 自动替换编码前缀为目标项目编号并按 `start_date` 平移或按 `target_end_date` 倒排。
 - **5 级模板蓝图 (`wbs_blueprint` / `default_dependencies`)**: 平台模板（内置 `TPL-SHANGSHUI-LINE`）实例化时保存蓝图快照, `POST /planning/derive` 幂等物化蓝图节点与默认 `FS/SS` 依赖。
+- **批量任务操作 (`POST /planning/batch-action`)**: 接受 `{version, action, task_ids[], reason?, owner_id?}`, `action` 支持 `pause / cancel / resume / reassign`; 校验项目乐观锁与任务归属, 记录审计 `planning.tasks.batch_*`。
+- **另存为平台模板 (`POST /api/pms/projects/:id/save-as-template`)**: 要求 `pms:config:edit`; 自动提取结构节点、WBS 蓝图与默认依赖生成版本化项目模板, 可选 `publish: true` 立即发布。
 

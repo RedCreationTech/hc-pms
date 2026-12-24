@@ -5,6 +5,9 @@
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.api :as api]
     [com.ruoyi.frontend.pages.pms.approval :as approval]
+    [com.ruoyi.frontend.pages.pms.doc-workbench :as doc-wb]
+    [com.ruoyi.frontend.pages.pms.risk-library-modal :as risk-lib]
+    [com.ruoyi.frontend.pages.pms.urs-matrix :as urs-matrix]
     [com.ruoyi.frontend.pages.pms.governance-forms :as forms]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -98,13 +101,19 @@
 
 
 (defn- requirement-section
-  "需求版本和责任人形成可追踪的URS台账."
+  "需求版本和责任人形成可追踪的URS台账 (支持标准列表与全阶段偏差矩阵切换)."
   [{:keys [base model options editable? open! import! preview!]}]
-  [shared/panel "URS 需求版本" "保留每次修订,追踪对应交付物和验证证据"
-   (when editable? [antd/space
-                    [antd/button {:on-click import!} "导入URS"]
-                    [antd/button {:type "primary" :on-click #(open! (forms/requirement-dialog base options nil))} "新增URS需求"]])
-   [w/record-table (:requirements model)
+  (let [[mode set-mode!] (hooks/use-state "list")]
+    [shared/panel "URS 需求版本" "保留每次修订,追踪对应交付物和验证证据"
+     [antd/space {:wrap true}
+      [antd/segmented {:size "small" :value mode :onChange set-mode!
+                       :options [{:value "list" :label "标准列表"}
+                                 {:value "matrix" :label "全阶段偏差矩阵"}]}]
+      (when editable? [antd/button {:on-click import!} "导入URS"])
+      (when editable? [antd/button {:type "primary" :on-click #(open! (forms/requirement-dialog base options nil))} "新增URS需求"])]
+     (if (= mode "matrix")
+       [urs-matrix/urs-deviation-matrix model]
+       [w/record-table (:requirements model)
     [(w/text-column :code "编号") (w/text-column :revision "版本") (w/text-column :text "需求描述")
      (w/text-column :category "类别") {:title "优先级" :dataIndex "priority" :render #(get w/labels % %)}
      {:title "验证方式" :dataIndex "verification_method" :width 100
@@ -145,7 +154,7 @@
                        (when (= "registered" (:status row))
                          [w/edit-button "作废" #(open! (forms/discard-dialog (str base "/requirements/" (:id row) "/discard") "URS需求"))])
                        (when (= "discarded" (:status row))
-                         [w/edit-button "恢复" #(open! (forms/restore-dialog (str base "/requirements/" (:id row) "/restore") "URS需求"))])]))]])
+                         [w/edit-button "恢复" #(open! (forms/restore-dialog (str base "/requirements/" (:id row) "/restore") "URS需求"))])]))])]))
 
 
 (defn- latest-document-ids
@@ -410,12 +419,16 @@
   "列出可校验的真实证据文档及不可变版本, 支持打包批量下载, 密级过滤与独立发布审批."
   [{:keys [base model options editable? approve? open! document! preview! upload!]}]
   (let [[class-filter set-class-filter!] (hooks/use-state nil)
+        [view set-view!] (hooks/use-state "split")
         ids (latest-document-ids (:documents model)) current (:currentUserId options)
         all-docs (:documents model)
         categories (:document_categories (first (:template_instances model)))
         docs (if (nil? class-filter) all-docs (filterv #(= class-filter (:classification %)) all-docs))]
     [shared/panel "文档与版本证据" "文本与真实文件 (PDF/图片/Office 等) 均形成不可变版本, 服务器计算并复核 SHA256; 正式签发须经独立审批, 新修订不漂移旧批准"
      [antd/space {:wrap true}
+      [antd/segmented {:size "small" :value view :onChange set-view!
+                       :options [{:value "split" :label "交付包分栏"}
+                                 {:value "table" :label "标准表格"}]}]
       (when editable? [antd/button {:type "primary" :on-click #(upload! {:document nil :categories categories})} "上传证据文件"])
       (when editable? [antd/button {:on-click #(open! (forms/document-dialog base nil categories))} "登记证据文档"])
       (when (seq ids)
@@ -430,7 +443,19 @@
                                                   {:value "internal" :label "内部"}
                                                   {:value "confidential" :label "机密"}]
                     :onChange #(set-class-filter! (not-empty %))}]]
-     [w/record-table docs
+          (if (= view "split")
+       [doc-wb/doc-deliverables-workbench
+        {:base base :documents docs :nodes (:nodes model)
+         :editable? editable? :approve? approve?
+         :on-new-doc #(upload! {:document nil :categories categories})
+         :on-revise #(if (= "file" (:content_kind %))
+                       (upload! {:document % :categories categories})
+                       (open! (forms/document-dialog base % categories)))
+         :on-submit #(open! {:title "提交文档发布审批" :path (str base "/documents/" (:id %) "/submit")
+                             :description "选择具备质量审批权限的独立审核人, 冻结当前版本进入发布评审."
+                             :fields [(forms/reviewer-field options)]})
+         :on-decide #(open! (forms/decision-dialog (str base "/documents/" (:id %) "/decision") "approved" "正式签发发布"))}]
+       [w/record-table docs
       [(w/text-column :code "文档编号") (w/text-column :title "标题") (w/text-column :revision "版本")
        {:title "文件" :key "file" :width 200 :ellipsis true
         :render (fn [_ row]
@@ -463,7 +488,7 @@
          (when (and editable? (contains? #{"registered" "rejected"} (:status row)))
            [w/edit-button "作废" #(open! (forms/discard-dialog (str base "/documents/" (:id row) "/discard") "证据文档"))])
          (when (and editable? (= "discarded" (:status row)))
-           [w/edit-button "恢复" #(open! (forms/restore-dialog (str base "/documents/" (:id row) "/restore") "证据文档"))])])]]))
+           [w/edit-button "恢复" #(open! (forms/restore-dialog (str base "/documents/" (:id row) "/restore") "证据文档"))])])])]))
 
 
 (defn- appointment-section
@@ -1394,13 +1419,19 @@
 
 (defn- risk-section
   "风险台账保留应对,复评期限与独立关闭状态."
-  [{:keys [base model options editable? open!] :as context}]
-  [shared/panel "项目风险" "风险持续复评,实际发生关联问题,关闭需要证据与独立审核; 评分达到阈值的重大风险自动升级, 未经独立确认不得自行缓解"
-   (when editable?
-     [antd/space
-      [antd/button {:on-click #(open! (forms/risk-dialog base options))} "登记项目风险"]
-      [antd/button {:type "primary" :ghost true :on-click #(open! (forms/risk-library-dialog base (:risk_library model) options))} "从典型风险库选用"]])
-   [w/record-table (:risks model)
+  [{:keys [base model options editable? open! changed!] :as context}]
+  (let [[lib-open? set-lib-open!] (hooks/use-state false)]
+    [shared/panel "项目风险" "风险持续复评,实际发生关联问题,关闭需要证据与独立审核; 评分达到阈值的重大风险自动升级, 未经独立确认不得自行缓解"
+     (when editable?
+       [antd/space
+        [antd/button {:on-click #(open! (forms/risk-dialog base options))} "登记项目风险"]
+        [antd/button {:type "primary" :ghost true :on-click #(set-lib-open! true)} "从典型风险库选用"]])
+     (when lib-open?
+       [risk-lib/risk-library-modal
+        {:base base :project-version (:project_version model) :options options
+         :on-close #(set-lib-open! false)
+         :on-saved (fn [] (set-lib-open! false) (when changed! (changed!)))}])
+     [w/record-table (:risks model)
     [(w/text-column :title "风险") (w/text-column :probability "概率") (w/text-column :impact "影响")
      (w/text-column :score "评分")
      {:title "来源" :dataIndex "source_key" :width 90
@@ -1475,7 +1506,7 @@
                 (let [t (aget row "risk_issue_title")]
                   (r/as-element (if (some? t) [antd/tag {:color "cyan"} t] [:span {:style {:color "#98a2b3"}} "未转出"]))))}
      (owner-load-column)
-     (w/state-column)] #(risk-actions context %)]])
+     (w/state-column)] #(risk-actions context %)]]))
 
 
 (defn- resolution-type-cell

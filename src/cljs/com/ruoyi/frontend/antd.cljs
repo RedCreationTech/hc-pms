@@ -2,7 +2,7 @@
   "Ant Design 组件 Reagent 封装."
   (:require
     ["@ant-design/icons" :refer [LockOutlined UserOutlined DashboardOutlined TeamOutlined SettingOutlined SafetyOutlined FileTextOutlined EditOutlined DeleteOutlined PlusOutlined DownloadOutlined EyeOutlined SearchOutlined ReloadOutlined UploadOutlined MoreOutlined]]
-    ["antd" :refer [Alert App Button Card Cascader Checkbox ConfigProvider DatePicker Descriptions Divider Drawer Dropdown Empty Form Input InputNumber Layout Menu Modal Pagination Popconfirm Popover Progress Radio Rate Select Slider Space Spin Statistic Steps Switch Table Tabs Tag TimePicker Timeline Tooltip Tree TreeSelect Upload message Row Col]]
+    ["antd" :refer [Alert App Button Card Cascader Checkbox ConfigProvider DatePicker Descriptions Divider Drawer Dropdown Empty Form Input InputNumber Layout Menu Modal Pagination Popconfirm Popover Progress Radio Rate Segmented Select Slider Space Spin Statistic Steps Switch Table Tabs Tag TimePicker Timeline Tooltip Tree TreeSelect Upload message Row Col]]
     [com.ruoyi.frontend.components.sortable-columns :as sortable-columns]
     [reagent.core :as r]))
 
@@ -51,6 +51,7 @@
 (def progress (r/adapt-react-class Progress))
 (def radio (r/adapt-react-class Radio))
 (def radio-group (r/adapt-react-class (.-Group Radio)))
+(def segmented (r/adapt-react-class Segmented))
 (def select (r/adapt-react-class Select))
 (def select-option (r/adapt-react-class (.-Option Select)))
 (def space (r/adapt-react-class Space))

@@ -104,6 +104,9 @@
    ["/search" {:get {:handler (partial search svc)}}]
    ["/knowledge" {:get {:handler (partial knowledge svc)}}]
    ["/portfolio" {:get {:handler (fn [request] (http/invoke svc request portfolio/portfolio))}}]
+   ["/issues-board" {:get {:handler (fn [request] (http/invoke svc request portfolio/issues-board))}}]
+   ["/risks-board" {:get {:handler (fn [request] (http/invoke svc request portfolio/risks-board))}}]
+   ["/risk-library" {:get {:handler (fn [request] (http/invoke svc request portfolio/risk-library))}}]
    ["/targets/board" {:get {:handler (fn [request] (http/invoke svc request portfolio/targets))}}]
    ;; G16 报表: 已发布指标定义求值, 导出与页面共用同一求值与列定义
    ["/reports" {:get {:handler (fn [request] (http/invoke svc request report/reports))

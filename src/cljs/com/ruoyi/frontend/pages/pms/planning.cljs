@@ -303,7 +303,7 @@
       (when-let [spi (get-in model [:earned_value :spi])] [antd/tag {:color (if (< spi 0.9) "red" "blue")} (str "SPI " spi)])]
      [antd/tabs {:items
                  [{:key "wbs" :label "WBS与排程" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
-                                                                       [plan-tree/wbs-tree-section context] [dependency-section context] [views/gantt model]
+                                                                       [plan-tree/wbs-tree-section (assoc-in context [:project :on-refresh] (:on-change context))] [dependency-section context] [views/gantt model]
                                                                        [baseline-variance-section context] [scope-coverage-section context] [skill-match-section context] [scope-statement-section context]])}
                   {:key "resources" :label "资源与日历" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
                                                                             [resource-section context] [allocation-section context]

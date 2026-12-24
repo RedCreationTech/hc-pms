@@ -10,7 +10,7 @@
 (def api-base "/api")
 
 
-(defn- get-token
+(defn get-token
   []
   (get-in @rf-db/app-db [:auth :token]))
 

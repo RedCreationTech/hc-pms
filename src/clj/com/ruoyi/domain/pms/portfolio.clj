@@ -383,6 +383,10 @@
         today (LocalDate/now)]
     (merge (project-ref project)
            {:project_type (:project_type project) :manager_name (:manager_name project) :end_date (:end_date project)
+            :sales_order_no (:sales_order_no project)
+            :customer_delivery_date (:customer_delivery_date project)
+            :procurement_cycle_days (:procurement_cycle_days project)
+            :delivery_terms (:delivery_terms project)
             :days_to_end (days-until today (:end_date project))
             :overall_percent (:overall_percent rollup) :leaf_count (:leaf_count rollup)
             :spi (:spi latest-snapshot) :cpi (:cpi latest-snapshot) :forecast_finish (:forecast_finish latest-snapshot)
@@ -541,3 +545,113 @@
     {:rows (vec (sort-by (juxt :year :quarter :metric :revision) rows)) :finance_visible finance?
      :attainment (goal-attainment-summary rows)
      :metrics [{:value "revenue" :label "收入"} {:value "gross_margin" :label "毛利"} {:value "closed_projects" :label "结项数"} {:value "on_time_rate" :label "准时结项率%"}]}))
+
+
+;; ── 跨项目问题/风险总表与分类典型风险库 (PPT P59) ─────────────────
+
+(defn issues-board
+  "跨项目问题管理总表: 汇总当前授权范围内所有未作废问题."
+  [svc actor]
+  (r/permit! actor ["pms:dashboard:query" "pms:project:list" "pms:project:query"])
+  (let [q (:query-fn svc)
+        today (LocalDate/now)
+        projects (authorized-projects q actor)
+        proj-by (into {} (map (juxt :project_id identity) projects))
+        users-by (into {} (map (juxt :user_id #(or (:nick_name %) (:user_name %))) (q :pms/users {})))
+        gov-by (by-project q :pms/gov-in-projects projects {:kinds ["issue"]} g/decode)
+        rows (->> (for [[pid recs] gov-by
+                        rec recs
+                        :when (not= "discarded" (:status rec))
+                        :let [p (get proj-by pid)
+                              due (:due_date rec)
+                              days (days-until today due)]]
+                    {:id (:id rec) :code (:code rec) :title (:title rec)
+                     :project_id pid :project_no (:project_no p) :project_name (:name p)
+                     :severity (or (:severity rec) "minor")
+                     :status (:status rec)
+                     :owner_id (:owner_id rec)
+                     :owner_name (get users-by (:owner_id rec) "—")
+                     :escalated (boolean (:escalated rec))
+                     :due_date due
+                     :overdue (boolean (and (some? days) (neg? days) (not= "closed" (:status rec))))
+                     :created_at (str (:created_at rec))})
+                  (sort-by (fn [r] [(if (:overdue r) 0 1) (if (= "blocker" (:severity r)) 0 1) (str (:created_at r))]))
+                  vec)]
+    {:rows rows
+     :summary {:total (count rows)
+               :open (count (remove #(= "closed" (:status %)) rows))
+               :blocker (count (filter #(and (= "blocker" (:severity %)) (not= "closed" (:status %))) rows))
+               :overdue (count (filter :overdue rows))
+               :closed (count (filter #(= "closed" (:status %)) rows))}
+     :generated_at (str (java.time.Instant/now))}))
+
+
+(defn risks-board
+  "跨项目风险总览: 汇总当前授权范围内所有未作废风险."
+  [svc actor]
+  (r/permit! actor ["pms:dashboard:query" "pms:project:list" "pms:project:query"])
+  (let [q (:query-fn svc)
+        projects (authorized-projects q actor)
+        proj-by (into {} (map (juxt :project_id identity) projects))
+        users-by (into {} (map (juxt :user_id #(or (:nick_name %) (:user_name %))) (q :pms/users {})))
+        gov-by (by-project q :pms/gov-in-projects projects {:kinds ["risk"]} g/decode)
+        rows (->> (for [[pid recs] gov-by
+                        rec recs
+                        :when (not= "discarded" (:status rec))
+                        :let [p (get proj-by pid)
+                              score (or (:score rec) (* (or (:probability rec) 0) (or (:impact rec) 0)))]]
+                    {:id (:id rec) :code (:code rec) :title (:title rec)
+                     :project_id pid :project_no (:project_no p) :project_name (:name p)
+                     :category (or (:category rec) "other")
+                     :probability (:probability rec) :impact (:impact rec) :score score
+                     :status (:status rec) :escalated (boolean (:escalated rec))
+                     :owner_name (get users-by (:owner_id rec) "—")
+                     :mitigation (:mitigation rec)
+                     :due_date (or (:review_due_date rec) (:due_date rec))})
+                  (sort-by (fn [r] [(- (or (:score r) 0)) (str (:code r))]))
+                  vec)]
+    {:rows rows
+     :summary {:total (count rows)
+               :high (count (filter #(>= (or (:score %) 0) 15) rows))
+               :escalated (count (filter :escalated rows))
+               :open (count (remove #(= "closed" (:status %)) rows))
+               :closed (count (filter #(= "closed" (:status %)) rows))}
+     :generated_at (str (java.time.Instant/now))}))
+
+
+(def ^:private risk-category-labels
+  {"schedule" "进度类" "supply" "供应链/采购类" "technical" "设计/技术类"
+   "cost" "成本类" "quality" "品质类" "org" "组织/资源类" "other" "其他类"})
+
+
+(def ^:private builtin-risk-library
+  [{:key "schedule-delay" :category "schedule" :title "关键路径进度延误"
+    :probability 4 :impact 4 :mitigation "预留进度缓冲, 按周跟踪关键路径并及早纠偏" :stage "执行"}
+   {:key "supply-outage" :category "supply" :title "关键物料断供"
+    :probability 5 :impact 5 :mitigation "启用备选供应商并加严来料检验, 提前锁定安全库存" :stage "采购"}
+   {:key "tech-uncertainty" :category "technical" :title "关键技术方案不成熟"
+    :probability 3 :impact 3 :mitigation "先做技术验证原型, 预留备选技术方案" :stage "设计"}
+   {:key "cost-overrun" :category "cost" :title "项目成本超支"
+    :probability 4 :impact 5 :mitigation "建立挣值监控, 变更须走成本影响评估审批" :stage "执行"}
+   {:key "staff-turnover" :category "other" :title "关键人员流失"
+    :probability 2 :impact 3 :mitigation "关键岗位设置 AB 角并做好知识文档化" :stage "全周期"}])
+
+
+(defn risk-library
+  "企业级典型风险分类库 (供项目治理工作台一键分类勾选导入)."
+  [_svc actor]
+  (r/permit! actor ["pms:project:query" "pms:project:list" "pms:config:list"])
+  (let [entries (mapv (fn [e]
+                        (assoc e
+                               :score (* (or (:probability e) 1) (or (:impact e) 1))
+                               :category_label (get risk-category-labels (:category e) (:category e))
+                               :source "builtin"))
+                      builtin-risk-library)
+        groups (->> (group-by :category entries)
+                    (mapv (fn [[k items]]
+                            {:category k
+                             :label (get risk-category-labels k k)
+                             :count (count items)
+                             :items (vec items)})))]
+    {:items entries
+     :categories groups}))

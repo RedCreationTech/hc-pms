@@ -3,6 +3,7 @@
    汇成可下钻的过程视图; 全部来自治理/交付/计划读模型的同一事实, 读取时派生."
   (:require
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.pages.ai.ai-chart :as ai-chart]
     [com.ruoyi.frontend.pages.pms.pbs-board :as pbs]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -178,6 +179,19 @@
         [:div {:style {:display "grid" :gap 16}}
          [:p {:style {:margin 0 :fontSize 12 :color "#718096"}}
           (str "数据时点 " (.toLocaleString (js/Date.)) " · 外部系统同步：" sync-label)]
+         (let [gp (or (:gate_progress g) [])
+               bar-data (mapv (fn [gt] {:label (or (:title gt) (:gate_type gt))
+                                        :value (if (pos? (or (:total_checks gt) 0))
+                                                 (int (* 100 (/ (or (:passed_checks gt) 0) (:total_checks gt))))
+                                                 (if (:passed gt) 100 0))})
+                              (take 8 gp))]
+           (when (seq bar-data)
+             [ai-chart/render-chart-block
+              (js/JSON.stringify (clj->js {:type "bar"
+                                           :title "单项目关口与过程完成率 (%)"
+                                           :subtitle "实时聚合各关口检查项通过率"
+                                           :unit "%"
+                                           :data bar-data}))]))
          [pbs/pbs-layout
           {:project project :nodes (get-in nodes-res [:data :rows] []) :gov g :del d
            :overview-el [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(360px, 1fr))" :gap 14}}

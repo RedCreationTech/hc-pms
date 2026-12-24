@@ -2,6 +2,7 @@
   "项目管理 HTTP 控制器,保留真实 HTTP 错误状态."
   (:require
     [clojure.tools.logging :as log]
+    [com.ruoyi.domain.pms.planning.builder :as plan-builder]
     [com.ruoyi.domain.pms.service :as pms]
     [com.ruoyi.web.controllers.business.util :as util]
     [ring.util.response :as response]))
@@ -106,3 +107,9 @@
   "读取基础数据选项."
   [opts request]
   (invoke opts request pms/options))
+
+
+(defn save-as-template
+  "将现有项目另存为平台项目模板."
+  [opts request]
+  (invoke opts request #(plan-builder/save-as-template! %1 %2 (id request) (:body-params request))))

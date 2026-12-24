@@ -68,7 +68,15 @@
     [antd/form-item {:name "start_date" :label "计划开始日期"}
      [antd/input {:type "date" :aria-label "计划开始日期"}]]
     [antd/form-item {:name "end_date" :label "计划完成日期"}
-     [antd/input {:type "date" :aria-label "计划完成日期"}]]]])
+     [antd/input {:type "date" :aria-label "计划完成日期"}]]]
+   [:div {:style {:display "grid" :gridTemplateColumns "repeat(2, minmax(0, 1fr))" :gap 16}}
+    [text-field "sales_order_no" "关联销售订单号" false "如 SO-2026-0088"]
+    [antd/form-item {:name "customer_delivery_date" :label "客户认可交期"}
+     [antd/input {:type "date" :aria-label "客户认可交期"}]]]
+   [:div {:style {:display "grid" :gridTemplateColumns "repeat(2, minmax(0, 1fr))" :gap 16}}
+    [antd/form-item {:name "procurement_cycle_days" :label "采购周期（天）"}
+     [antd/input {:type "number" :min 0 :max 3650 :placeholder "如 45"}]]
+    [text-field "delivery_terms" "交付条件" false "如 厂内FAT+现场SAT"]]])
 
 
 (defn- template-picker-field

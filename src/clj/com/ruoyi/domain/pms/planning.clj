@@ -276,6 +276,11 @@
   builder/clone-plan!)
 
 
+(def batch-action-tasks!
+  "对选定任务执行批量暂停/取消/重启/改负责人."
+  builder/batch-action-tasks!)
+
+
 (defn ai-plan-draft!
   "生成只读 AI 多级计划草案 (供渐进式预览与人工确认写入)."
   [svc actor id body]

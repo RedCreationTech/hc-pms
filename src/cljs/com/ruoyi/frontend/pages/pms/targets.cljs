@@ -1,7 +1,8 @@
 (ns com.ruoyi.frontend.pages.pms.targets
-  "经营目标看板 (F09): 季度经营目标版本化下达与达成 (实际取季度内关闭项目已批准决算, 目标修订不改写历史)."
+  "经营目标看板 (F09 + PPT P60): 4 大圆角核心指标卡 + 达成率可视化柱状图 + 趋势箭头 + 版本化目标表."
   (:require
     [com.ruoyi.frontend.antd :as antd]
+    [com.ruoyi.frontend.pages.ai.ai-chart :as ai-chart]
     [com.ruoyi.frontend.pages.pms.config :as config]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.todo :as todo]
@@ -14,7 +15,6 @@
 
 
 (defn- target-dialog
-  "新建或修订季度目标."
   [path initial]
   {:title (if (:year initial) "修订季度目标" "下达季度目标") :path path :initial (or initial {:year 2026 :quarter 4 :metric "revenue" :currency "CNY"})
    :fields [{:key :year :label "年度" :type :number :min 2000 :max 2100 :required? true}
@@ -33,67 +33,87 @@
 
 (defn- achievement-cell
   [pct]
-  (r/as-element [antd/progress {:percent (min 100 (or pct 0)) :size "small" :style {:width 160}
-                                :format (fn [_] (str pct "%"))
-                                :strokeColor (cond (>= (or pct 0) 100) "#389e0d" (>= (or pct 0) 60) "#faad14" :else "#cf1322")}]))
+  (let [p (or pct 0)
+        arrow (cond (>= p 100) " ↑" (>= p 60) " →" :else " ↓")
+        color (cond (>= p 100) "#389e0d" (>= p 60) "#d97706" :else "#cf1322")]
+    (r/as-element [:div {:style {:display "flex" :alignItems "center" :gap 6}}
+                   [antd/progress {:percent (min 100 p) :size "small" :style {:width 120 :marginBottom 0}
+                                   :format (fn [_] (str p "%"))
+                                   :strokeColor color}]
+                   [:span {:style {:fontWeight 700 :color color :fontSize 13}} arrow]])))
 
 
-(defn- attainment-summary
-  "季度目标达成组合级只读汇总 (置于看板面板内): 按目标编码取当前最新版本并剔除已退役, 依达成率分档给出达标/接近/落后目标数与达标率, 并按收入/毛利/结项数/准时率四指标给出目标数·达标数·平均达成率; 只读派生, 不构成门控."
+(defn- kpi-tiles
+  [att rows]
+  (let [rev-row (first (filter #(= "revenue" (:metric %)) rows))
+        gm-row (first (filter #(= "gross_margin" (:metric %)) rows))
+        tiles [["在跟踪目标" (str (:total att 0) " 项") "版本化季度指标" "#1677ff"]
+               ["季度综合达标率" (str (:met-pct att 0) "%") (str "达标 " (:met att 0) " / 接近 " (:near att 0) " / 落后 " (:behind att 0)) (if (>= (:met-pct att 0) 80) "#389e0d" "#d97706")]
+               ["收入目标达成" (if rev-row (str (:achievement_pct rev-row 0) "%") "—") (if rev-row (str "目标 " (:target_value rev-row)) "未下达收入目标") "#0891b2"]
+               ["毛利目标达成" (if gm-row (str (:achievement_pct gm-row 0) "%") "—") (if gm-row (str "目标 " (:target_value gm-row)) "未下达毛利目标") "#722ed1"]]]
+    [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(210px, 1fr))" :gap 14 :marginBottom 16}}
+     (for [[lbl val sub color] tiles]
+       ^{:key lbl}
+       [:div {:style {:padding "16px 20px" :borderRadius 12 :background "linear-gradient(135deg, #f8fafc 0%, #f0f7ff 100%)"
+                      :border "1px solid #dbeafe"}}
+        [:div {:style {:fontSize 12.5 :color "#475569" :fontWeight 500}} lbl]
+        [:div {:style {:fontSize 30 :fontWeight 750 :color color :margin "4px 0" :fontVariantNumeric "tabular-nums"}} val]
+        [:div {:style {:fontSize 11.5 :color "#64748b"}} sub]])]))
+
+
+(defn- attainment-chart
   [att]
-  (let [pct-color (fn [p] (cond (>= p 100) "green" (>= p 60) "gold" :else "red"))]
-    (if-not (:available att)
-      [:div {:style {:marginBottom 16}}
-       [:span {:style {:color "#98a2b3"}} "尚无在跟踪的经营目标, 下达目标后此处自动汇总组合达成情况."]]
-      [:div {:style {:display "grid" :gap 10 :marginBottom 18}}
-       [:div {:style {:fontSize 13 :fontWeight 600 :color "#4b5563"}} "季度经营目标达成组合级汇总 (只读派生, 不构成门控)"]
-       [antd/space {:wrap true}
-        [antd/tag {:color "geekblue"} (str "在跟踪目标 " (:total att))]
-        [antd/tag {:color (pct-color (:met-pct att))} (str "达标 " (:met att) " 个 · 达标率 " (:met-pct att) "%")]
-        [antd/tag {:color (if (pos? (or (:near att) 0)) "gold" "default")} (str "接近目标 " (:near att) " 个")]
-        [antd/tag {:color (if (pos? (or (:behind att) 0)) "red" "default")} (str "落后 " (:behind att) " 个")]]
-       [antd/space {:wrap true}
-        (for [bm (:by-metric att) :when (pos? (:total bm))] ^{:key (:metric bm)}
-             [antd/tag {} (str (get metric-labels (:metric bm) (:metric bm)) " · 目标 " (:total bm) " 个, 达标 " (:met bm) " 个, 平均达成 " (:avg-pct bm) "%")])]])))
+  (let [items (filterv #(pos? (:total %)) (or (:by-metric att) []))]
+    (when (seq items)
+      [ai-chart/render-chart-block
+       (js/JSON.stringify
+         (clj->js {:type "bar"
+                   :title "各经营指标平均达成率 (%)"
+                   :subtitle "绿色达标 >=100%，黄色接近 >=60%"
+                   :unit "%"
+                   :data (mapv (fn [bm] {:label (get metric-labels (:metric bm) (:metric bm))
+                                         :value (or (:avg-pct bm) 0)})
+                               items)}))])))
 
 
 (defn targets-page
-  "经营目标看板."
   []
   (let [resource (shared/use-resource "/targets/board" {} [])
         [dialog set-dialog!] (hooks/use-state nil)
         editable? (shared/use-permission "pms:target:edit")]
     [:div {:style {:padding 24}}
      [shared/page-heading "PROJECT MANAGEMENT" "经营目标看板"
-      "季度经营目标 (收入/毛利/结项数/准时率) 版本化下达, 实际值按季度内关闭项目已批准决算复算, 目标修订保留历史版本"
+      "季度经营目标 (收入/毛利/结项数/准时率) 版本化下达, 实际值按季度内关闭项目已批准决算复算"
       [antd/space
        [antd/button {:on-click #((:refresh! resource))} "刷新"]
        (when editable? [antd/button {:type "primary" :on-click #(set-dialog! (target-dialog "/config/quarterly-target" nil))} "下达季度目标"])]]
      [w/resource-view resource
       (fn [data]
-        [shared/panel "季度目标与达成" (if (:finance_visible data) "实际值口径: 季度内关闭项目的已批准决算 (收入/毛利) 与关闭项目数" "当前账号无财务权限, 仅显示结项数口径") nil
-         [attainment-summary (:attainment data)]
-         [w/record-table (:rows data)
-          [{:title "季度" :key "quarter" :width 100 :render (fn [_ row] (str (aget row "year") " Q" (aget row "quarter")))}
-           {:title "指标" :dataIndex "metric" :width 110 :render #(get metric-labels % %)}
-           (w/text-column :revision "版本")
-           {:title "目标" :dataIndex "target_value" :width 140 :render (fn [v row] (str v (when-let [c (aget row "currency")] (str " " c))))}
-           {:title "实际" :dataIndex "actual" :width 140 :render (fn [v] (str v))}
-           {:title "达成率" :dataIndex "achievement_pct" :width 190 :render (fn [v] (achievement-cell v))}
-           {:title "关闭项目" :dataIndex "closed_projects" :width 220
-            :render (fn [v]
-                      (r/as-element (into [antd/space {:wrap true}]
-                                          (map (fn [p] [antd/button {:type "link" :size "small" :style {:padding 0} :on-click #(todo/open-project! (:project_id p))} (:project_no p)])
-                                               (js->clj v :keywordize-keys true)))))}
-           (w/text-column :basis "口径")
-           {:title "状态" :dataIndex "status" :width 100 :render #(r/as-element [config/status-badge %])}]
-          (fn [row]
-            (when editable?
-              [antd/space
-               (when (= "draft" (:status row))
-                 [w/edit-button "发布" #(set-dialog! {:title "发布目标版本" :path (str "/config/quarterly-target/" (:id row) "/publish") :fields [{:key :reason :label "说明" :type :textarea}]})])
-               (when (= "published" (:status row))
-                 [w/edit-button "修订" (fn [] (set-dialog! (target-dialog (str "/config/quarterly-target/" (:id row) "/revisions") (select-keys row [:year :quarter :metric :target_value :currency :basis]))))])
-               (when (contains? #{"draft" "published"} (:status row))
-                 [w/edit-button "退役" #(set-dialog! {:title "退役目标版本" :path (str "/config/quarterly-target/" (:id row) "/retire") :fields [{:key :reason :label "原因" :type :textarea :required? true}]})])]))]])]
+        [:div {:style {:display "grid" :gap 16}}
+         [kpi-tiles (:attainment data) (:rows data)]
+         [attainment-chart (:attainment data)]
+         [shared/panel "季度目标与达成明细" (if (:finance_visible data) "实际值口径: 季度内关闭项目的已批准决算 (收入/毛利) 与关闭项目数" "当前账号无财务权限, 仅显示结项数口径") nil
+          [w/record-table (:rows data)
+           [{:title "季度" :key "quarter" :width 100 :render (fn [_ row] (str (aget row "year") " Q" (aget row "quarter")))}
+            {:title "指标" :dataIndex "metric" :width 110 :render #(get metric-labels % %)}
+            (w/text-column :revision "版本")
+            {:title "目标" :dataIndex "target_value" :width 140 :render (fn [v row] (str v (when-let [c (aget row "currency")] (str " " c))))}
+            {:title "实际" :dataIndex "actual" :width 140 :render (fn [v] (str v))}
+            {:title "达成率 / 趋势" :dataIndex "achievement_pct" :width 200 :render (fn [v] (achievement-cell v))}
+            {:title "关闭项目" :dataIndex "closed_projects" :width 220
+             :render (fn [v]
+                       (r/as-element (into [antd/space {:wrap true}]
+                                           (map (fn [p] [antd/button {:type "link" :size "small" :style {:padding 0} :on-click #(todo/open-project! (:project_id p))} (:project_no p)])
+                                                (js->clj v :keywordize-keys true)))))}
+            (w/text-column :basis "口径")
+            {:title "状态" :dataIndex "status" :width 100 :render #(r/as-element [config/status-badge %])}]
+           (fn [row]
+             (when editable?
+               [antd/space
+                (when (= "draft" (:status row))
+                  [w/edit-button "发布" #(set-dialog! {:title "发布目标版本" :path (str "/config/quarterly-target/" (:id row) "/publish") :fields [{:key :reason :label "说明" :type :textarea}]})])
+                (when (= "published" (:status row))
+                  [w/edit-button "修订" (fn [] (set-dialog! (target-dialog (str "/config/quarterly-target/" (:id row) "/revisions") (select-keys row [:year :quarter :metric :target_value :currency :basis]))))])
+                (when (contains? #{"draft" "published"} (:status row))
+                  [w/edit-button "退役" #(set-dialog! {:title "退役目标版本" :path (str "/config/quarterly-target/" (:id row) "/retire") :fields [{:key :reason :label "原因" :type :textarea :required? true}]})])]))]]])]
      (when dialog [config/config-dialog (merge dialog {:on-close #(set-dialog! nil) :on-saved (fn [_] (set-dialog! nil) ((:refresh! resource)))})])]))

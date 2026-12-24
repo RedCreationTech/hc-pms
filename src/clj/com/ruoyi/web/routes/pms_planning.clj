@@ -24,6 +24,7 @@
    ["/projects/:id/planning/snapshot" {:post (endpoint svc controller/snapshot-now)}]
    ["/projects/:id/planning/batch-create" {:post (endpoint svc controller/batch-create-plan)}]
    ["/projects/:id/planning/clone" {:post (endpoint svc controller/clone-plan)}]
+   ["/projects/:id/planning/batch-action" {:post (endpoint svc controller/batch-action-tasks)}]
    ["/projects/:id/planning/ai-draft" {:post (endpoint svc controller/ai-plan-draft)}]
    ["/projects/:id/tasks" {:post (endpoint svc controller/create-task)}]
    ["/projects/:id/tasks/:task_id" {:put (endpoint svc controller/update-task) :delete (endpoint svc controller/delete-task)}]

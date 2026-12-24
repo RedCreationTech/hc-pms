@@ -149,6 +149,12 @@
   (http/invoke svc request #(planning/clone-plan! %1 %2 (http/project-id request) (:body-params request))))
 
 
+(defn batch-action-tasks
+  "对选定任务执行批量暂停/取消/重启/改负责人."
+  [svc request]
+  (http/invoke svc request #(planning/batch-action-tasks! %1 %2 (http/project-id request) (:body-params request))))
+
+
 (defn ai-plan-draft
   "生成只读 AI 多级计划草案."
   [svc request]

@@ -31,7 +31,7 @@
                                      (http/param request :record_id) (:body-params request))))
 
 
-(defn preview
+(defn requirements-preview
   "预检需求CSV并返回行号和错误详情."
   [svc request]
   (http/invoke svc request #(governance/preview %1 %2 (http/project-id request) (:body-params request))))
@@ -180,7 +180,7 @@
     (-> (response/response (.toByteArray baos))
         (response/content-type "application/zip")
         (response/header "X-Batch-Count" (count docs))
-        (response/header "Content-Disposition" "attachment; filename*=UTF-8documents.zip"))))
+        (response/header "Content-Disposition" "attachment; filename=\"documents.zip\"; filename*=UTF-8''documents.zip"))))
 
 
 (defn batch-download

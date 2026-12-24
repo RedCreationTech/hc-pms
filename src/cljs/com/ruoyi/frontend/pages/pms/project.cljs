@@ -36,11 +36,14 @@
    {:title "所属部门" :dataIndex "dept_name" :width 130 :ellipsis true :render shared/display-value}
    {:title "生命周期" :dataIndex "status" :width 110 :render #(r/as-element [shared/status-tag %])}
    {:title "计划完成" :dataIndex "end_date" :width 130 :render shared/display-value}
-   {:title "" :key "action" :width 84 :fixed "right"
+   {:title "操作" :key "action" :width 120 :fixed "right"
     :render (fn [_ ^js record]
               (when open!
-                (r/as-element [antd/button {:type "link" :size "small"
-                                            :on-click #(open! (.-project_id record))} "详情"])))}])
+                (r/as-element [antd/space {:size 4}
+                               [antd/button {:type "link" :size "small" :style {:padding 0}
+                                             :on-click #(open! (.-project_id record) "overview")} "详情"]
+                               [antd/button {:type "link" :size "small" :style {:padding 0}
+                                             :on-click #(open! (.-project_id record) "pbs")} "看板"]])))}])
 
 
 (defn- search-bar
@@ -135,7 +138,7 @@
      (when (:error options) [shared/error-panel (:error options) (:refresh! options)])
      [shared/panel "项目台账" "按项目追踪责任、计划与当前阶段" nil
       [search-bar query set-query! (:loading? resource) (:refresh! resource)]
-      [project-table resource query set-query! (when can-query? set-selected!) create!]]
+      [project-table resource query set-query! (when can-query? (fn [pid & [tab]] (set-selected! pid) (when tab (set-active-tab! tab)))) create!]]
      (when creating? [project-form/project-form
                       {:project nil :options (:data options) :on-close #(set-creating! false)
                        :on-saved (fn [project]

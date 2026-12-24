@@ -20,7 +20,7 @@
     (command-route svc "/charters/:record_id/submit" :charters :submit)
     (command-route svc "/charters/:record_id/decision" :charters :decision)
     (command-route svc "/requirements" :requirements :create)
-    ["/requirements/preview" {:post {:handler (partial controller/preview svc)}}]
+    ["/requirements/preview" {:post {:handler (partial controller/requirements-preview svc)}}]
     (command-route svc "/requirements/import" :requirements :import)
     (command-route svc "/requirements/:record_id/revisions" :requirements :revisions)
     (command-route svc "/requirements/:record_id/discard" :requirements :discard)

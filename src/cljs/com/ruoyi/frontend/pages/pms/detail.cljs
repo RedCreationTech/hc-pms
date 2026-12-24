@@ -12,6 +12,7 @@
     [com.ruoyi.frontend.pages.pms.form :as project-form]
     [com.ruoyi.frontend.pages.pms.governance :as governance]
     [com.ruoyi.frontend.pages.pms.integration :as integration]
+    [com.ruoyi.frontend.pages.pms.pbs-board :as pbs]
     [com.ruoyi.frontend.pages.pms.planning :as planning]
     [com.ruoyi.frontend.pages.pms.presales :as presales]
     [com.ruoyi.frontend.pages.pms.process :as process]
@@ -48,8 +49,10 @@
                                      {:key (name key) :label label
                                       :children (shared/display-value (get (assoc project :project_type_label (shared/project-type-label (:project_type project))) key))})
                                    [[:project_no "项目编号"] [:project_type_label "项目类别"] [:customer "客户"] [:contract_no "合同编号"]
+                                    [:sales_order_no "关联销售订单号"] [:delivery_terms "交付条件"]
                                     [:manager_name "项目经理"] [:dept_name "所属部门"]
-                                    [:start_date "计划开始"] [:end_date "计划完成"]])}])
+                                    [:start_date "计划开始"] [:end_date "计划完成"]
+                                    [:customer_delivery_date "客户认可交期"] [:procurement_cycle_days "采购周期(天)"]])}])
 
 
 (defn- transition-jump
@@ -217,6 +220,8 @@
                          :children (r/as-element [detail-body project revision options changed! edit! target! apply-template!])}
                         {:key "planning" :label "计划与执行"
                          :children (r/as-element [planning/planning-workspace project revision member-options changed!])}
+                        {:key "pbs" :label "PBS全景看板"
+                         :children (r/as-element [pbs/pbs-workspace project revision on-tab-change])}
                         {:key "presales" :label "售前资料交接"
                          :children (r/as-element [presales/presales-workspace project revision changed! options])}
                         {:key "cancellation" :label "取消申请"
@@ -237,23 +242,94 @@
                          :children (r/as-element [closure/closure-workspace project revision member-options changed! on-tab-change])}]}]))
 
 
+(defn- save-template-dialog
+  [project on-close]
+  (let [[code set-code!] (hooks/use-state (str "TPL-" (:project_no project)))
+        [title set-title!] (hooks/use-state (str (:name project) " 模板"))
+        [desc set-desc!] (hooks/use-state "")
+        [publish? set-publish!] (hooks/use-state true)
+        [busy? set-busy!] (hooks/use-state false)
+        [err set-err!] (hooks/use-state nil)]
+    [antd/modal {:title "另存为平台项目模板" :open true :centered true :width 520
+                 :onCancel on-close :confirmLoading busy?
+                 :okText "保存模板" :cancelText "取消"
+                 :onOk (fn []
+                         (set-busy! true) (set-err! nil)
+                         (shared/request! :post (str "/projects/" (:project_id project) "/save-as-template")
+                                          {:code code :title title :description desc :publish publish?}
+                                          (fn [_]
+                                            (set-busy! false)
+                                            (antd/success! (str "已另存为模板 " code (when publish? " 并发布")))
+                                            (on-close))
+                                          (fn [msg] (set-busy! false) (set-err! msg))))}
+     [:p {:style {:color "#64748b" :fontSize 12.5 :marginTop 0}}
+      "把当前项目的结构节点、多级 WBS 计划树及前置依赖沉淀为可复用平台模板。"]
+     (when err [shared/error-panel err nil])
+     [:div {:style {:display "grid" :gap 10}}
+      [:div [:div {:style {:fontSize 12 :marginBottom 4}} "模板编码"]
+       [antd/input {:value code :onChange #(set-code! (.. % -target -value))}]]
+      [:div [:div {:style {:fontSize 12 :marginBottom 4}} "模板名称"]
+       [antd/input {:value title :onChange #(set-title! (.. % -target -value))}]]
+      [:div [:div {:style {:fontSize 12 :marginBottom 4}} "说明（选填）"]
+       [antd/text-area {:rows 2 :value desc :onChange #(set-desc! (.. % -target -value))}]]
+      [antd/checkbox {:checked publish? :onChange #(set-publish! (.. % -target -checked))} "保存后立即发布（立即可供新项目套用）"]]]))
+
+
+(defn- member-avatar-stack
+  [members]
+  (let [shown (take 4 (or members []))
+        extra (max 0 (- (count (or members [])) 4))
+        colors ["#1677ff" "#13c2c2" "#722ed1" "#fa8c16"]]
+    [:div {:style {:display "inline-flex" :alignItems "center"}}
+     (for [[idx m] (map-indexed vector shown)]
+       ^{:key (or (:user_id m) idx)}
+       [:span {:title (or (:nick_name m) (:user_name m))
+               :style {:display "inline-flex" :alignItems "center" :justifyContent "center"
+                       :width 24 :height 24 :borderRadius "50%" :fontSize 11 :color "#fff"
+                       :background (nth colors (mod idx 4)) :border "2px solid #fff"
+                       :marginLeft (if (zero? idx) 0 -6)}}
+        (subs (str (or (:nick_name m) (:user_name m) "?")) 0 1)])
+     (when (pos? extra)
+       [:span {:style {:display "inline-flex" :alignItems "center" :justifyContent "center"
+                       :width 24 :height 24 :borderRadius "50%" :fontSize 10.5 :color "#475569"
+                       :background "#e2e8f0" :border "2px solid #fff" :marginLeft -6 :fontWeight 600}}
+        (str "+" extra)])]))
+
+
 (defn project-detail
-  "项目详情抽屉,集中维护版本与刷新关联数据."
+  "项目详情抽屉,集中维护版本、一体化抬头与刷新关联数据."
   [{:keys [id options on-close on-change active-tab on-tab-change]}]
   (let [[revision set-revision!] (hooks/use-state 0)
         [local-tab set-local-tab!] (hooks/use-state (or active-tab "overview"))
         [editing? set-editing!] (hooks/use-state false)
         [target set-target!] (hooks/use-state nil)
         [applying? set-applying!] (hooks/use-state false)
+        [saving-tpl? set-saving-tpl!] (hooks/use-state false)
+        can-cfg? (shared/use-permission "pms:config:edit")
         {:keys [data loading? error refresh!]} (shared/use-resource (str "/projects/" id) {} [revision])
+        members-res (shared/use-resource (str "/projects/" id "/members") {} [revision])
+        members (get-in members-res [:data :rows] [])
         changed! (fn [] (set-revision! inc) (on-change))
         current-tab (if on-tab-change (or active-tab "overview") local-tab)
-        change-tab! (or on-tab-change set-local-tab!)]
+        change-tab! (or on-tab-change set-local-tab!)
+        slip? (and (:end_date data) (:customer_delivery_date data)
+                   (pos? (compare (:end_date data) (:customer_delivery_date data))))]
     [antd/drawer {:title (r/as-element
-                           [:div {:style {:display "flex" :gap 12 :alignItems "center"}}
-                            [:span (or (:name data) "项目详情")]
-                            (when data [shared/status-tag (:status data)])])
-                  :extra (r/as-element [antd/button {:size "small" :on-click on-close} "返回项目台账"])
+                           [:div {:style {:display "flex" :gap 10 :alignItems "center" :flexWrap "wrap"}}
+                            [:span {:style {:fontWeight 700}} (or (:name data) "项目详情")]
+                            (when data [shared/status-tag (:status data)])
+                            (when (seq (:project_no data))
+                              [antd/tag {:style {:marginRight 0 :fontFamily "monospace" :fontSize 11}} (:project_no data)])
+                            (when (seq (:customer_delivery_date data))
+                              [antd/tag {:color (if slip? "red" "cyan") :style {:marginRight 0 :fontSize 11}}
+                               (str "客户交期 " (:customer_delivery_date data) (when slip? " · 已超期"))])])
+                  :extra (r/as-element
+                           [antd/space {:size 8}
+                            (when (seq members) [member-avatar-stack members])
+                            [antd/button {:size "small" :on-click #(change-tab! "overview")} "团队设置"]
+                            (when (and can-cfg? data)
+                              [antd/button {:size "small" :on-click #(set-saving-tpl! true)} "另存为模板"])
+                            [antd/button {:size "small" :on-click on-close} "返回项目台账"]])
                   :open true :keyboard false :size "min(1440px, 100vw)"
                   :onClose on-close :destroyOnHidden true}
      (cond
@@ -262,6 +338,7 @@
        :else [w/refresh-boundary loading?
               [workbench-content data revision options changed! #(set-editing! true) set-target! #(set-applying! true) current-tab change-tab!]])
      (when applying? [template-dialog data #(set-applying! false) (fn [_] (set-applying! false) (changed!))])
+     (when saving-tpl? [save-template-dialog data #(set-saving-tpl! false)])
      (when editing? [project-form/project-form
                      {:project data :options options :on-close #(set-editing! false)
                       :on-saved (fn [_] (set-editing! false) (changed!))}])

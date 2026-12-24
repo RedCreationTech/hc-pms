@@ -14,7 +14,8 @@
 (def project-fields
   "项目允许由客户端维护的字段."
   [:project_no :name :customer :contract_no :project_type :manager_id
-   :dept_id :start_date :end_date])
+   :dept_id :start_date :end_date
+   :sales_order_no :customer_delivery_date :procurement_cycle_days :delivery_terms])
 
 
 (def statuses
@@ -168,6 +169,16 @@
                      :dept_id (positive-id! (:dept_id body) "部门")
                      :start_date (date! (:start_date body) "开始日期")
                      :end_date (date! (:end_date body) "结束日期")
+                     :sales_order_no (text! (:sales_order_no body) "关联销售订单号" 100 false)
+                     :customer_delivery_date (date! (:customer_delivery_date body) "客户认可交期")
+                     :procurement_cycle_days (let [v (:procurement_cycle_days body)]
+                                               (cond (or (nil? v) (= "" v)) nil
+                                                     (and (integer? v) (<= 0 v 3650)) v
+                                                     (and (string? v) (re-matches #"[0-9]+" (str/trim v)))
+                                                     (let [n (parse-long (str/trim v))]
+                                                       (if (<= 0 n 3650) n (fail! 400 "采购周期须为 0-3650 的整数天")))
+                                                     :else (fail! 400 "采购周期须为 0-3650 的整数天")))
+                     :delivery_terms (text! (:delivery_terms body) "交付条件" 200 false)
                      :project_type (or (:project_type body) "equipment")))]
     (when-not (contains? #{"equipment" "line" "service" "new_product" "new_technology" "special_rd" "dept_affairs"} (:project_type m))
       (fail! 400 "项目类型必须为 equipment,line,service,new_product,new_technology,special_rd 或 dept_affairs"))

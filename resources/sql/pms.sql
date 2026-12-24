@@ -29,13 +29,15 @@ SELECT project_id FROM pms_project WHERE project_no = :project_no
 --;;
 
 -- :name pms/insert-project! :! :n
-INSERT INTO pms_project (project_id,project_no,name,customer,contract_no,project_type,manager_id,dept_id,start_date,end_date,status,version,created_by)
-VALUES (:project_id,:project_no,:name,:customer,:contract_no,:project_type,:manager_id,:dept_id,:start_date,:end_date,'draft',1,:created_by)
+INSERT INTO pms_project (project_id,project_no,name,customer,contract_no,project_type,manager_id,dept_id,start_date,end_date,sales_order_no,customer_delivery_date,procurement_cycle_days,delivery_terms,status,version,created_by)
+VALUES (:project_id,:project_no,:name,:customer,:contract_no,:project_type,:manager_id,:dept_id,:start_date,:end_date,:sales_order_no,:customer_delivery_date,:procurement_cycle_days,:delivery_terms,'draft',1,:created_by)
 --;;
 
 -- :name pms/update-project! :! :n
 UPDATE pms_project SET project_no=:project_no,name=:name,customer=:customer,contract_no=:contract_no,
 project_type=:project_type,manager_id=:manager_id,dept_id=:dept_id,start_date=:start_date,end_date=:end_date,
+sales_order_no=:sales_order_no,customer_delivery_date=:customer_delivery_date,
+procurement_cycle_days=:procurement_cycle_days,delivery_terms=:delivery_terms,
 version=version+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=:project_id AND version=:version
 --;;
 

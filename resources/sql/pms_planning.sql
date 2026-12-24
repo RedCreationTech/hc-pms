@@ -73,3 +73,13 @@ WHERE project_id=:project_id AND task_id=:task_id
 -- :name planning/task-finance-references :? :1
 SELECT COUNT(*) AS total FROM pms_time_entry WHERE project_id=:project_id AND task_id=:task_id
 --;;
+
+-- :name planning/update-task-status! :! :n
+UPDATE pms_plan_task SET status=:status
+WHERE project_id=:project_id AND task_id=:task_id
+--;;
+
+-- :name planning/update-task-owner! :! :n
+UPDATE pms_plan_task SET owner_id=:owner_id
+WHERE project_id=:project_id AND task_id=:task_id
+--;;

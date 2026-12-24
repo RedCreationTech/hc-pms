@@ -52,6 +52,17 @@
       "published": true
     },
     {
+      "slug": "benchmark-ux-roadmap",
+      "source": "docs/pms/22-benchmark-ux-and-feature-roadmap.md",
+      "title": "HC-PMS 标杆界面体验与能力升级全录",
+      "category": "产品与业务",
+      "audience": "客户高层 / PMO / 研发与交付团队",
+      "date": "2026-12-24",
+      "featured": true,
+      "summary": "对标 62 页工业蓝图全部落地的 10 项高价值界面与功能升级：PBS 11 阶段全景下钻、文档交付包分栏预览、URS 偏差矩阵、四算 10 项成本、三大可视化经营看板与 51 关注点全景映射。",
+      "published": true
+    },
+    {
       "slug": "product-whitepaper",
       "source": "docs/pms/HC-PMS-产品功能白皮书.md",
       "title": "HC-PMS 产品功能白皮书与分角色指南",
