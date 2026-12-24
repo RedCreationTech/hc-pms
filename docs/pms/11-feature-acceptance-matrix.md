@@ -250,3 +250,18 @@ PPT中的财务表是设计示意. 字体较小或仅在原图显示而未核定
 | 文档交付包左右分栏工作台（树表 + 层级筛选 + ZIP 批量打包 + 在线预览） | `implemented / local` | GPU E2E 核查；已修复 `requirements/preview` 路由冲突与 `documents.zip` `Content-Disposition` 编码 |
 | URS 全阶段偏差矩阵、F08 四算 10 项差异矩阵 3 Tab、驾驶舱三联图表、4 分类待办、经营目标 4 KPI 卡 | `implemented / local` | GPU E2E 15/15 通过并已修复分组柱图 `:data`、URS `has-verify?` 与 WBS `类型` 列遮挡 |
 | 外部系统真实接口（SAP/PLM/MES/SRM/CRM/OA/BI）与生产 UAT | `planned / 待合同` | 维持诚实边界，本次未声称真实外部系统已连通 |
+
+## 2026-12-24 标杆体验 2.0（A 组 `964c876` + B 组 `0e4d7f3`）与全生命周期实测（`HCPMS-12`）
+
+在三大批次（`2842812`）基础上，继续对标 62 页蓝图截图完成 A 组（计划甘特、组合洞察、PBS 深化）与 B 组（四项工作台深度精修）全部升级，并以示范项目 `HC-2026-LF01` 真实走完全生命周期六大阶段与六大角色闭环（归档于云效 **`HCPMS-12`**）：
+
+| 增量项 | 提交 / 关联 | 状态 | 证据与边界说明 |
+| :--- | :---: | :---: | :--- |
+| **A1** 交互式原生矢量甘特图（`plan_gantt.cljs`）、WBS 4 类语义图标与动态列显隐 | `964c876` | `implemented / local` | `shadow-cljs release app` 0 warnings；GPU Live E2E 通过，支持周/月缩放、条内进度、关键路径红框与 FS/SS/FF 依赖连线 |
+| **A2** `GET /api/pms/projects/:id/overview` 单项目效能总览三图、多项目标签选择器、2×3 微矩阵卡片、部门季度目标矩阵 | `964c876` | `implemented / local` | `pms-benchmark-ux-test` + `authz-test` 11/11（121 assertions）；`portfolio/project-card` 补充 `dept_name` 与任务/风险分档计数 |
+| **A3** PBS 11 阶段计划日期/异常红点、左侧 PBS 树一键折叠、右侧全屏放大弹窗、齐套 `[生产工单 \| 计划工单 BOM 树]` 切换 | `964c876` | `implemented / local` | GPU Live E2E 通过；缺件预警与真实 `shortages` 对齐 |
+| **B1** 「团队设置」双栏按角色分组管理弹窗（`team_modal.cljs`） | `0e4d7f3` | `implemented / local` | 宽 `1080px` 6 列无截断；左栏角色筛选/搜索/生命周期统计，右栏增删（`POST /projects/:id/members` 白名单校验、主责 PM 保护）；GPU E2E + 截图复核通过 |
+| **B2** 文档交付包分栏工作台（`级` 列、无缝树连线、文件夹级联勾选 `indeterminate`、版本切换下拉、内联预览/下载） | `0e4d7f3` | `implemented / local` | `registered` 状态映射与空 `分类 / 阶段` 回退已修复；GPU `HC-2026-EP08` 与 `HC-2026-LF01` 3 阶段树实测通过 |
+| **B3** 四算全景按产品线/子项目真实展开 + 「决算与回款 / 开票 / 双毛利率对照」表 | `0e4d7f3` | `implemented / local` | 零伪造数据（未分摊条目诚实显示「归集在主项目」；未对接回款/开票诚实标注「待ERP/开票对接」），毛利率差 `pp` 徽标与后端 `:cost_margin` 完全一致 |
+| **B4** URS 全阶段偏差矩阵 2 行合并分组表头（4 组 `colSpan=2`）、五态语义着色图例与 `状态`（新增/已修订）列 | `0e4d7f3` | `implemented / local` | 期望/必需单行表头 `88px`；GPU E2E + 截图复核通过 |
+| **全生命周期六角色实测闭环**（`HC-2026-LF01`：尚水智能干法电极高速成膜整线交付项目） | `HCPMS-12` | `verified / GPU` | 实时切换 6 角色（`pm_zhang`/`presales_wu`/`qa_li`/`eng_wang`/`fin_chen`/`boss_zhao`），真实通过售前交接 `4/4`、基线/G1/DQ/G4/G5/G6/G7/G8、发运签收、SAT、四算决算与五域收尾（`blockers: []`、`readiness: 100` → `closed`）；成片 `hc-pms-full-lifecycle.mp4`（427.0s / 24.43 MiB / 101 条 SRT），`PAGE_ERRORS: []` / `API_ERRORS: []` |
