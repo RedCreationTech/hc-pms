@@ -10,9 +10,6 @@
     [reagent.hooks :as hooks]))
 
 
->
-
-
 (defn- evidence-field
   "结项证据必须选择一个已保存的不可变文档版本."
   [documents]

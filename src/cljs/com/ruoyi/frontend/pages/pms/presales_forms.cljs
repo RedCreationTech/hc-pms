@@ -45,7 +45,15 @@
                                     (set-checked! #(if on? (assoc % doc-name (get % doc-name []))
                                                        (dissoc % doc-name)))))}
        [:span {:style {:fontWeight 500}} doc-name]]
-      [antd/tag {:color (if required? "red" "default")} (if required? "必交" "可选")]]
+      
+      [antd/tag {:color (cond (and required? checked?) "green"
+                              required? "red"
+                              checked? "blue"
+                              :else "default")}
+       (cond (and required? checked?) "必交 · 已齐备"
+             required? "必交 · 待补交"
+             checked? "可选 · 已选"
+             :else "可选")]]
      (when checked?
        [antd/select {:mode "multiple" :allowClear true :style {:width "100%"}
                      :value (clj->js selected-docs) :options (clj->js doc-opts)

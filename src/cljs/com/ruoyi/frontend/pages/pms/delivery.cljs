@@ -260,7 +260,7 @@
          [antd/tag {:color (cond (>= pct 80) "green" (>= pct 50) "gold" :else "orange")} (str "闭环率 " pct "%")]
          [antd/tag {:color "blue"} (str "已批准落地 " (:approved summary) "/" (:total summary))]
          [antd/tag (str "审批中 " (:in-review summary))]
-         [antd/tag {:color "orange"} (str "已驳回 " (:rejected summary))]
+         [antd/tag {:color (if (pos? (or (:rejected summary) 0)) "orange" "default")} (str "已驳回 " (:rejected summary))]
          [antd/tag {:color "default"} (str "草稿 " (:draft summary))]]
         [antd/table {:rowKey "key" :size "small" :pagination false
                      :dataSource (clj->js (:by-source summary)) :columns columns}]])]))
@@ -667,7 +667,7 @@
          [:span {:style {:fontWeight 600 :marginRight 4}} "承诺期限分段"]
          [antd/tag {:color "green"} (str "7 天内 " (:short-bucket tw))]
          [antd/tag {:color "gold"} (str "8 至 30 天 " (:medium-bucket tw))]
-         [antd/tag {:color "orange"} (str "超 30 天 " (:long-bucket tw))]
+         [antd/tag {:color (if (pos? (or (:long-bucket tw) 0)) "orange" "default")} (str "超 30 天 " (:long-bucket tw))]
          [antd/tag {:color "default"} (str "未设期限 " (:unspecified-bucket tw))]]])]))
 
 

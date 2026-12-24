@@ -99,7 +99,7 @@
      [:div {:style {:display "grid" :gap 12}}
       [antd/space {:wrap true}
        [antd/tag {:color "blue"} (str "订单单据 " (:total sv 0))]
-       [antd/tag {:color "orange"} (str "待匹配 " (+ (:open sv 0) (:in_progress sv 0)))]
+       [antd/tag {:color (if (pos? (+ (:open sv 0) (:in_progress sv 0))) "orange" "default")} (str "待匹配 " (+ (:open sv 0) (:in_progress sv 0)))]
        [antd/tag {:color "green"} (str "已批准 " (:approved sv 0))]
        [antd/tag (str "匹配行 " (:matched_lines sv 0) " / " (:total_lines sv 0))]
        [antd/tag {:color "default"} "ERP回执: 待合同"]]
@@ -226,7 +226,7 @@
      [:div {:style {:display "grid" :gap 12}}
       [antd/space {:wrap true}
        [antd/tag {:color "blue"} (str "出口单 " (:total sv 0))]
-       [antd/tag {:color "orange"} (str "审批中 " (:in_review sv 0))]
+       [antd/tag {:color (if (pos? (:in_review sv 0)) "orange" "default")} (str "审批中 " (:in_review sv 0))]
        [antd/tag {:color "green"} (str "已批准 " (:approved sv 0))]
        [antd/tag {:color "default"} "OA回执: 待合同"]]
       [w/record-table (:export_requests model)
@@ -275,7 +275,7 @@
      [:div {:style {:display "grid" :gap 12}}
       [antd/space {:wrap true}
        [antd/tag {:color "blue"} (str "申请总数 " (:total sv 0))]
-       [antd/tag {:color "orange"} (str "审批中 " (:in_review sv 0))]
+       [antd/tag {:color (if (pos? (:in_review sv 0)) "orange" "default")} (str "审批中 " (:in_review sv 0))]
        [antd/tag {:color "green"} (str "已批准 " (:approved sv 0))]
        [antd/tag {:color "default"} "OA回执: 待合同"]]
       [w/record-table (:unfreezes model)

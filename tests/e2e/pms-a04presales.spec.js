@@ -97,7 +97,7 @@ test.describe('A04 售前资料交接', () => {
     {
       const rows = (await api(page, '/api/pms/config/presales-checklist')).rows || [];
       for (const c of rows) {
-        if (c.product_line === 'default' && ['draft', 'published'].includes(c.status)) {
+        if ((c.code === 'default' || c.product_line === 'default') && ['draft', 'published'].includes(c.status)) {
           await api(page, `/api/pms/config/presales-checklist/${c.id}/retire`, { method: 'POST', data: { reason: 'E2E 清理' } });
         }
       }
@@ -160,7 +160,13 @@ test.describe('A04 售前资料交接', () => {
     await page.getByRole('tab', { name: '售前资料交接' }).click();
     await expect(page.getByText('产品线应交资料', { exact: true })).toBeVisible();
     await expect(page.getByText(`必交: 技术协议`)).toBeVisible();
+    await expect(page.getByText(`✓ 已齐备: URS`)).toBeVisible();
+    await expect(page.getByText('已收 1/2')).toBeVisible();
     await expect(page.getByText('缺料 技术协议')).toBeVisible();
+    const ursGreen = page.locator('.ant-tag-green', { hasText: '✓ 已齐备: URS' });
+    await expect(ursGreen).toBeVisible();
+    await expect(ursGreen).toHaveCSS('background-color', 'rgb(246, 255, 237)');
+    await expect(page.locator('.ant-tag-red', { hasText: '必交: 技术协议' })).toBeVisible();
     await shot(page, 'a04-presales-missing.png');
 
     // 缺必交项直接提交: 服务端 409, 页面给出错误提示, 状态保持待补交.
@@ -222,6 +228,10 @@ test.describe('A04 售前资料交接', () => {
     await page.getByRole('tab', { name: '售前资料交接' }).click();
     await expect(page.getByText('已批准 1')).toBeVisible();
     await expect(page.getByText('当前无缺料')).toBeVisible();
+    await expect(page.getByText('必交已齐备 2/2')).toBeVisible();
+    await expect(page.locator('.ant-tag-green', { hasText: '✓ 已齐备: URS' })).toBeVisible();
+    await expect(page.locator('.ant-tag-green', { hasText: '✓ 已齐备: 技术协议' })).toBeVisible();
+    await expect(page.locator('.ant-tag-red')).toHaveCount(0);
     await shot(page, 'a04-presales-approved.png');
 
     // 另一种产品线未发布清单时不臆造必交项.

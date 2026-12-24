@@ -80,14 +80,17 @@
 
 (defn- summary-cards
   [summary]
-  [antd/space {:wrap true :style {:marginBottom 20}}
-   [antd/tag {:color "magenta" :style {:fontSize 14 :padding "4px 10px"}} (str "逐级审批 " (:approvals summary 0))]
-   [antd/tag {:color "blue" :style {:fontSize 14 :padding "4px 10px"}} (str "待我审批 " (:reviews summary 0))]
-   [antd/tag {:color "purple" :style {:fontSize 14 :padding "4px 10px"}} (str "待我确认升级 " (:escalations summary 0))]
-   [antd/tag {:color "geekblue" :style {:fontSize 14 :padding "4px 10px"}} (str "我负责的事项 " (:owned summary 0))]
-   [antd/tag {:color "volcano" :style {:fontSize 14 :padding "4px 10px"}} (str "系统提醒 " (:reminders summary 0))]
-   [antd/tag {:color "red" :style {:fontSize 14 :padding "4px 10px"}} (str "已逾期 " (:overdue summary 0))]
-   [antd/tag {:color "gold" :style {:fontSize 14 :padding "4px 10px"}} (str "3天内到期 " (:due_soon summary 0))]])
+  (let [item-tag (fn [color label cnt]
+                   [antd/tag {:color (if (pos? cnt) color "default") :style {:fontSize 14 :padding "4px 10px"}}
+                    (str label " " cnt)])]
+    [antd/space {:wrap true :style {:marginBottom 20}}
+     (item-tag "magenta" "逐级审批" (:approvals summary 0))
+     (item-tag "blue" "待我审批" (:reviews summary 0))
+     (item-tag "purple" "待我确认升级" (:escalations summary 0))
+     (item-tag "geekblue" "我负责的事项" (:owned summary 0))
+     (item-tag "volcano" "系统提醒" (:reminders summary 0))
+     (item-tag "red" "已逾期" (:overdue summary 0))
+     (item-tag "gold" "3天内到期" (:due_soon summary 0))]))
 
 
 (defn todo-page

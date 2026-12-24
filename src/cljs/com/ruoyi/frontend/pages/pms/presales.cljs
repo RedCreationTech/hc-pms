@@ -27,29 +27,47 @@
 (defn- summary-row
   "交接汇总: 待补交/已提交/已退回/已批准与累计缺料."
   [{:keys [summary]}]
-  [antd/space {:size 24 :wrap true}
-   [antd/tag {:color "blue"} (str "待补交 " (:pending summary 0))]
-   [antd/tag {:color "orange"} (str "已提交 " (get-in summary [:submitted] 0))]
-   [antd/tag {:color "red"} (str "已退回 " (:returned summary 0))]
-   [antd/tag {:color "green"} (str "已批准 " (:approved summary 0))]
-   (if (seq (:missing_all summary))
-     [antd/tag {:color "red"} (str "累计缺料 " (str/join " / " (:missing_all summary)))]
-     [antd/tag {:color "green"} "当前无缺料"])])
+  (let [pending (:pending summary 0)
+        submitted (get-in summary [:submitted] 0)
+        returned (:returned summary 0)
+        approved (:approved summary 0)]
+    [antd/space {:size 24 :wrap true}
+     [antd/tag {:color (if (pos? pending) "blue" "default")} (str "待补交 " pending)]
+     [antd/tag {:color (if (pos? submitted) "orange" "default")} (str "已提交 " submitted)]
+     [antd/tag {:color (if (pos? returned) "red" "default")} (str "已退回 " returned)]
+     [antd/tag {:color (if (pos? approved) "green" "default")} (str "已批准 " approved)]
+     (if (seq (:missing_all summary))
+       [antd/tag {:color "red"} (str "累计缺料 " (str/join " / " (:missing_all summary)))]
+       [antd/tag {:color "green"} "当前无缺料"])]))
 
 
 (defn- checklist-panel
-  "当前产品线生效的应交资料清单; 未发布时如实说明不臆造必交项."
-  [{:keys [product_line checklist checklist_missing required_docs]}]
-  [shared/panel "产品线应交资料"
-   (if checklist
-     (str "产品线 " product_line " 生效清单 " (:code checklist) " 第 " (:revision checklist) " 版")
-     (str "产品线 " (or product_line "未填写合同号") " 尚未发布应交清单, 不臆造必交项"))
-   (when checklist
-     [antd/tag (str "清单 " (:code checklist))])
-   [:div {:style {:display "flex" :gap 8 :flexWrap "wrap"}}
-    (if (seq required_docs)
-      (for [doc required_docs] ^{:key doc} [antd/tag {:color "red"} (str "必交: " doc)])
-      [antd/tag {:color "default"} (if checklist_missing "未发布清单" "清单未要求必交资料")])]])
+  "当前产品线生效的应交资料清单; 按当前交接记录已收资料动态翻转为绿色齐备或红色必交缺料."
+  [{:keys [product_line checklist checklist_missing required_docs rows]}]
+  (let [received-set (set (mapcat #(map :name (:items %)) rows))
+        total-req (count required_docs)
+        done-req (count (filter #(contains? received-set %) required_docs))
+        all-ready? (and (pos? total-req) (= done-req total-req))]
+    [shared/panel "产品线应交资料"
+     (if checklist
+       (str "产品线 " product_line " 生效清单 " (:code checklist) " 第 " (:revision checklist) " 版")
+       (str "产品线 " (or product_line "未填写合同号") " 尚未发布应交清单, 不臆造必交项"))
+     (when checklist
+       [antd/space {:size 8}
+        (when (pos? total-req)
+          [antd/tag {:color (if all-ready? "green" (if (pos? done-req) "orange" "red"))}
+           (if all-ready?
+             (str "必交已齐备 " done-req "/" total-req)
+             (str "已收 " done-req "/" total-req))])
+        [antd/tag (str "清单 " (:code checklist))]])
+     [:div {:style {:display "flex" :gap 8 :flexWrap "wrap"}}
+      (if (seq required_docs)
+        (for [doc required_docs]
+          (let [got? (contains? received-set doc)]
+            ^{:key doc}
+            [antd/tag {:color (if got? "green" "red")}
+             (str (if got? "✓ 已齐备: " "必交: ") doc)]))
+        [antd/tag {:color "default"} (if checklist_missing "未发布清单" "清单未要求必交资料")])]]))
 
 
 (defn- row-actions
@@ -99,7 +117,11 @@
                         (into [:div {:style {:display "flex" :gap 4 :flexWrap "wrap"}}]
                               (for [[label act] btns]
                                 ^{:key label}
-                                [antd/button {:size "small" :disabled busy?
+                                 [antd/button {:size "small" :disabled busy?
+                                              :type (when (or (and (= :submit act) (:rule_complete row))
+                                                              (and (= :update act) (not (:rule_complete row)))
+                                                              (= :approve act))
+                                                      "primary")
                                               :on-click #(on-action row act)}
                                  label])))))}]]
     [antd/table {:size "small" :pagination false :rowKey "id" :scroll {:x 900}
@@ -109,10 +131,10 @@
 
 
 (defn- submit-form
-  "提交评审表单: 选择独立审核人并附说明."
-  [users on-submit on-close busy?]
+  "提交评审表单: 选择独立审核人并附说明 (自动排除当前提交人本人)."
+  [users current-user-id on-submit on-close busy?]
   (let [[form] (antd/form-use-form)
-        user-opts (w/user-options users)]
+        user-opts (w/user-options (remove #(= (str (:user_id %)) (str current-user-id)) users))]
     [antd/modal {:title "提交交接评审" :open true :onCancel on-close :okText "提交"
                  :cancelText "返回" :confirmLoading busy?
                  :onOk (fn []
@@ -143,7 +165,7 @@
       :update [pf/handover-modal {:record (:row dialog) :checklist (:checklist data) :users users :documents docs :busy? busy?
                                   :on-close close!
                                   :on-submit (fn [payload] (run-url! (str "/" (:id (:row dialog))) (assoc payload :version ver) close! "交接资料已更新"))}]
-      :submit [submit-form users
+      :submit [submit-form users (:current-user-id dialog)
                (fn [{:keys [reviewer_id reason]}]
                  (run-url! (str "/" (:id (:row dialog)) "/submit")
                            {:reviewer_id reviewer_id :reason reason :version ver} close! "已提交独立评审"))
@@ -186,7 +208,8 @@
           (when can-edit?
             [antd/button {:type "primary" :on-click #(set-dialog! {:type :create})} "新建交接记录"])
           [rows-table (:rows d) busy? ctx (fn [row act] (set-dialog! {:type act :row row}))]]])]
-     [presales-modals {:dialog dialog :set-dialog! set-dialog! :data data
+     [presales-modals {:dialog (when dialog (assoc dialog :current-user-id current-user-id))
+                       :set-dialog! set-dialog! :data data
                        :users users :docs docs :busy? busy? :run-url! run-url!}]]))
 
 

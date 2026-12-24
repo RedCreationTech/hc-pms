@@ -28,14 +28,18 @@
 (defn- summary-row
   "取消汇总: 待提交/待审批/已批准, 以及已停止任务与待补偿项."
   [{:keys [summary]}]
-  [antd/space {:size 24 :wrap true}
-   [antd/tag {:color "blue"} (str "待提交 " (:pending summary 0))]
-   [antd/tag {:color "orange"} (str "待审批 " (:submitted summary 0))]
-   [antd/tag {:color "green"} (str "已批准 " (:approved summary 0))]
-   [antd/tag {:color "geekblue"} (str "已停止任务 " (:stopped summary 0))]
-   (if (pos? (:pending_compensation summary 0))
-     [antd/tag {:color "red"} (str "待补偿 " (:pending_compensation summary))]
-     [antd/tag {:color "green"} "无待补偿"])])
+  (let [pending (:pending summary 0)
+        submitted (:submitted summary 0)
+        approved (:approved summary 0)
+        stopped (:stopped summary 0)]
+    [antd/space {:size 24 :wrap true}
+     [antd/tag {:color (if (pos? pending) "blue" "default")} (str "待提交 " pending)]
+     [antd/tag {:color (if (pos? submitted) "orange" "default")} (str "待审批 " submitted)]
+     [antd/tag {:color (if (pos? approved) "green" "default")} (str "已批准 " approved)]
+     [antd/tag {:color (if (pos? stopped) "geekblue" "default")} (str "已停止任务 " stopped)]
+     (if (pos? (:pending_compensation summary 0))
+       [antd/tag {:color "red"} (str "待补偿 " (:pending_compensation summary))]
+       [antd/tag {:color "green"} "无待补偿"])]))
 
 
 (defn- scope-panel
@@ -102,10 +106,10 @@
     [antd/modal {:title "登记取消申请" :open true :onCancel on-close :okText "登记"
                  :cancelText "返回" :confirmLoading busy?
                  :onOk (fn []
-                         (.validateFields form)
-                         (.then (fn [values]
-                                  (on-create (js->clj values :keywordize-keys true)))
-                               (fn [_] nil)))}
+                         (-> (.validateFields form)
+                             (.then (fn [values]
+                                      (on-create (js->clj values :keywordize-keys true)))
+                                    (fn [_] nil))))}
      [antd/form {:form form :layout "vertical"}
       [antd/form-item {:name "target" :label "取消范围" :initialValue "project"}
        [antd/select {:options (clj->js [{:value "project" :label "整项目"}
@@ -138,10 +142,10 @@
     [antd/modal {:title "提交取消审批" :open true :onCancel on-close :okText "提交"
                  :cancelText "返回" :confirmLoading busy?
                  :onOk (fn []
-                         (.validateFields form)
-                         (.then (fn [values]
-                                  (on-submit (js->clj values :keywordize-keys true)))
-                               (fn [_] nil)))}
+                         (-> (.validateFields form)
+                             (.then (fn [values]
+                                      (on-submit (js->clj values :keywordize-keys true)))
+                                    (fn [_] nil))))}
      [antd/form {:form form :layout "vertical"}
       (when requires-reviewer?
         [antd/form-item {:name "reviewer_id" :label "独立审批人"
@@ -173,9 +177,8 @@
                   (set-busy! true)
                   (shared/request! :post (str "/projects/" id "/cancellations")
                                    (assoc payload :version (:version data))
-                                   (fn [_] (set-busy! false) (set-error! nil) (refresh!))
-                                   (fn [msg] (set-busy! false) (set-error! msg)))
-                  (set-modal! nil))]
+                                   (fn [_] (set-busy! false) (set-error! nil) (set-modal! nil) (refresh!))
+                                   (fn [msg] (set-busy! false) (set-error! msg))))]
     [:div
      (when error [antd/alert {:type "error" :show-icon true :message error :style {:marginBottom 16}}])
      [w/resource-view resource
@@ -215,10 +218,10 @@
 
 (defn cancellation-workspace
   "项目工作台内的取消申请页签; 成功写入后刷新项目统一版本."
-  [project _revision changed!]
+  [project revision changed!]
   (let [id (:project_id project)
-        resource (shared/use-resource (str "/projects/" id "/cancellations") {} [(:status project)])
-        governance (shared/use-resource (str "/projects/" id "/governance") {} [(:status project)])
-        structure (shared/use-resource (str "/projects/" id "/nodes") {} [(:status project)])]
+        resource (shared/use-resource (str "/projects/" id "/cancellations") {} [id (:status project) revision])
+        governance (shared/use-resource (str "/projects/" id "/governance") {} [id (:status project) revision])
+        structure (shared/use-resource (str "/projects/" id "/nodes") {} [id (:status project) revision])]
     [cancellation-view (assoc resource :refresh! #(do ((:refresh! resource)) (changed!)))
      (get-in governance [:data :changes]) (:rows (:data structure)) id]))

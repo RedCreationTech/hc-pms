@@ -160,18 +160,29 @@ test.describe('B17 项目/单机受控取消', () => {
     const decidedBody = await decidedResp.json();
     expect(decidedBody.code, `变更批准: ${decidedBody.msg}`).toBe(200);
 
-    // 登记取消申请 (范围: 该单机), 确认冻结受影响节点与外部补偿待合同.
-    const ws2 = await api(page, `/api/pms/projects/${id}/cancellations`);
-    const created = await api(page, `/api/pms/projects/${id}/cancellations`, {
-      method: 'POST',
-      data: {
-        target: 'node',
-        node_id: root.node_id,
-        basis_change_id: change.record_id,
-        reason: '按批准变更取消该单机',
-        version: ws2.version
-      }
-    });
+    // 通过真实界面弹窗登记取消申请 (范围: 该单机), 验证 validateFields 链与创建成功闭环零 pageerror.
+    await page.reload();
+    await page.getByRole('tab', { name: '取消申请' }).click();
+    await expect(page.getByRole('button', { name: '登记取消申请' })).toBeEnabled();
+    await page.getByRole('button', { name: '登记取消申请' }).click();
+    const cancelModal = page.getByRole('dialog', { name: '登记取消申请' });
+    await expect(cancelModal).toBeVisible();
+    await cancelModal.locator('.ant-select').nth(0).click();
+    await page.locator('.ant-select-item-option', { hasText: '单机/节点' }).first().click();
+    await cancelModal.locator('.ant-select').nth(1).click();
+    await page.locator('.ant-select-item-option', { hasText: root.node_code }).first().click();
+    await cancelModal.locator('.ant-select').nth(2).click();
+    await page.locator('.ant-select-item-option', { hasText: '客户取消单机采购' }).first().click();
+    await cancelModal.locator('textarea').fill('按批准变更取消该单机');
+    await cancelModal.getByRole('button', { name: /登\s*记/ }).click();
+    await expect(cancelModal).toBeHidden({ timeout: 10000 });
+    await expect(page.getByText('待提交 1')).toBeVisible();
+    const wsAfter = await api(page, `/api/pms/projects/${id}/cancellations`);
+    const created = (wsAfter.rows || [])[0];
+    expect(created).toBeTruthy();
+    created.record_id = created.id;
+    created.project_version = wsAfter.version;
+    created.external_compensation = wsAfter.external_compensation;
     expect(created.status).toBe('pending');
     expect(created.external_compensation).toBe('not_configured');
     expect(created.affected_nodes.length).toBeGreaterThan(0);

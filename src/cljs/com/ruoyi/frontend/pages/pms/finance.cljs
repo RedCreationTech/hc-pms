@@ -289,9 +289,9 @@
        [:span {:style {:color "#98a2b3"}} "尚无人提交工时单, 提交后此处自动汇总审核闭环健康度."]
        [:div {:style {:display "grid" :gap 12}}
         [antd/space {:wrap true}
-         [antd/tag {:color "blue"} (str "待审核 " (:submitted tr))]
-         [antd/tag {:color "green"} (str "已批准 " (:approved tr))]
-         [antd/tag {:color "red"} (str "已驳回 " (:rejected tr))]
+         [antd/tag {:color (if (pos? (:submitted tr)) "blue" "default")} (str "待审核 " (:submitted tr))]
+         [antd/tag {:color (if (pos? (:approved tr)) "green" "default")} (str "已批准 " (:approved tr))]
+         [antd/tag {:color (if (pos? (:rejected tr)) "red" "default")} (str "已驳回 " (:rejected tr))]
          [antd/tag {:color "default"} (str "已更正 " (:corrected tr))]
          (when (pos? (:correction-pending tr)) [antd/tag {:color "orange"} (str "更正待审 " (:correction-pending tr))])]
         [:div {:style {:fontSize 13 :color "#4b5563"}}
@@ -311,10 +311,10 @@
        [:div {:style {:display "grid" :gap 12}}
         [antd/space {:wrap true}
          [antd/tag {:color "geekblue"} (str "版本总数 " (:total cr))]
-         [antd/tag {:color "green"} (str "已批准 " (:approved cr))]
-         [antd/tag {:color "blue"} (str "审批中 " (:submitted cr))]
+         [antd/tag {:color (if (pos? (:approved cr)) "green" "default")} (str "已批准 " (:approved cr))]
+         [antd/tag {:color (if (pos? (:submitted cr)) "blue" "default")} (str "审批中 " (:submitted cr))]
          [antd/tag {:color "default"} (str "草稿 " (:draft cr))]
-         [antd/tag {:color "red"} (str "已驳回 " (:rejected cr))]
+         [antd/tag {:color (if (pos? (:rejected cr)) "red" "default")} (str "已驳回 " (:rejected cr))]
          (when (pos? (:cancelled cr)) [antd/tag {:color "orange"} (str "已取消 " (:cancelled cr))])]
         [:div {:style {:fontSize 13 :color "#4b5563"}}
          (str "共 " (:total cr) " 个四算版本, 已作决定 " (:processed cr) " 个, 待处理 " (:pending cr) " 个, 审批完成率 " (:review-pct cr) "%")]

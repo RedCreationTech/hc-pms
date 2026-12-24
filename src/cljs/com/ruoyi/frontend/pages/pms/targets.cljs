@@ -50,8 +50,8 @@
        [antd/space {:wrap true}
         [antd/tag {:color "geekblue"} (str "在跟踪目标 " (:total att))]
         [antd/tag {:color (pct-color (:met-pct att))} (str "达标 " (:met att) " 个 · 达标率 " (:met-pct att) "%")]
-        [antd/tag {:color "gold"} (str "接近目标 " (:near att) " 个")]
-        [antd/tag {:color "red"} (str "落后 " (:behind att) " 个")]]
+        [antd/tag {:color (if (pos? (or (:near att) 0)) "gold" "default")} (str "接近目标 " (:near att) " 个")]
+        [antd/tag {:color (if (pos? (or (:behind att) 0)) "red" "default")} (str "落后 " (:behind att) " 个")]]
        [antd/space {:wrap true}
         (for [bm (:by-metric att) :when (pos? (:total bm))] ^{:key (:metric bm)}
              [antd/tag {} (str (get metric-labels (:metric bm) (:metric bm)) " · 目标 " (:total bm) " 个, 达标 " (:met bm) " 个, 平均达成 " (:avg-pct bm) "%")])]])))
