@@ -27,39 +27,72 @@
 
 
 (defn- stage-statuses
-  "根据项目状态、关口、齐套、装配、试验、发运与收尾推导 11 阶段灯色."
+  "根据项目状态、关口、齐套、装配、试验、发运与收尾推导 11 阶段灯色 (缺件/延期/试验不合格标红告警)."
   [project gov del]
   (let [ps (:status project)
         rank (get {"draft" 0 "initiated" 1 "planning" 2 "execution" 5 "closing" 10 "closed" 11} ps 0)
         tests (:tests del)
         test-ok? (fn [t] (some #(and (= t (:test_type %)) (= "approved" (:status %))) tests))
+        test-warn? (fn [t] (some #(and (= t (:test_type %))
+                                       (or (= "rejected" (:status %))
+                                           (pos? (or (:test_remediation_open %) 0))))
+                                 tests))
         kit-pct (get-in del [:kitting_rollup :kit_percent] 0)
+        shortage? (pos? (count (get-in del [:kitting_rollup :shortages] [])))
+        delayed-proc? (boolean (some :delayed (:procurements del)))
         asm-ok? (some #(= "approved" (:status %)) (:assemblies del))
         ship-ok? (some #(= "received" (:status %)) (:shipments del))
         blocker? (pos? (count (filter #(and (= "blocker" (:severity %)) (not= "closed" (:status %))) (:issues gov))))]
     {"initiated" (if (>= rank 1) "done" "active")
      "design_prep" (cond (>= rank 3) "done" (= rank 2) "active" :else "todo")
      "rd_design" (cond (>= rank 5) "done" (>= rank 2) "active" :else "todo")
-     "kitting" (cond (>= kit-pct 100) "done" (pos? kit-pct) "active" (>= rank 5) "active" :else "todo")
+     "kitting" (cond (and (>= kit-pct 100) (not delayed-proc?)) "done"
+                     (or shortage? delayed-proc?) "warn"
+                     (or (pos? kit-pct) (>= rank 5)) "active"
+                     :else "todo")
      "assembly" (cond asm-ok? "done" (seq (:assemblies del)) "active" :else "todo")
-     "sit" (cond (test-ok? "SIT") "done" blocker? "warn" (some #(= "SIT" (:test_type %)) tests) "active" :else "todo")
-     "fat" (cond (test-ok? "FAT") "done" (some #(= "FAT" (:test_type %)) tests) "active" :else "todo")
+     "sit" (cond (test-warn? "SIT") "warn" (test-ok? "SIT") "done" blocker? "warn" (some #(= "SIT" (:test_type %)) tests) "active" :else "todo")
+     "fat" (cond (test-warn? "FAT") "warn" (test-ok? "FAT") "done" (some #(= "FAT" (:test_type %)) tests) "active" :else "todo")
      "shipment" (cond ship-ok? "done" (seq (:shipments del)) "active" :else "todo")
      "site" (cond (some #(= "closed" (:status %)) (:site_tasks del)) "done" (seq (:site_tasks del)) "active" :else "todo")
-     "sat" (cond (test-ok? "SAT") "done" (some #(= "SAT" (:test_type %)) tests) "active" :else "todo")
+     "sat" (cond (test-warn? "SAT") "warn" (test-ok? "SAT") "done" (some #(= "SAT" (:test_type %)) tests) "active" :else "todo")
      "closure" (cond (= ps "closed") "done" (= ps "closing") "active" :else "todo")}))
 
 
+(def ^:private stage-patterns
+  {"initiated" #"立项|章程" "design_prep" #"设计准备|工勘|预投" "rd_design" #"研发|设计|DQ"
+   "kitting" #"齐套|备料|采购" "assembly" #"装配|上岛" "sit" #"SIT|联调"
+   "fat" #"FAT|出厂验收" "shipment" #"发货|发运|出口" "site" #"现场|安装|调试"
+   "sat" #"SAT" "closure" #"收尾|结项|归档"})
+
+
+(defn- stage-dates
+  [project plan]
+  (let [tasks (or (:tasks plan) [])]
+    (into {}
+          (for [[k _ _] stage-defs
+                :let [pat (get stage-patterns k)
+                      matched (filterv #(and pat (re-find pat (str (:name %)))) tasks)
+                      dates (sort (keep #(or (:planned_end %) (:start_date %)) matched))
+                      d (cond (seq dates) (last dates)
+                              (= k "initiated") (:start_date project)
+                              (= k "closure") (or (:customer_delivery_date project) (:end_date project))
+                              :else nil)]]
+            [k d]))))
+
+
 (defn milestone-strip
-  "顶部 11 阶段可点击圆点时间轴 (点击直接切换右侧专项看板)."
-  [project gov del & [active-stage on-stage-click]]
-  (let [states (stage-statuses project gov del)]
+  "顶部 11 阶段可点击圆点时间轴 (PPT P19/P36/P40: 阶段计划日期 + 异常红点警示)."
+  [project gov del & [active-stage on-stage-click plan]]
+  (let [states (stage-statuses project gov del)
+        dates (stage-dates project plan)]
     [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(92px, 1fr))" :gap 6
                    :padding "12px 10px" :borderRadius 10 :background "#fff" :border "1px solid #e4e8ee"}}
      (for [[k lbl target-tab] stage-defs
            :let [st (get states k "todo")
                  c (stage-color st)
-                 sel? (= active-stage k)]]
+                 sel? (= active-stage k)
+                 dt (get dates k)]]
        ^{:key k}
        [:div {:role (when on-stage-click "button")
               :on-click (when on-stage-click #(on-stage-click k target-tab))
@@ -70,10 +103,14 @@
                       :transition "all 0.15s"}}
         [:div {:style {:display "flex" :alignItems "center" :justifyContent "center" :marginBottom 4}}
          [:span {:style {:width 12 :height 12 :borderRadius "50%" :background (:dot c)
-                         :boxShadow (when sel? "0 0 0 3px rgba(22,119,255,0.22)")
+                         :boxShadow (cond sel? "0 0 0 3px rgba(22,119,255,0.22)"
+                                          (= st "warn") "0 0 0 3px rgba(245,34,45,0.18)"
+                                          :else nil)
                          :display "inline-block"}}]]
         [:div {:style {:fontSize 11.5 :fontWeight 650 :color (if sel? "#0958d9" (:fg c)) :whiteSpace "nowrap"}} lbl]
-        [:div {:style {:fontSize 10 :color (:fg c) :opacity 0.85 :marginTop 2}} (:lbl c)]])]))
+        [:div {:style {:fontSize 10 :color (:fg c) :opacity 0.85 :marginTop 2}} (:lbl c)]
+        [:div {:style {:fontSize 9.5 :color "#64748b" :fontFamily "monospace" :marginTop 2}}
+         (or (when (and dt (>= (count dt) 10)) (subs dt 0 10)) "—")]])]))
 
 
 (defn- node-level
@@ -92,15 +129,19 @@
 
 
 (defn pbs-tree-panel
-  "左侧 PBS 产品结构树与 All/1/2/3/4 层级筛选."
-  [nodes selected set-selected!]
+  "左侧 PBS 产品结构树与 All/1/2/3/4 层级筛选 (支持一键折叠 ⇇)."
+  [nodes selected set-selected! on-collapse]
   (let [[q set-q!] (hooks/use-state "")
         [lvl set-lvl!] (hooks/use-state 0)
         shown (filter-nodes nodes q lvl)]
     [:div {:style {:border "1px solid #e4e8ee" :borderRadius 10 :padding 14 :background "#fff" :display "grid" :gap 10 :alignContent "start"}}
-     [:div {:style {:fontWeight 650 :fontSize 14 :display "flex" :justifyContent "space-between" :alignItems "center"}}
-      [:span "PBS 产品结构树"]
-      [antd/tag {:style {:marginRight 0 :fontSize 11}} (str (count nodes) " 节点")]]
+     [:div {:style {:fontWeight 650 :fontSize 14 :display "flex" :justifyContent "space-between" :alignItems "center" :gap 4}}
+      [:span "PBS 结构树"]
+      [antd/space {:size 4}
+       [antd/tag {:style {:marginRight 0 :fontSize 11}} (str (count nodes))]
+       (when on-collapse
+         [antd/button {:size "small" :type "text" :title "折叠结构树" :style {:padding "0 4px"}
+                       :on-click on-collapse} "⇇"])]]
      [antd/input {:size "small" :allowClear true :placeholder "搜索节点编号/名称"
                   :value q :onChange #(set-q! (.. % -target -value))}]
      [antd/space {:size 4 :wrap true}
@@ -178,9 +219,37 @@
        {:title "状态" :dataIndex "status" :width 100 :render #(lbl-of %)}] nil]]))
 
 
+(defn- bom-tree-rows
+  [boms shortages ids]
+  (let [short-map (into {} (map (fn [s] [[(:bom_code s) (:code s)] s]) (or shortages [])))
+        scoped (filterv #(or (nil? ids) (contains? ids (:node_id %))) (or boms []))]
+    (vec (mapcat (fn [b]
+                   (let [items (or (:items b) [])
+                         root-row {:key (str "b-" (:id b)) :level 0 :code (:code b)
+                                   :name (or (:title b) (:code b)) :quantity (str (count items) " 行")
+                                   :available_quantity "—" :shortage 0 :is_bom true}]
+                     (into [root-row]
+                           (map-indexed (fn [idx it]
+                                          (let [srec (get short-map [(:code b) (:code it)])
+                                                qty (or (:quantity it) 0)
+                                                avail (if srec (or (:available_quantity srec) 0)
+                                                          (or (:available_quantity it) (:available it) qty))
+                                                sh (if srec (or (:shortage srec) 0) (max 0 (- qty avail)))]
+                                            {:key (str "b-" (:id b) "-" idx) :level 1
+                                             :code (:code it) :name (:name it)
+                                             :quantity qty
+                                             :available_quantity avail
+                                             :shortage sh
+                                             :is_bom false}))
+                                        items))))
+                 scoped))))
+
+
 (defn- kitting-proc-tab
   [del selected ids]
   (let [[shortage-modal set-shortage-modal!] (hooks/use-state false)
+        [work-tab set-work-tab!] (hooks/use-state "production")
+        [only-delay? set-only-delay?] (hooks/use-state false)
         rollup (:kitting_rollup del)
         nd (when selected (first (filter #(= selected (:node_id %)) (:nodes rollup))))
         kit-pct (if nd (:kit_percent nd) (or (:kit_percent rollup) 0))
@@ -188,35 +257,66 @@
         cmp-ln (if nd (:complete_lines nd) (or (:complete_lines rollup) 0))
         bom-cnt (if nd (:bom_count nd) (or (:bom_count rollup) 0))
         shortages (filterv #(or (nil? ids) (contains? ids (:node_id %))) (:shortages rollup))
-        procs (filterv #(or (nil? ids) (nil? (:node_id %)) (contains? ids (:node_id %))) (:procurements del))]
+        all-procs (filterv #(or (nil? ids) (nil? (:node_id %)) (contains? ids (:node_id %))) (:procurements del))
+        procs (if only-delay? (filterv :delayed all-procs) all-procs)
+        bom-rows (bom-tree-rows (:boms del) (:shortages rollup) ids)]
     [:div {:style {:display "grid" :gap 12}}
-     [antd/space {:wrap true}
-      [antd/tag {:color "blue"} (str "冻结BOM " bom-cnt)]
-      [antd/tag {:color "green"} (str "齐套行 " cmp-ln " / " req-ln)]
-      [antd/tag {:color (if (seq shortages) "red" "green") :style {:cursor "pointer"}
-                 :on-click #(set-shortage-modal! true)}
-       (str "缺件行 " (count shortages) (when (seq shortages) "（点击下钻）"))]
-      [antd/tag {:color "purple"} (str "采购追踪 " (count procs))]]
+     [:div {:style {:display "flex" :alignItems "center" :justifyContent "space-between" :flexWrap "wrap" :gap 8}}
+      [antd/segmented {:size "small" :value work-tab :onChange set-work-tab!
+                       :options [{:value "production" :label "生产工单（缺件与采购）"}
+                                 {:value "planned" :label "计划工单（BOM 树）"}]}]
+      [antd/space {:wrap true}
+       [antd/tag {:color "blue"} (str "冻结BOM " bom-cnt)]
+       [antd/tag {:color "green"} (str "齐套行 " cmp-ln " / " req-ln)]
+       [antd/tag {:color (if (seq shortages) "red" "green") :style {:cursor "pointer"}
+                  :on-click #(set-shortage-modal! true)}
+        (str "缺件行 " (count shortages) (when (seq shortages) "（点击下钻）"))]
+       [antd/tag {:color "purple"} (str "采购追踪 " (count all-procs))]]]
      [:div {:style {:display "flex" :alignItems "center" :gap 12}}
       [:span {:style {:fontSize 12.5 :color "#475569" :whiteSpace "nowrap"}} "当前节点齐套率"]
       [antd/progress {:percent kit-pct :size "small" :style {:maxWidth 320}}]]
-     [:div {:style {:fontWeight 600 :fontSize 13 :display "flex" :justifyContent "space-between" :alignItems "center"}}
-      [:span "缺件清单下钻（Shortage List）"]
-      (when (seq shortages)
-        [antd/button {:size "small" :type "link" :on-click #(set-shortage-modal! true)} "放大查看缺件明细 →"])]
-     [w/record-table shortages
-      [(w/text-column :bom_code "BOM") (w/text-column :code "物料编码")
-       (w/text-column :name "物料名称") (w/text-column :quantity "需求量")
-       (w/text-column :available_quantity "可用量")
-       {:title "缺口" :dataIndex "shortage" :width 80
-        :render #(r/as-element [antd/tag {:color "red"} (str %)])}] nil]
-     [:div {:style {:fontWeight 600 :fontSize 13 :marginTop 4}} "六类采购分类追踪"]
-     [w/record-table procs
-      [(w/text-column :code "采购编号") (w/text-column :title "标题")
-       (w/text-column :supplier "供应商") (w/text-column :promised_date "承诺交期")
-       {:title "到货率" :dataIndex "received_pct" :width 90 :render #(str (or % 0) "%")}
-       {:title "延期" :dataIndex "delayed" :width 80
-        :render #(r/as-element (if % [antd/tag {:color "red"} "已延期"] [antd/tag {:color "green"} "正常"]))}] nil]
+     (if (= work-tab "planned")
+       [:div {:style {:display "grid" :gap 8}}
+        [:div {:style {:fontWeight 600 :fontSize 13}} "计划工单层级 BOM 结构（0 冻结BOM → 1 物料明细）"]
+        [antd/table {:rowKey "key" :size "small" :pagination false :dataSource (clj->js bom-rows)
+                     :columns (clj->js
+                                [{:title "层级" :dataIndex "level" :width 70}
+                                 {:title "BOM / 物料编码" :dataIndex "code" :width 170
+                                  :render (fn [v r]
+                                            (let [lv (aget r "level")]
+                                              (r/as-element [:span {:style {:paddingLeft (* 16 lv)
+                                                                            :fontWeight (if (zero? lv) 650 400)
+                                                                            :fontFamily "monospace"}} v])))}
+                                 {:title "名称" :dataIndex "name"}
+                                 {:title "需求量" :dataIndex "quantity" :width 100}
+                                 {:title "可用量" :dataIndex "available_quantity" :width 100}
+                                 {:title "齐套状态" :dataIndex "shortage" :width 110
+                                  :render (fn [v r]
+                                            (if (aget r "is_bom")
+                                              "—"
+                                              (r/as-element (if (pos? (or v 0))
+                                                              [antd/tag {:color "red"} (str "缺 " v)]
+                                                              [antd/tag {:color "green"} "齐套"]))))}])}]]
+       [:<>
+        [:div {:style {:fontWeight 600 :fontSize 13 :display "flex" :justifyContent "space-between" :alignItems "center"}}
+         [:span "缺件清单下钻（Shortage List）"]
+         (when (seq shortages)
+           [antd/button {:size "small" :type "link" :on-click #(set-shortage-modal! true)} "放大查看缺件明细 →"])]
+        [w/record-table shortages
+         [(w/text-column :bom_code "BOM") (w/text-column :code "物料编码")
+          (w/text-column :name "物料名称") (w/text-column :quantity "需求量")
+          (w/text-column :available_quantity "可用量")
+          {:title "缺口" :dataIndex "shortage" :width 80
+           :render #(r/as-element [antd/tag {:color "red"} (str %)])}] nil]
+        [:div {:style {:fontWeight 600 :fontSize 13 :marginTop 4 :display "flex" :justifyContent "space-between" :alignItems "center"}}
+         [:span "六类采购分类追踪"]
+         [antd/checkbox {:checked only-delay? :onChange #(set-only-delay? (.. % -target -checked))} "仅看延期"]]
+        [w/record-table procs
+         [(w/text-column :code "采购编号") (w/text-column :title "标题")
+          (w/text-column :supplier "供应商") (w/text-column :promised_date "承诺交期")
+          {:title "到货率" :dataIndex "received_pct" :width 90 :render #(str (or % 0) "%")}
+          {:title "延期" :dataIndex "delayed" :width 80
+           :render #(r/as-element (if % [antd/tag {:color "red"} "已延期"] [antd/tag {:color "green"} "正常"]))}] nil]])
      (when shortage-modal
        [antd/modal {:title (str "缺件明细下钻（共 " (count shortages) " 项）")
                     :open true :width 820 :centered true :footer nil
@@ -346,30 +446,57 @@
 
 
 (defn pbs-layout
-  "组合顶部 11 阶段可点击时间轴、左侧 PBS 产品结构树与右侧 5 个专项页签."
-  [{:keys [project nodes gov del overview-el on-jump]}]
+  "组合顶部 11 阶段可点击时间轴、左侧可折叠 PBS 产品结构树与右侧 5 个专项页签 (支持全屏放大)."
+  [{:keys [project nodes gov del plan overview-el on-jump]}]
   (let [[selected set-selected!] (hooks/use-state nil)
         [active-stage set-active-stage!] (hooks/use-state nil)
         [tab set-tab!] (hooks/use-state "all")
+        [collapsed? set-collapsed!] (hooks/use-state false)
+        [fullscreen? set-fullscreen!] (hooks/use-state false)
         ids (scope-ids nodes selected)
-        ov (or overview-el [default-overview-el project gov del on-jump])]
+        ov (or overview-el [default-overview-el project gov del on-jump])
+        tab-content (fn [k]
+                      (case k
+                        "all" ov
+                        "gates" [gates-dq-tab gov]
+                        "proc" [kitting-proc-tab del selected ids]
+                        "test" [assembly-test-tab del]
+                        "ship" [ship-tab del]
+                        ov))
+        tab-titles {"all" "全景总览" "gates" "需求/DQ与关口" "proc" "齐套与采购"
+                    "test" "装配与SIT/FAT" "ship" "发运/出口与交底"}]
     [:div {:style {:display "grid" :gap 14}}
      [milestone-strip project gov del active-stage
       (fn [st target-tab]
         (set-active-stage! st)
-        (set-tab! target-tab))]
-     [:div {:style {:display "grid" :gridTemplateColumns "260px 1fr" :gap 16 :alignItems "start"}}
-      [pbs-tree-panel nodes selected set-selected!]
+        (set-tab! target-tab))
+      plan]
+     [:div {:style {:display "grid"
+                    :gridTemplateColumns (if collapsed? "46px 1fr" "260px 1fr")
+                    :gap 16 :alignItems "start" :transition "grid-template-columns 0.15s"}}
+      (if collapsed?
+        [:div {:style {:border "1px solid #e4e8ee" :borderRadius 10 :padding "10px 4px" :background "#fff"
+                       :display "flex" :flexDirection "column" :alignItems "center" :gap 8}}
+         [antd/button {:size "small" :type "text" :title "展开 PBS 结构树" :on-click #(set-collapsed! false)} "⇉"]
+         [:span {:style {:writingMode "vertical-rl" :fontSize 12 :color "#64748b" :letterSpacing 2}} "PBS结构树"]]
+        [pbs-tree-panel nodes selected set-selected! #(set-collapsed! true)])
       [:div {:style {:minWidth 0 :background "#fff" :border "1px solid #e4e8ee" :borderRadius 10 :padding "8px 16px 16px"}}
        [antd/tabs
         {:activeKey tab
          :onChange set-tab!
+         :tabBarExtraContent (r/as-element [antd/button {:size "small" :on-click #(set-fullscreen! true)} "⛶ 全屏放大"])
          :items
          [{:key "all" :label "全景总览" :children (r/as-element ov)}
           {:key "gates" :label "需求/DQ与关口" :children (r/as-element [gates-dq-tab gov])}
           {:key "proc" :label "齐套与采购" :children (r/as-element [kitting-proc-tab del selected ids])}
           {:key "test" :label "装配与SIT/FAT" :children (r/as-element [assembly-test-tab del])}
-          {:key "ship" :label "发运/出口与交底" :children (r/as-element [ship-tab del])}]}]]]]))
+          {:key "ship" :label "发运/出口与交底" :children (r/as-element [ship-tab del])}]}]]]
+     (when fullscreen?
+       [antd/modal {:title (str (:name project) " · " (get tab-titles tab))
+                    :open true :width "94vw" :centered true :footer nil
+                    :onCancel #(set-fullscreen! false)}
+        [:div {:style {:maxHeight "78vh" :overflowY "auto" :padding "4px 2px"}}
+         (tab-content tab)]])]))
 
 
 (defn pbs-workspace
@@ -378,7 +505,8 @@
   (let [pid (:project_id project)
         nodes-r (shared/use-resource (str "/projects/" pid "/nodes") {} [revision])
         gov-r (shared/use-resource (str "/projects/" pid "/governance") {} [revision])
-        del-r (shared/use-resource (str "/projects/" pid "/delivery") {} [revision])]
+        del-r (shared/use-resource (str "/projects/" pid "/delivery") {} [revision])
+        plan-r (shared/use-resource (str "/projects/" pid "/planning") {} [revision])]
     (cond
       (or (:error nodes-r) (:error gov-r) (:error del-r))
       [shared/error-panel (or (:error nodes-r) (:error gov-r) (:error del-r))
@@ -390,4 +518,5 @@
                    :nodes (get-in nodes-r [:data :rows] [])
                    :gov (:data gov-r)
                    :del (:data del-r)
+                   :plan (:data plan-r)
                    :on-jump on-jump}])))

@@ -76,22 +76,53 @@
                                items)}))])))
 
 
+(defn- dept-matrix-panel
+  [portfolio-data]
+  (let [projects (vec (or (:projects portfolio-data) []))
+        groups (->> (group-by #(or (not-empty (:dept_name %)) "项目管理部") projects)
+                    (mapv (fn [[dept ps]]
+                            (let [n (count ps)
+                                  active (count (filter #(contains? #{"initiated" "planning" "execution" "paused" "closing"} (:status %)) ps))
+                                  overdue (count (filter #(and (some? (:days_to_end %)) (neg? (:days_to_end %)) (not (contains? #{"closed" "cancelled"} (:status %)))) ps))
+                                  avg-p (if (pos? n) (int (Math/round (/ (reduce + 0 (map #(or (:overall_percent %) 0) ps)) n))) 0)
+                                  b-sum (reduce + 0.0 (keep #(when-let [s (get-in % [:finance :budget])] (js/parseFloat s)) ps))
+                                  a-sum (reduce + 0.0 (keep #(when-let [s (get-in % [:finance :actual])] (js/parseFloat s)) ps))]
+                              {:dept dept :total n :active active :overdue overdue :avg_pct avg-p
+                               :budget (.toFixed b-sum 2) :actual (.toFixed a-sum 2)})))
+                    (sort-by (comp - :total)))]
+    (when (seq groups)
+      [shared/panel "各部门 / 项目组执行与交付达成矩阵" "按归属部门聚合项目规模、进度、逾期与四算对比（PPT P60）" nil
+       [antd/table {:rowKey "dept" :size "small" :pagination false :dataSource (clj->js groups)
+                    :columns (clj->js
+                               [{:title "部门 / 项目组" :dataIndex "dept" :width 180}
+                                {:title "项目总数" :dataIndex "total" :width 100}
+                                {:title "进行中" :dataIndex "active" :width 95}
+                                {:title "逾期数" :dataIndex "overdue" :width 95
+                                 :render #(r/as-element (if (pos? %) [antd/tag {:color "red"} (str %)] "0"))}
+                                {:title "平均进度 / 趋势" :dataIndex "avg_pct" :width 210
+                                 :render (fn [v] (achievement-cell v))}
+                                {:title "预算合计(元)" :dataIndex "budget" :width 140}
+                                {:title "核算合计(元)" :dataIndex "actual" :width 140}])}]])))
+
+
 (defn targets-page
   []
   (let [resource (shared/use-resource "/targets/board" {} [])
+        pf-res (shared/use-resource "/portfolio" {} [])
         [dialog set-dialog!] (hooks/use-state nil)
         editable? (shared/use-permission "pms:target:edit")]
     [:div {:style {:padding 24}}
      [shared/page-heading "PROJECT MANAGEMENT" "经营目标看板"
       "季度经营目标 (收入/毛利/结项数/准时率) 版本化下达, 实际值按季度内关闭项目已批准决算复算"
       [antd/space
-       [antd/button {:on-click #((:refresh! resource))} "刷新"]
+       [antd/button {:on-click #(do ((:refresh! resource)) ((:refresh! pf-res)))} "刷新"]
        (when editable? [antd/button {:type "primary" :on-click #(set-dialog! (target-dialog "/config/quarterly-target" nil))} "下达季度目标"])]]
      [w/resource-view resource
       (fn [data]
         [:div {:style {:display "grid" :gap 16}}
          [kpi-tiles (:attainment data) (:rows data)]
          [attainment-chart (:attainment data)]
+         [dept-matrix-panel (:data pf-res)]
          [shared/panel "季度目标与达成明细" (if (:finance_visible data) "实际值口径: 季度内关闭项目的已批准决算 (收入/毛利) 与关闭项目数" "当前账号无财务权限, 仅显示结项数口径") nil
           [w/record-table (:rows data)
            [{:title "季度" :key "quarter" :width 100 :render (fn [_ row] (str (aget row "year") " Q" (aget row "quarter")))}

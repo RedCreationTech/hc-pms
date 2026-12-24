@@ -121,3 +121,4 @@ manager_id/dept_id 必须来自真实有效的 options 结果, 示例数字不�
 | `GET /issues-board` | 无（按实时授权范围过滤） | 返回 `rows[]` 与 `summary`（总数、未关闭、阻断、逾期、已关闭） |
 | `GET /risks-board` | 无（按实时授权范围过滤） | 返回按风险评分降序排列的 `rows[]` 与高分/升级统计 `summary` |
 | `GET /risk-library` | 无（需登录） | 返回内置企业级典型风险分类库 `categories[]` 与 `items[]`（供前端 2 栏勾选导入弹窗使用） |
+| `GET /projects/:id/overview` | UUID | `pms:project:query`；返回单项目执行效能总览（`summary`、`weekly_plan`、`by_member_tasks`、`by_member_hours`、`tasks[]`），供组合看板「单项目总览」三图使用 |

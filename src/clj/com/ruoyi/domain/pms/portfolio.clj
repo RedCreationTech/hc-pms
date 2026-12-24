@@ -380,9 +380,26 @@
         boms (of-kind del "bom") tests (of-kind del "test") shipments (of-kind del "shipment")
         config (d/configuration-of (first (of-kind del "configuration")))
         kitting (materials/kitting-rollup boms tasks nodes)
-        today (LocalDate/now)]
+        today (LocalDate/now)
+        leaves (remove #(= "summary" (:task_type %)) tasks)
+        task-end (fn [t]
+                   (or (:planned_end t)
+                       (when (seq (:start_date t))
+                         (str (.plusDays (LocalDate/parse (subs (:start_date t) 0 10))
+                                         (long (max 0 (dec (or (:duration_days t) 1)))))))))
+        pending-leaves (filter #(not (contains? #{"done" "cancelled"} (:status %))) leaves)
+        overdue-leaves (filter #(let [d (days-until today (task-end %))] (and (some? d) (neg? d))) pending-leaves)
+        done-leaves (filter #(= "done" (:status %)) leaves)
+        open-risks (remove #(= "closed" (:status %)) risks)]
     (merge (project-ref project)
            {:project_type (:project_type project) :manager_name (:manager_name project) :end_date (:end_date project)
+            :dept_id (:dept_id project) :dept_name (or (:dept_name project) "项目管理部")
+            :tasks_pending (count pending-leaves)
+            :tasks_overdue (count overdue-leaves)
+            :tasks_done (count done-leaves)
+            :risks_high (count (filter #(>= (or (:score %) 0) 15) open-risks))
+            :risks_medium (count (filter #(<= 9 (or (:score %) 0) 14) open-risks))
+            :risks_low (count (filter #(< (or (:score %) 0) 9) open-risks))
             :sales_order_no (:sales_order_no project)
             :customer_delivery_date (:customer_delivery_date project)
             :procurement_cycle_days (:procurement_cycle_days project)
@@ -655,3 +672,113 @@
                              :items (vec items)})))]
     {:items entries
      :categories groups}))
+
+
+;; ── 单项目执行效能总览 (PPT P60) ────────────────────────────────
+
+(defn- task-due-date
+  [t]
+  (or (:planned_end t)
+      (when (seq (:start_date t))
+        (str (.plusDays (LocalDate/parse (subs (:start_date t) 0 10))
+                        (long (max 0 (dec (or (:duration_days t) 1)))))))))
+
+
+(defn- task-progress-status
+  [today t]
+  (let [st (:status t)
+        due (task-due-date t)
+        d (days-until today due)
+        actual-end (:actual_end t)]
+    (cond
+      (= "cancelled" st) "cancelled"
+      (= "done" st) (if (and (seq actual-end) (seq due) (pos? (compare (subs actual-end 0 10) (subs due 0 10))))
+                      "overdue_done"
+                      "done")
+      (and (some? d) (neg? d)) "overdue_incomplete"
+      (and (some? d) (zero? d)) "due_today"
+      (or (= "todo" st) (zero? (or (:percent_complete t) 0))) "not_started"
+      :else "normal")))
+
+
+(defn- round1 [x] (/ (Math/round (* 10.0 (double (or x 0.0)))) 10.0))
+
+
+(defn project-overview
+  "单项目执行效能总览 (只读派生, PPT P60): 按周/阶段计划统计, 成员任务堆叠, 成员计划vs实际工时, 任务进度状态表."
+  [svc actor project-id]
+  (r/permit! actor "pms:project:query")
+  (let [q (:query-fn svc)
+        project (q :pms/project {:project_id project-id})
+        _ (r/access! q actor project false)
+        tasks (vec (q :planning/tasks {:project_id project-id}))
+        times (vec (q :finance/times {:project_id project-id}))
+        users-by (into {} (map (juxt :user_id #(or (:nick_name %) (:user_name %))) (q :pms/users {})))
+        today (LocalDate/now)
+        leaves (mapv (fn [t]
+                       (let [ps (task-progress-status today t)
+                             due (task-due-date t)
+                             owner (or (not-empty (:owner_name t))
+                                       (get users-by (:owner_id t))
+                                       "未指派")]
+                         (assoc t :planned_end due :progress_status ps :owner_label owner)))
+                     (remove #(= "summary" (:task_type %)) tasks))
+        cnt-of (fn [s] (count (filter #(= s (:progress_status %)) leaves)))
+        summary {:total (count leaves)
+                 :incomplete (count (remove #(contains? #{"done" "overdue_done" "cancelled"} (:progress_status %)) leaves))
+                 :overdue_incomplete (cnt-of "overdue_incomplete")
+                 :not_started (cnt-of "not_started")
+                 :due_today (cnt-of "due_today")
+                 :overdue_done (cnt-of "overdue_done")
+                 :done (+ (cnt-of "done") (cnt-of "overdue_done"))}
+        weekly-plan (->> (group-by (fn [t]
+                                     (if-let [due (:planned_end t)]
+                                       (subs due 0 7)
+                                       (or (not-empty (:stage_code t)) "未排期")))
+                                   leaves)
+                         (sort-by first)
+                         (take 6)
+                         (mapv (fn [[k ts]]
+                                 {:label k
+                                  :done (count (filter #(contains? #{"done" "overdue_done"} (:progress_status %)) ts))
+                                  :incomplete (count (filter #(contains? #{"normal" "not_started" "due_today"} (:progress_status %)) ts))
+                                  :overdue (count (filter #(= "overdue_incomplete" (:progress_status %)) ts))})))
+        by-member-tasks (->> (group-by :owner_label leaves)
+                             (mapv (fn [[nm ts]]
+                                     {:name nm
+                                      :total (count ts)
+                                      :normal (count (filter #(contains? #{"normal" "not_started"} (:progress_status %)) ts))
+                                      :done (count (filter #(contains? #{"done" "overdue_done"} (:progress_status %)) ts))
+                                      :overdue (count (filter #(= "overdue_incomplete" (:progress_status %)) ts))
+                                      :due_today (count (filter #(= "due_today" (:progress_status %)) ts))}))
+                             (sort-by (comp - :total))
+                             (take 8)
+                             vec)
+        planned-h-by (reduce (fn [acc t]
+                               (update acc (:owner_label t) (fnil + 0.0) (* 8.0 (max 0 (or (:duration_days t) 0)))))
+                             {} leaves)
+        actual-h-by (reduce (fn [acc te]
+                              (if (contains? #{"approved" "submitted"} (:status te))
+                                (let [nm (or (get users-by (:user_id te)) (str "用户" (:user_id te)))]
+                                  (update acc nm (fnil + 0.0) (/ (double (or (:minutes te) 0)) 60.0)))
+                                acc))
+                            {} times)
+        all-owners (distinct (concat (keys planned-h-by) (keys actual-h-by)))
+        by-member-hours (->> all-owners
+                             (mapv (fn [nm]
+                                     {:name nm
+                                      :planned_hours (round1 (get planned-h-by nm 0.0))
+                                      :actual_hours (round1 (get actual-h-by nm 0.0))}))
+                             (sort-by (fn [m] (- (+ (:planned_hours m) (:actual_hours m)))))
+                             (take 8)
+                             vec)]
+    {:project (select-keys project [:project_id :project_no :name :status :start_date :end_date :customer_delivery_date :manager_name])
+     :summary summary
+     :weekly_plan weekly-plan
+     :by_member_tasks by-member-tasks
+     :by_member_hours by-member-hours
+     :tasks (vec (take 100 (map #(select-keys % [:task_id :wbs_code :name :task_type :status :progress_status
+                                                 :owner_label :planned_end :start_date :duration_days
+                                                 :percent_complete :actual_start :actual_end])
+                                leaves)))
+     :generated_at (str (java.time.Instant/now))}))

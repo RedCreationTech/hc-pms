@@ -156,6 +156,58 @@
            (str (:name s) ": " (fmt-num (nth (:data s) hover 0)) (or unit ""))])])]))
 
 
+(defn- stacked-bar-view
+  [{:keys [categories series unit]}]
+  (let [[hover set-hover!] (hooks/use-state nil)
+        w 640 h 250 pad-l 48 pad-r 18 pad-t 22 pad-b 46
+        pw (- w pad-l pad-r) ph (- h pad-t pad-b)
+        cn (max 1 (count categories))
+        col-totals (mapv (fn [ci]
+                           (reduce + 0.0 (map #(max 0.0 (safe-num (nth (:data %) ci 0))) series)))
+                         (range cn))
+        max-v (max 1.0 (reduce max 0.0 col-totals))
+        slot (/ pw cn)
+        bw (min 46 (* slot 0.56))]
+    [:div
+     [series-legend series]
+     [:svg {:class "ai-chart-svg" :viewBox (str "0 0 " w " " h) :style {:width "100%" :height "auto" :display "block"}}
+      (for [t (range 5) :let [frac (/ t 4.0) y (+ pad-t (* ph (- 1.0 frac))) yv (* max-v frac)]]
+        ^{:key t}
+        [:g
+         [:line {:x1 pad-l :y1 y :x2 (- w pad-r) :y2 y :stroke "#e2e8f0" :strokeDasharray (when (pos? t) "3 3")}]
+         [:text {:x (- pad-l 8) :y (+ y 4) :textAnchor "end" :fontSize 10 :fill "#64748b"} (fmt-num yv)]])
+      (for [[ci cat] (map-indexed vector categories)
+            :let [cx (+ pad-l (* slot (+ ci 0.5)))
+                  x (- cx (/ bw 2.0))
+                  tot (nth col-totals ci 0.0)]]
+        ^{:key ci}
+        [:g {:onMouseEnter #(set-hover! ci) :onMouseLeave #(set-hover! nil) :style {:cursor "pointer"}}
+         [:rect {:x (- cx (/ slot 2.0)) :y pad-t :width slot :height ph :fill (if (= hover ci) "rgba(37,99,235,0.06)" "transparent")}]
+         (loop [si 0 acc 0.0 nodes []]
+           (if (>= si (count series))
+             (into [:g] nodes)
+             (let [s (nth series si)
+                   v (max 0.0 (safe-num (nth (:data s) ci 0)))
+                   bh (* ph (/ v max-v))
+                   by (- (+ pad-t ph) acc bh)]
+               (recur (inc si) (+ acc bh)
+                      (if (pos? v)
+                        (conj nodes ^{:key si} [:rect {:x x :y by :width bw :height (max 1.5 bh) :fill (color-at si (:color s))}])
+                        nodes)))))
+         (when (pos? tot)
+           [:text {:x cx :y (- (+ pad-t ph) (* ph (/ tot max-v)) 5) :textAnchor "middle" :fontSize 10.5 :fontWeight 600 :fill "#334155"}
+            (fmt-num tot)])
+         [:text {:x cx :y (+ pad-t ph 18) :textAnchor "middle" :fontSize 10.5 :fill "#475569"}
+          (let [lbl (str cat)] (if (> (count lbl) 9) (str (subs lbl 0 8) "…") lbl))]])]
+     (when (some? hover)
+       [:div {:style {:fontSize 11.5 :color "#334155" :marginTop 4 :display "flex" :flexWrap "wrap" :gap 10}}
+        [:strong (nth categories hover)]
+        (for [[si s] (map-indexed vector series)]
+          ^{:key si}
+          [:span {:style {:color (color-at si (:color s))}}
+           (str (:name s) ": " (fmt-num (nth (:data s) hover 0)) (or unit ""))])])]))
+
+
 (defn- hbar-view
   [{:keys [data unit]}]
   (let [max-v (max (if (= unit "%") 100.0 1.0) (reduce max 0.0 (map #(safe-num (:value %)) data)))
@@ -246,7 +298,7 @@
         (case type
           "kpi" [["指标" "数值" "说明"] (mapv #(vector (:label %) (str (:value %) (or (:unit %) "")) (or (:sub %) "—")) items)]
           "gauge" [["指标" "实际值" "目标值" "达成率"] (mapv #(vector (:label %) (str (:actual %) (or (:unit %) "")) (str (:target %) (or (:unit %) "")) (str (fmt-num (:value %)) "%")) items)]
-          "grouped-bar" [(into ["分类"] (map :name series))
+          ("grouped-bar" "stacked-bar") [(into ["分类"] (map :name series))
                          (mapv (fn [ci cat] (into [cat] (map #(str (fmt-num (nth (:data %) ci 0)) (or unit "")) series)))
                                (range (count categories)) categories)]
           [["维度" "数值"] (mapv #(vector (:label %) (str (fmt-num (:value %)) (or unit ""))) data)])]
@@ -271,7 +323,7 @@
       [:pre {:style {:margin "8px 0" :padding 10 :borderRadius 8 :background "#f8fafc" :fontSize 12}}
        [:code raw-json]]
       (let [t (:type spec)
-            svg-able? (contains? #{"bar" "grouped-bar" "hbar" "donut"} t)]
+            svg-able? (contains? #{"bar" "grouped-bar" "stacked-bar" "hbar" "donut"} t)]
         [:div {:ref box-ref :class "ai-chart-card" :data-chart-type t
                :style {:margin "10px 0" :padding "12px 14px" :borderRadius 10
                        :border "1px solid var(--ant-color-border-secondary, #e2e8f0)"
@@ -296,6 +348,7 @@
              "kpi" [kpi-view spec]
              "bar" [bar-svg-view spec]
              "grouped-bar" [grouped-bar-view spec]
+             "stacked-bar" [stacked-bar-view spec]
              "hbar" [hbar-view spec]
              "donut" [donut-view spec]
              "gauge" [gauge-view spec]

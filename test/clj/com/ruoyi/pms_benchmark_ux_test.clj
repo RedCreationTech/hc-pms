@@ -154,3 +154,38 @@
     (is (= 1 (get-in rb [:summary :high])))
     (is (>= (count (:items lib)) 5))
     (is (seq (:categories lib)))))
+
+
+(deftest project-overview-and-micro-matrix-test
+  (let [pm (actor 9711)
+        outsider (actor 9712)
+        proj (pms/create-project! *svc* pm
+                                  {:project_no "UX-2026-04"
+                                   :name "单项目总览与微矩阵测试"
+                                   :project_type "line"
+                                   :manager_id 9711
+                                   :dept_id 1
+                                   :start_date "2026-11-01"
+                                   :end_date "2027-06-30"})
+        pid (:project_id proj)
+        t1 (get-in (planning/create-task! *svc* pm pid {:version (:version proj) :wbs_code "A" :name "设计" :task_type "summary" :duration_days 0}) [:result :task_id])
+        p1 (pms/project *svc* pm pid)
+        _ (planning/create-task! *svc* pm pid {:version (:version p1) :parent_id t1 :wbs_code "A.01" :name "逾期任务" :task_type "task" :duration_days 5 :start_date "2026-11-01" :owner_id 9711})
+        p2 (pms/project *svc* pm pid)
+        _ (planning/create-task! *svc* pm pid {:version (:version p2) :parent_id t1 :wbs_code "A.02" :name "远期任务" :task_type "task" :duration_days 10 :start_date "2027-03-01" :owner_id 9711})
+        p3 (pms/project *svc* pm pid)
+        _ (gov/command! *svc* pm pid :risks :from-library nil {:version (:version p3) :template_key "supply-outage" :owner_id 9711 :due_date "2027-02-01"})
+        pf (portfolio/portfolio *svc* pm)
+        card (first (filter #(= pid (:project_id %)) (:projects pf)))
+        ov (portfolio/project-overview *svc* pm pid)]
+    (is (= 2 (:tasks_pending card)))
+    (is (= 1 (:tasks_overdue card)))
+    (is (= 0 (:tasks_done card)))
+    (is (= 1 (:risks_high card)))
+    (is (= 2 (get-in ov [:summary :total])))
+    (is (= 1 (get-in ov [:summary :overdue_incomplete])))
+    (is (seq (:weekly_plan ov)))
+    (is (= 1 (count (:by_member_tasks ov))))
+    (is (= 120.0 (:planned_hours (first (:by_member_hours ov)))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"没有该项目的数据访问权限"
+                          (portfolio/project-overview *svc* outsider pid)))))

@@ -4,6 +4,7 @@
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
     [com.ruoyi.frontend.pages.pms.plan-forms :as forms]
+    [com.ruoyi.frontend.pages.pms.plan-gantt :as plan-gantt]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
     [re-frame.core :as rf]
@@ -293,19 +294,36 @@
     (nth palette (mod (Math/abs h) (count palette)))))
 
 
+(defn- gate-node?
+  [row]
+  (or (= "gate" (:task_type row))
+      (boolean (re-find #"关口|Gate|DQ确认|需求确认|交底|SAT确认" (str (:name row))))))
+
+
 (defn- node-icon
+  "PPT P12/P13/P20 四类语义节点图标: 绿计划 / 红旗里程碑 / 橙关口 / 蓝会议行动 / 橙任务."
   ([row] (node-icon row 6))
   ([row mr]
    (cond
      (or (:is_root row) (= "summary" (:task_type row)))
-     [:span {:style {:display "inline-block" :width 8 :height 8 :borderRadius "50%"
-                     :background "#52c41a" :flexShrink 0 :marginRight mr}}]
+     [:span {:title "计划" :style {:display "inline-flex" :alignItems "center" :justifyContent "center"
+                                   :width 12 :height 12 :borderRadius 3 :background "#dcfce7"
+                                   :border "1px solid #22c55e" :flexShrink 0 :marginRight mr}}
+      [:span {:style {:width 6 :height 6 :borderRadius "50%" :background "#16a34a"}}]]
      (= "milestone" (:task_type row))
-     [:span {:style {:display "inline-block" :width 8 :height 8 :background "#1677ff"
-                     :transform "rotate(45deg)" :flexShrink 0 :marginRight mr}}]
+     [:svg {:width 12 :height 12 :viewBox "0 0 16 16" :title "里程碑" :style {:flexShrink 0 :marginRight mr}}
+      [:line {:x1 3 :y1 2 :x2 3 :y2 14 :stroke "#dc2626" :strokeWidth 1.6 :strokeLinecap "round"}]
+      [:path {:d "M 3 2 L 13 5.5 L 3 9 Z" :fill "#ef4444"}]]
+     (gate-node? row)
+     [:svg {:width 12 :height 12 :viewBox "0 0 16 16" :title "关口" :style {:flexShrink 0 :marginRight mr}}
+      [:polygon {:points "8,1 15,8 8,15 1,8" :fill "#ffedd5" :stroke "#ea580c" :strokeWidth 1.5}]
+      [:circle {:cx 8 :cy 8 :r 2.2 :fill "#ea580c"}]]
+     (= "meeting_action" (:source_type row))
+     [:span {:title "会议行动项" :style {:display "inline-block" :width 10 :height 10 :borderRadius 2
+                                       :background "#2563eb" :flexShrink 0 :marginRight mr}}]
      :else
-     [:span {:style {:display "inline-block" :width 8 :height 8 :borderRadius 2
-                     :background "#fa8c16" :flexShrink 0 :marginRight mr}}])))
+     [:span {:title "任务" :style {:display "inline-block" :width 10 :height 10 :borderRadius 2
+                                   :background "#f59e0b" :border "1px solid #d97706" :flexShrink 0 :marginRight mr}}])))
 
 
 (defn- tree-name-cell
@@ -435,8 +453,13 @@
         [query set-query!] (hooks/use-state "")
         [depth-limit set-depth-limit!] (hooks/use-state 99)
         [expanded set-expanded!] (hooks/use-state nil)
+        [display-mode set-display-mode!] (hooks/use-state "table")
+        [show-col-cfg? set-show-col-cfg!] (hooks/use-state false)
+        [hidden-cols set-hidden-cols!] (hooks/use-state #{"actual" "source_type" "scope_base"})
         [selected-ids set-selected-ids!] (hooks/use-state [])
         [batch-busy? set-batch-busy!] (hooks/use-state false)
+        toggle-col! (fn [k]
+                      (set-hidden-cols! (fn [s] (if (contains? s k) (disj s k) (conj s k)))))
         run-batch! (fn [action label]
                      (when (and (seq selected-ids) (not batch-busy?))
                        (set-batch-busy! true)
@@ -592,7 +615,8 @@
                             (when (and (not= "summary" (:task_type row))
                                        (re-find #"预投|包材|直发|交货|出口|物料匹配" (str (:name row))))
                               [w/edit-button "业务单据→" #(rf/dispatch [:navigate :pms-project {:id (:project_id project) :tab "delivery"}])])])])))}]
-        scroll-x (reduce (fn [acc c] (+ acc (or (:width c) 120))) 0 columns)]
+        visible-columns (filterv #(not (contains? hidden-cols (:key % (name (or (:dataIndex %) ""))))) columns)
+        scroll-x (reduce (fn [acc c] (+ acc (or (:width c) 120))) 0 visible-columns)]
     [shared/panel "项目计划与 WBS 树" "支持项目计划 → 一级至五级计划 → 任务/里程碑多级分解, 汇总节点自动卷积进度与状态"
      (when editable?
        [antd/space {:size 8 :wrap true}
@@ -630,6 +654,12 @@
                                {:value 3 :label "展开到 3 级"}
                                {:value 4 :label "展开到 4 级"}
                                {:value 0 :label "全部折叠"}]}]
+       [antd/segmented {:value display-mode :onChange set-display-mode!
+                        :options [{:value "table" :label "表格视图"}
+                                  {:value "gantt" :label "甘特图"}]}]
+       (when (= display-mode "table")
+         [antd/button {:size "small" :type (if show-col-cfg? "primary" "default")
+                       :on-click #(set-show-col-cfg! not)} "列设置"])
        (when (and editable? (seq selected-ids))
          [antd/space {:size 6}
           [antd/tag {:color "blue" :style {:marginRight 0}} (str "已选 " (count selected-ids) " 条")]
@@ -639,15 +669,34 @@
        [:span {:style {:marginLeft "auto" :fontSize 12 :color "#8c8c8c"}}
         (str "当前显示 " (count rows) " 行"
              (when (= view-mode "stage") " · 阶段×结构视图为只读分组, 真实任务行可直接编辑/反馈"))]]
-      [antd/table {:rowKey (fn [^js r _] (or (.-tree_key r) (.-task_id r)))
-                   :rowSelection (when editable?
-                                   {:selectedRowKeys (clj->js selected-ids)
-                                    :onChange (fn [ks] (set-selected-ids! (vec (js->clj ks))))
-                                    :getCheckboxProps (fn [^js r]
-                                                        #js {:disabled (or (true? (.-virtual r)) (nil? (.-task_id r)))})})
-                   :size "small"
-                   :dataSource (clj->js rows)
-                   :pagination false
-                   :scroll {:x scroll-x}
-                   :locale {:emptyText "暂无计划记录"}
-                   :columns (clj->js columns)}]]]))
+      (when (and show-col-cfg? (= display-mode "table"))
+        [:div {:style {:display "flex" :flexWrap "wrap" :gap 12 :padding "8px 12px" :marginBottom 10
+                       :background "#f8fafc" :border "1px solid #e2e8f0" :borderRadius 6 :fontSize 12}}
+         [:strong {:style {:color "#475569"}} "显示列："]
+         (for [[k lbl] [["wbs_code" "编码"] ["predecessors" "前置任务"] ["owner_name" "执行人"]
+                        ["planned_start" "计划开始"] ["planned_end" "计划完成"]
+                        ["progress" "实际进度"] ["variance" "进度偏差"]
+                        ["actual" "实际起止"] ["source_type" "来源"] ["scope_base" "范围/基线"]]]
+           ^{:key k}
+           [antd/checkbox {:checked (not (contains? hidden-cols k))
+                           :onChange #(toggle-col! k)} lbl])])
+      (if (= display-mode "gantt")
+        [plan-gantt/gantt-view
+         {:rows rows
+          :dependencies (:dependencies model)
+          :project project
+          :expanded active-expanded
+          :toggle! toggle!
+          :on-edit (when editable? #(open! (forms/task-dialog base model options %)))}]
+        [antd/table {:rowKey (fn [^js r _] (or (.-tree_key r) (.-task_id r)))
+                     :rowSelection (when editable?
+                                     {:selectedRowKeys (clj->js selected-ids)
+                                      :onChange (fn [ks] (set-selected-ids! (vec (js->clj ks))))
+                                      :getCheckboxProps (fn [^js r]
+                                                          #js {:disabled (or (true? (.-virtual r)) (nil? (.-task_id r)))})})
+                     :size "small"
+                     :dataSource (clj->js rows)
+                     :pagination false
+                     :scroll {:x scroll-x}
+                     :locale {:emptyText "暂无计划记录"}
+                     :columns (clj->js visible-columns)}])]]))

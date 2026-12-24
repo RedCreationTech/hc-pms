@@ -3,6 +3,7 @@
   (:require
     [clojure.tools.logging :as log]
     [com.ruoyi.domain.pms.planning.builder :as plan-builder]
+    [com.ruoyi.domain.pms.portfolio :as portfolio]
     [com.ruoyi.domain.pms.service :as pms]
     [com.ruoyi.web.controllers.business.util :as util]
     [ring.util.response :as response]))
@@ -113,3 +114,9 @@
   "将现有项目另存为平台项目模板."
   [opts request]
   (invoke opts request #(plan-builder/save-as-template! %1 %2 (id request) (:body-params request))))
+
+
+(defn project-overview
+  "单项目执行效能总览."
+  [opts request]
+  (invoke opts request #(portfolio/project-overview %1 %2 (id request))))

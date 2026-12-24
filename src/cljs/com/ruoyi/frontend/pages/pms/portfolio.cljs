@@ -6,6 +6,7 @@
     [com.ruoyi.frontend.components.time-format :as time-format]
     [com.ruoyi.frontend.pages.ai.ai-chart :as ai-chart]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
+    [com.ruoyi.frontend.pages.pms.single-overview :as single-ov]
     [com.ruoyi.frontend.pages.pms.todo :as todo]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -77,17 +78,62 @@
    {:title "四算" :dataIndex "finance" :width 220 :render (fn [v] (finance-cell (js->clj v :keywordize-keys true)))}])
 
 
+(defn- micro-cell
+  [label val color]
+  [:div {:style {:padding "6px 8px" :borderRadius 6 :background "#f8fafc" :border "1px solid #f1f5f9" :textAlign "center"}}
+   [:div {:style {:fontSize 11 :color "#64748b"}} label]
+   [:div {:style {:fontSize 16 :fontWeight 700 :color (or color "#0f172a") :fontVariantNumeric "tabular-nums"}} (or val 0)]])
+
+
+(defn- project-micro-card
+  [p on-open-single]
+  [:div {:style {:padding "12px 14px" :borderRadius 10 :border "1px solid #e2e8f0" :background "#fff" :display "grid" :gap 8}}
+   [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :gap 6}}
+    [:div {:style {:minWidth 0}}
+     [antd/button {:type "link" :size "small" :style {:padding 0 :fontWeight 650 :height "auto"}
+                   :on-click #(todo/open-project! (:project_id p))} (:name p)]
+     [:div {:style {:fontSize 11 :color "#94a3b8" :fontFamily "monospace"}} (:project_no p)]]
+    [shared/status-tag (:status p)]]
+   [:div {:style {:display "flex" :alignItems "center" :gap 8}}
+    [antd/progress {:percent (or (:overall_percent p) 0) :size "small" :style {:flex 1 :marginBottom 0}}]
+    [antd/button {:type "link" :size "small" :style {:padding 0 :fontSize 11.5}
+                  :on-click #(on-open-single (:project_id p))} "总览→"]]
+   [:div {:style {:display "grid" :gridTemplateColumns "repeat(3, 1fr)" :gap 6}}
+    [micro-cell "待处理" (:tasks_pending p) "#2563eb"]
+    [micro-cell "逾期" (:tasks_overdue p) (when (pos? (:tasks_overdue p 0)) "#cf1322")]
+    [micro-cell "已完成" (:tasks_done p) "#16a34a"]]
+   [:div {:style {:display "grid" :gridTemplateColumns "repeat(3, 1fr)" :gap 6}}
+    [micro-cell "高风险" (:risks_high p) (when (pos? (:risks_high p 0)) "#dc2626")]
+    [micro-cell "中风险" (:risks_medium p) (when (pos? (:risks_medium p 0)) "#d97706")]
+    [micro-cell "低风险" (:risks_low p) "#64748b"]]])
+
+
 (defn- portfolio-overview-tab
-  [data]
-  (let [summary (:summary data)
-        projects (vec (or (:projects data) []))
+  [data on-open-single]
+  (let [all-projects (vec (or (:projects data) []))
+        [picked set-picked!] (hooks/use-state [])
+        projects (if (seq picked)
+                   (filterv #(contains? (set picked) (:project_id %)) all-projects)
+                   all-projects)
         by-status (frequencies (map :status projects))
         status-lbl {"draft" "草稿" "initiated" "立项" "planning" "计划" "execution" "执行" "paused" "暂停" "closing" "收尾" "closed" "关闭" "cancelled" "取消"}
         donut {:type "donut" :title "项目生命周期分布" :subtitle (str "共 " (count projects) " 个项目")
                :data (mapv (fn [[k n]] {:label (get status-lbl k k) :value n}) by-status)}
         hbar {:type "hbar" :title "项目整体进度对比 (%)" :unit "%"
-              :data (mapv (fn [p] {:label (:project_no p) :value (or (:overall_percent p) 0)}) (take 8 projects))}]
+              :data (mapv (fn [p] {:label (:project_no p) :value (or (:overall_percent p) 0)}) (take 8 projects))}
+        summary {:total (count projects)
+                 :active (count (filter #(contains? #{"initiated" "planning" "execution" "paused" "closing"} (:status %)) projects))
+                 :overdue (count (filter #(and (some? (:days_to_end %)) (neg? (:days_to_end %)) (not (contains? #{"closed" "cancelled"} (:status %)))) projects))
+                 :blocker_issues (reduce + 0 (map #(or (:blocker_issues %) 0) projects))
+                 :escalations (reduce + 0 (map #(or (:escalations %) 0) projects))
+                 :average_percent (if (seq projects) (int (Math/round (/ (reduce + 0 (map #(or (:overall_percent %) 0) projects)) (count projects)))) 0)}]
     [:div {:style {:display "grid" :gap 16}}
+     [:div {:style {:display "flex" :alignItems "center" :gap 10 :flexWrap "wrap"}}
+      [:span {:style {:fontSize 12.5 :color "#475569" :fontWeight 600}} "对比筛选："]
+      [antd/select {:mode "multiple" :allowClear true :value picked :onChange #(set-picked! (vec (js->clj %)))
+                    :placeholder "按项目多选对比（留空显示全部项目）"
+                    :style {:minWidth 360 :maxWidth 720 :flex 1}
+                    :options (mapv #(hash-map :value (:project_id %) :label (str (:project_no %) " · " (:name %))) all-projects)}]]
      [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(145px, 1fr))" :gap 12}}
       [metric "项目总数" (:total summary) nil] [metric "进行中" (:active summary) "#1d4ed8"]
       [metric "已逾期" (:overdue summary) (when (pos? (:overdue summary 0)) "#cf1322")]
@@ -97,9 +143,15 @@
        [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(360px, 1fr))" :gap 14}}
         [ai-chart/render-chart-block (js/JSON.stringify (clj->js donut))]
         [ai-chart/render-chart-block (js/JSON.stringify (clj->js hbar))]])
+     (when (seq projects)
+       [shared/panel "项目进度与任务风险微矩阵" "单卡聚合待处理/逾期/已完成任务及高/中/低风险分布" nil
+        [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(290px, 1fr))" :gap 12}}
+         (for [p (take 6 projects)]
+           ^{:key (:project_id p)}
+           [project-micro-card p on-open-single])]])
      [shared/panel "多项目渗透跟踪" (str "数据时点 " (time-format/fmt-time (:generated_at data)) " · 展开行查看结构节点进度") nil
       [antd/table {:rowKey "project_id" :size "small" :pagination false :scroll {:x 1860}
-                   :dataSource (clj->js (:projects data)) :columns (clj->js (columns))
+                   :dataSource (clj->js projects) :columns (clj->js (columns))
                    :expandable {:expandedRowRender (fn [row] (r/as-element [node-table (js->clj (aget row "nodes") :keywordize-keys true)]))
                                 :rowExpandable (fn [row] (pos? (count (aget row "nodes"))))}}]]]))
 
@@ -179,19 +231,40 @@
                                    {:title "状态" :dataIndex "status" :width 95}])}]]]))))
 
 
+(defn- single-overview-tab
+  [projects rev selected-pid set-selected-pid!]
+  (let [default-pid (or selected-pid
+                        (:project_id (first (filter #(= "HC-2026-EP08" (:project_no %)) projects)))
+                        (:project_id (first projects)))]
+    [:div {:style {:display "grid" :gap 14}}
+     [:div {:style {:display "flex" :alignItems "center" :gap 10 :flexWrap "wrap"}}
+      [:span {:style {:fontSize 13 :fontWeight 600 :color "#334155"}} "选择项目："]
+      [antd/select {:value default-pid :onChange set-selected-pid! :style {:minWidth 340}
+                    :options (mapv #(hash-map :value (:project_id %) :label (str (:project_no %) " · " (:name %))) projects)}]]
+     [single-ov/single-project-overview default-pid rev]]))
+
+
 (defn portfolio-page
   []
   (let [[rev set-rev!] (hooks/use-state 0)
+        [tab set-tab!] (hooks/use-state "overview")
+        [selected-pid set-selected-pid!] (hooks/use-state nil)
         resource (shared/use-resource "/portfolio" {} [rev])]
     [:div {:style {:padding 24}}
      [shared/page-heading "PROJECT MANAGEMENT" "项目组合与风险问题中心"
-      "多项目进度/四算/交期总览，联动跨项目问题管理总表与风险监控"
+      "多项目进度/四算/交期总览、单项目执行效能三图，联动跨项目问题管理总表与风险监控"
       [antd/button {:on-click #(set-rev! inc)} "刷新"]]
      (cond
        (:error resource) [shared/error-panel (:error resource) (:refresh! resource)]
        (and (:loading? resource) (nil? (:data resource))) [antd/spin]
        :else
-       [antd/tabs
-        {:items [{:key "overview" :label "多项目总览" :children (r/as-element [portfolio-overview-tab (:data resource)])}
-                 {:key "issues" :label "跨项目问题管理" :children (r/as-element [issues-board-tab rev])}
-                 {:key "risks" :label "跨项目风险总览" :children (r/as-element [risks-board-tab rev])}]}])]))
+       (let [projects (vec (get-in resource [:data :projects] []))]
+         [antd/tabs
+          {:activeKey tab :onChange set-tab!
+           :items [{:key "overview" :label "多项目总览"
+                    :children (r/as-element [portfolio-overview-tab (:data resource)
+                                             (fn [pid] (set-selected-pid! pid) (set-tab! "single"))])}
+                   {:key "single" :label "单项目总览"
+                    :children (r/as-element [single-overview-tab projects rev selected-pid set-selected-pid!])}
+                   {:key "issues" :label "跨项目问题管理" :children (r/as-element [issues-board-tab rev])}
+                   {:key "risks" :label "跨项目风险总览" :children (r/as-element [risks-board-tab rev])}]}]))]))
