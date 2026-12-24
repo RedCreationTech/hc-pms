@@ -34,6 +34,7 @@
 | PF | [组合/财务测试](../../test/clj/com/ruoyi/pms_portfolio_test.clj): 本轮 SQLite 7 tests / 86 assertions 通过; 追踪阶段/偏差/覆盖率, 文档多层下钻与机密文档 403, 逾期追溯升级门控, 我的待办跨项目汇总, 组合看板, 工时更正链与封期, 跨项目研发费用池守恒分摊, 四算拉通差异, 季度经营目标达成 |
 | DC | [文档附件测试](../../test/clj/com/ruoyi/pms_documents_test.clj): 增量5 SQLite 5 tests / 68 assertions, MySQL 8.0.46 同套通过; 真实文件上传的内容寻址存储与 SHA256, 类型白名单 / 空文件 / 超限 / 路径穿越 / 伪造字段 400, 只读用户 403, 机密文件密级 403, 篡改与缺失文件拒绝下发 500, 修订链只对最新版本, 签发固化 release_sha256, multipart HTTP 合同 (401/403/400/200), 下载 / 预览 (inline, 415) / 批量 ZIP 含二进制原件 |
 | PG | [计划与进度深化测试](../../test/clj/com/ruoyi/pms_progress_test.clj): 增量6 SQLite 8 tests / 112 assertions, MySQL 8.0.46 同套通过; 模板阶段层级派生主/子/单机计划 (幂等, FS 串联), 主子约束冲突定位, 节点重排保留已批准基线, 项目级阶段权重版本化覆盖, 挣值 (PV/EV/AC/SPI/CPI/EAC/预测完工) 纯函数与读取集成, 实际开始/完成日期校验, 每日扫描快照与提醒幂等/自动关闭/待办可见性, Gate 检查项例外放行 |
+| BU | [标杆体验与功能升级测试](../../test/clj/com/ruoyi/pms_benchmark_ux_test.clj): 2026-12-24 3 批次升级 (提交 `2842812`, 云效 `HCPMS-11`) SQLite 3 tests / 22 assertions 通过 (全量 7 套 77/77 tests, 1,257 assertions, 0 failures/errors; 双库迁移 `202612240001` 文件已同步); 覆盖 `pms_project` 4 项交期治理字段、WBS 批量暂停/重启/取消/改负责人与乐观锁 409、另存为平台模板及权限守卫、跨项目问题/风险总表与内置典型风险分类库; GPU 线上 (`http://106.12.6.24:34269/`) Playwright E2E 15/15 通过且已抽帧/截图目视核查 (含驾驶舱三联图表、3 Tab 组合看板、4 分类待办、一体化项目抬头、一级 PBS 全景看板、WBS 批量工具栏、URS 偏差矩阵 0/3、分栏文档交付包、典型风险分类库弹窗、F08 3 Tab 四算差异矩阵). 详录见 [22-benchmark-ux-and-feature-roadmap.md](22-benchmark-ux-and-feature-roadmap.md) |
 | D | [业务蓝图](02-business-blueprint.md), [领域模型](05-domain-model.md), [数据库](06-database-design.md), [API](07-api-design.md), [路线](10-development-roadmap.md): 仅设计依据, 不能当作测试通过证据 |
 
 planned 行的证据列使用 `待:` 表示尚缺的真实验收证据. partial 行把已经实现的本地子集和仍待完成的内容并列, 不抹去原目标. 后续验收包至少包含用例, 输入数据来源, 执行环境/版本, 结果, 失败恢复和业务签收人. 修改本表状态时同时更新 V 或对应批次验证记录.
@@ -235,3 +236,17 @@ PPT中的财务表是设计示意. 字体较小或仅在原图显示而未核定
 | 部署与兼容 | 原图示意私有部署/容器与旧客户端基线 | 本项目真实规模/可用性/浏览器矩阵, 数据保留, 上线环境和运维责任 | G17-G18,H19-H20 |
 
 以上澄清项不取消任何已列目标功能. 可先完成不依赖外部合同的领域/界面/确定性测试, 但依赖未满足的整行保持 planned或partial, 不以推测默认值或mock返回推进为 verified. 目标1和目标2都需要逐行关闭验收证据; 当前已经交付的本地主链仍不是全部目标完成.
+
+## 2026-12-24 标杆体验与功能升级增量（BU / `2842812`）
+
+对标 62 页工业装备 PMS 蓝图，已完成 3 批次共 10 项界面与功能升级并部署至 GPU 演示环境（`HCPMS-11`）：
+
+| 增量项 | 状态 | 证据与边界说明 |
+| :--- | :---: | :--- |
+| 客户交期治理 4 字段（`sales_order_no` / `customer_delivery_date` / `procurement_cycle_days` / `delivery_terms`） | `implemented / local` | BU `delivery-governance-fields-test` + GPU 线上 `HC-2026-EP08` 实测持久化；CRM 自动同步仍待外部合同 |
+| WBS 批量暂停/重启/取消/改负责人 & 另存为平台模板 | `implemented / local` | BU `batch-action-and-save-as-template-test`（含 409 乐观锁与 403 越权守卫）+ GPU E2E 核查 |
+| 跨项目问题/风险总表 & 企业级典型风险分类库 | `implemented / local` | BU `cross-project-boards-and-risk-library-test` + 组合看板 3 Tab & 2 栏弹窗实测 |
+| PBS 全景看板升级为一级页签（11 阶段联动 / 层级筛选 / 缺件与试验明细弹窗） | `implemented / local` | GPU E2E 核查 + 截图审阅 |
+| 文档交付包左右分栏工作台（树表 + 层级筛选 + ZIP 批量打包 + 在线预览） | `implemented / local` | GPU E2E 核查；已修复 `requirements/preview` 路由冲突与 `documents.zip` `Content-Disposition` 编码 |
+| URS 全阶段偏差矩阵、F08 四算 10 项差异矩阵 3 Tab、驾驶舱三联图表、4 分类待办、经营目标 4 KPI 卡 | `implemented / local` | GPU E2E 15/15 通过并已修复分组柱图 `:data`、URS `has-verify?` 与 WBS `类型` 列遮挡 |
+| 外部系统真实接口（SAP/PLM/MES/SRM/CRM/OA/BI）与生产 UAT | `planned / 待合同` | 维持诚实边界，本次未声称真实外部系统已连通 |

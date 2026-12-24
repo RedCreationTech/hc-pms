@@ -27,7 +27,11 @@
 | manager_id | BIGINT NOT NULL | 有效系统用户 |
 | dept_id | BIGINT NOT NULL | 有效归属部门 |
 | start_date / end_date | VARCHAR(10) | ISO 日期, 起始不晚于结束 |
-| status | VARCHAR(20) | draft / initiated / planning / cancelled 为当前可达状态 |
+| sales_order_no | VARCHAR(100) | 关联销售订单号 (迁移 `202612240001` 新增, SQLite/MySQL 同步) |
+| customer_delivery_date | VARCHAR(10) | 客户认可交期 ISO 日期, 用于抬头/驾驶舱/组合看板超交期预警 (迁移 `202612240001`) |
+| procurement_cycle_days | INTEGER | 采购周期(天), 校验 0–3650 整数 (迁移 `202612240001`) |
+| delivery_terms | VARCHAR(200) | 交付条件, 如厂内FAT+现场SAT双签收 (迁移 `202612240001`) |
+| status | VARCHAR(20) | draft / initiated / planning / execution / paused / closing / closed / cancelled |
 | version | INTEGER NOT NULL | 乐观锁 |
 | created_by | BIGINT NOT NULL | 可信身份中的创建者 |
 | created_at / updated_at | TIMESTAMP | 数据库记录时间 |

@@ -265,8 +265,8 @@ async function main() {
     <div class="cover-meta">
       <div><strong>适用对象</strong>总经理 / PMO、售前、项目经理、工程执行、质量评审、财务成本、业务管理员</div>
       <div><strong>贯穿示范案例</strong>HC-2026-EP08 华能新能源二期制浆整线项目<br/>HC-2026-PS09 宁德时代四期视觉检测单元</div>
-      <div><strong>编制日期</strong>2026 年 12 月</div>
-      <div><strong>验证状态</strong>全 7 角色实测通过 · 附 8m31s 配套实操视频</div>
+      <div><strong>编制日期</strong>2026 年 12 月 24 日（标杆升级版）</div>
+      <div><strong>验证状态</strong>全 7 角色实测通过 · 附 8m26s 刷新版实操视频与 4m23s 升级专题视频</div>
     </div>
   </section>
   <article>${bodyHtml}</article>

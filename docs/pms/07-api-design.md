@@ -49,6 +49,8 @@ UUID标识作为字符串处理. 写命令白名单提取字段. 项目编辑与
 
 manager_id/dept_id 必须来自真实有效的 options 结果, 示例数字不能用于假定任何环境都存在. 返回包含 project_id,status,version,manager_name,dept_name. 创建时自动产生主节点, 由服务器确定创建者.
 
+2026-12-24 迁移 `202612240001` 新增 4 个可选可写字段（`POST /projects` 与 `PUT /projects/:id` 同步支持，并在项目详情、`GET /portfolio` 卡片返回）：`sales_order_no`（关联销售订单号，≤100 字符）、`customer_delivery_date`（客户认可交期，`YYYY-MM-DD`）、`procurement_cycle_days`（采购周期天数，`0..3650` 整数）、`delivery_terms`（交付条件，≤200 字符）。
+
 ### 项目结构
 
 ```json
@@ -109,3 +111,13 @@ manager_id/dept_id 必须来自真实有效的 options 结果, 示例数字不�
 ## 分页与扩量
 
 首批项目列表分页. 结构树/成员/事件用于试运行规模, 扩量时节点分支按需加载, 事件使用 `(created_at,event_id)` 游标分页. 外部批量同步按来源游标分页并记录成功检查点, 重试不能跳过失败记录.
+
+## 2026-12-24 标杆体验升级新增接口（已上线）
+
+| 方法与路径 | 输入 / 查询参数 | 语义与权限 |
+| :--- | :--- | :--- |
+| `POST /projects/:id/planning/batch-action` | `{version, action, task_ids[], reason?, owner_id?}` | `pms:project:edit`；批量 `pause / cancel / resume / reassign`，校验乐观锁与任务归属并写审计 |
+| `POST /projects/:id/save-as-template` | `{code, title, description?, publish?}` | `pms:config:edit`；提取结构节点、WBS 蓝图与默认依赖生成版本化项目模板，可选立即发布 |
+| `GET /issues-board` | 无（按实时授权范围过滤） | 返回 `rows[]` 与 `summary`（总数、未关闭、阻断、逾期、已关闭） |
+| `GET /risks-board` | 无（按实时授权范围过滤） | 返回按风险评分降序排列的 `rows[]` 与高分/升级统计 `summary` |
+| `GET /risk-library` | 无（需登录） | 返回内置企业级典型风险分类库 `categories[]` 与 `items[]`（供前端 2 栏勾选导入弹窗使用） |

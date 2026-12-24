@@ -64,8 +64,15 @@ flowchart LR
 
 ---
 
-## 5. 实测环境与配套视频
+## 5. 实测环境、验收结果与配套视频
 
-- **线上体验环境**：`http://106.12.6.24:34269/`（共识文档站：`/docs/`）
-- **升级专题演示视频**：`hc-pms-benchmark-ux-upgrade.mp4`（归档于云效工作项 **`HCPMS-11`**）
-- **自动化验证**：新增 `pms-benchmark-ux-test` 覆盖交期字段、批量操作、另存为模板、跨项目问题/风险总表与典型风险库，全部测试零失败。
+- **线上体验环境**：`http://106.12.6.24:34269/`（共识文档站：`/docs/posts/benchmark-ux-roadmap.html`）
+- **代码基线**：`origin main` 提交 `2842812`（47 个文件，`+2579 / -247`，前端 `shadow-cljs release app` 零警告，uberjar 105 MB 无损滚动部署，双库备份已留存）。
+- **自动化验证**：
+  - 后端测试：7 套测试合计 **77/77 tests, 1,257 assertions, 0 failures, 0 errors**（含新增 `pms_benchmark_ux_test.clj` 3 tests / 22 assertions）。
+  - 线上 E2E 与截图核查：**15/15 项检查全部通过**，并在目视检查中顺手修复 3 处细节（驾驶舱分组柱状图 `:series[].data` 结构、URS 偏差判定纳入 `has-verify?` 使完全覆盖项正确显示 `0 / 3`、WBS 树表格移除 `名称` 列 `:fixed "left"` 消除 `类型` 列左侧裁切）。
+  - 注：`章程` 子页签存在 1 条既有非阻塞 404（无章程审批流项目读取 `governance/approvals?biz_type=charter`），不影响交互。
+- **云效工作项与视频交付（归档于 `HCPMS-11`，MARKDOWN 格式，8/8 附件已上传）**：
+  - **新增专题视频**：`hc-pms-benchmark-ux-upgrade.mp4`（263.0s / 13.85 MiB，1440×900，MiMo TTS「冰糖」，63 条 SRT 字幕）
+  - **刷新 62 页蓝图对标视频**：`hc-pms-ppt62-benchmark.mp4`（573.4s / 30.53 MiB，116 条 SRT 字幕，含最新驾驶舱三联图表、F08 差异矩阵与分栏文档工作台）
+  - **刷新全角色培训视频**：`hc-pms-role-walkthrough.mp4`（505.8s / 27.14 MiB，102 条 SRT 字幕，独立隔离库重录全 8 角色流程）
