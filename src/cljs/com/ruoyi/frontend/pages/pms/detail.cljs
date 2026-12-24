@@ -17,7 +17,9 @@
     [com.ruoyi.frontend.pages.pms.presales :as presales]
     [com.ruoyi.frontend.pages.pms.process :as process]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
+    
     [com.ruoyi.frontend.pages.pms.structure :as structure]
+    [com.ruoyi.frontend.pages.pms.team-modal :as team-modal]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
@@ -305,6 +307,7 @@
         [target set-target!] (hooks/use-state nil)
         [applying? set-applying!] (hooks/use-state false)
         [saving-tpl? set-saving-tpl!] (hooks/use-state false)
+        [team-open? set-team-open!] (hooks/use-state false)
         can-cfg? (shared/use-permission "pms:config:edit")
         {:keys [data loading? error refresh!]} (shared/use-resource (str "/projects/" id) {} [revision])
         members-res (shared/use-resource (str "/projects/" id "/members") {} [revision])
@@ -326,7 +329,7 @@
                   :extra (r/as-element
                            [antd/space {:size 8}
                             (when (seq members) [member-avatar-stack members])
-                            [antd/button {:size "small" :on-click #(change-tab! "overview")} "团队设置"]
+                            [antd/button {:size "small" :on-click #(set-team-open! true)} "团队设置"]
                             (when (and can-cfg? data)
                               [antd/button {:size "small" :on-click #(set-saving-tpl! true)} "另存为模板"])
                             [antd/button {:size "small" :on-click on-close} "返回项目台账"]])
@@ -339,6 +342,14 @@
               [workbench-content data revision options changed! #(set-editing! true) set-target! #(set-applying! true) current-tab change-tab!]])
      (when applying? [template-dialog data #(set-applying! false) (fn [_] (set-applying! false) (changed!))])
      (when saving-tpl? [save-template-dialog data #(set-saving-tpl! false)])
+     (when (and team-open? data)
+       [team-modal/team-settings-modal
+        {:project data
+         :members-data (:data members-res)
+         :options options
+         :editable? (not (contains? #{"closed" "cancelled" "paused"} (:status data)))
+         :on-close #(set-team-open! false)
+         :on-change changed!}])
      (when editing? [project-form/project-form
                      {:project data :options options :on-close #(set-editing! false)
                       :on-saved (fn [_] (set-editing! false) (changed!))}])

@@ -698,7 +698,7 @@
                                                  [cost-section context]
                                                  [ledger-section context selected]
                                                  [four-count-section context]
-                                                 [fm/cost-matrix-section (:model context)]
+                                                 [fm/cost-matrix-section (:model context) (:planning context)]
                                                  [cost-margin-section context]
                                                  [forecast-section context]
                                                  [labor-section context]
