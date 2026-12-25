@@ -71,7 +71,7 @@
   "章程目标,范围和成功标准进入独立审批 (已发布 \"项目章程\" 审批策略时按策略逐级审批)."
   [{:keys [base model options editable? open!] :as context}]
   (let [policies (approval/use-policies)
-        {:keys [flows]} (approval/use-project-flows base "charter" (hash (map (juxt :id :status) (:charters model))))
+        {:keys [flows]} (approval/use-project-flows (str/replace (or base "") #"/governance$" "") "charter" (hash (map (juxt :id :status) (:charters model))))
         context (assoc context :policies policies :chain-pending (approval/pending-ids flows))]
     [shared/panel "项目章程" "立项依据与责任共识"
      (when editable? [antd/button {:type "primary" :on-click #(open! (forms/charter-dialog base options))} "编制项目章程"])

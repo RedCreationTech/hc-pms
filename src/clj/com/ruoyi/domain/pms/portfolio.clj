@@ -733,7 +733,7 @@
                  :done (+ (cnt-of "done") (cnt-of "overdue_done"))}
         weekly-plan (->> (group-by (fn [t]
                                      (if-let [due (:planned_end t)]
-                                       (subs due 0 7)
+                                       (if (>= (count due) 7) (subs due 0 7) due)
                                        (or (not-empty (:stage_code t)) "未排期")))
                                    leaves)
                          (sort-by first)

@@ -271,7 +271,7 @@
                        (set-downloading! true)
                        (fetch-auth-blob!
                          (str base "/documents/batch-download")
-                         :post {:document_ids (vec checked-ids)}
+                         :post {:record_ids (vec checked-ids)}
                          (fn [blob]
                            (set-downloading! false)
                            (trigger-download! blob "project-documents.zip")
