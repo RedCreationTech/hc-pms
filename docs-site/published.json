@@ -8,6 +8,28 @@
   },
   "docs": [
     {
+      "slug": "shangshui-external-it-survey",
+      "source": "docs/pms/25-shangshui-external-it-survey-questionnaire.md",
+      "title": "尚水智能 · 外部 IT 系统现状与数据对接调研问卷",
+      "category": "架构与集成",
+      "audience": "尚水智能 IT 部门 / PMO / 各业务系统管理员",
+      "date": "2026-12-27",
+      "featured": true,
+      "summary": "供尚水 IT 与业务同事联合填写的调研问卷：覆盖组织与项目号权威源、ERP 齐套/工单/承诺字段映射、OA 与汇联易报销口径、PDM→PLM 规划及网络/安全/沙箱清单。",
+      "published": true
+    },
+    {
+      "slug": "shangshui-phased-integration-strategy",
+      "source": "docs/pms/26-shangshui-phased-integration-strategy.md",
+      "title": "尚水智能 · 面向未来的 PMS 分阶段数据对接策略",
+      "category": "架构与集成",
+      "audience": "尚水智能高层 / PMO / IT 架构师",
+      "date": "2026-12-27",
+      "featured": true,
+      "summary": "0–18 个月 Phase 0→3 渐进式对接蓝图：统一 Inbox/Outbox 契约解耦外围变化、接入模式决策树、主键映射规则、并行对账切换步骤、降级预案与 RACI 分工。",
+      "published": true
+    },
+    {
       "slug": "shangshui-e2e-transition-plan",
       "source": "docs/pms/23-shangshui-e2e-data-and-transition-plan.md",
       "title": "尚水智能 · 单项目数据脉络与缺系统过渡方案",

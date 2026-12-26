@@ -133,4 +133,4 @@ HC-PMS 在每一条 WBS 计划任务上显式引入 `data_source_mode` 字段，
 3. ERP 导出齐套表与生产工单入库表的 **真实列名与导出频率**（每日/每周）？
 4. 汇联易报销单中的 **项目号字段是否已全部必填规范**？
 
-> **关联文档**：关于四层分权权限隔离、自动汇总与一键下钻机制，请见 [多层级分权计划、向上汇总与一键下钻设计方案](24-multilevel-plan-governance-and-rollup.md)；系统内部数据流请见 [HC-PMS 系统数据流全景设计](19-system-data-flow.md)。
+> **关联文档**：关于四层分权权限隔离、自动汇总与一键下钻机制，请见 [多层级分权计划、向上汇总与一键下钻设计方案](24-multilevel-plan-governance-and-rollup.md)；与 IT 同事联合填写的调研问卷请见 [尚水智能外部 IT 系统调研问卷](25-shangshui-external-it-survey-questionnaire.md)；长期演进路径请见 [面向未来的 PMS 分阶段数据对接策略](26-shangshui-phased-integration-strategy.md)；系统内部数据流请见 [HC-PMS 系统数据流全景设计](19-system-data-flow.md)。

@@ -33,6 +33,10 @@
 | [20 端到端业务过程全景详解](20-business-process-guide.md) | 面向客户与团队交流的 9 大业务过程、6 张流程图、G1–G8 门禁矩阵、RACI 分工、①–㉖ 联动对照与 10 项待拍板规则清单 |
 | [21 智能项目计划制定专题指南](21-intelligent-plan-authoring.md) | 多级 WBS 树状表格、5 级标准模板蓝图（`TPL-SHANGSHUI-LINE`）、标杆项目复用与 AI 渐进式排计划工作室（含 MCP #22 与安全护栏） |
 | [22 标杆界面体验与能力升级全录](22-benchmark-ux-and-feature-roadmap.md) | 对标 62 页蓝图全部落地的 10 项升级及「标杆体验 2.0」（A 组甘特图/单项目总览/PBS 深化 + B 组团队设置/文档树/四算双毛利率/URS 合并表头）与 51 关注点映射 |
+| [23 尚水单项目数据脉络与过渡方案](23-shangshui-e2e-data-and-transition-plan.md) | 尚水无 MES/QMS、PDM→PLM、OA/汇联易现状盘点，10 环节现态过渡 vs 目标态打通、三大 CSV 导入规范与四算财务重构 |
+| [24 多层级分权计划与自动汇总方案](24-multilevel-plan-governance-and-rollup.md) | L0 大项目群统一树 → L1 订单主计划 → 左侧可折叠「计划层级树」→ L2 独立子计划 → L3 专业任务的后端分权隔离、红线告警与 `?embed=1` 大屏嵌入 |
+| [25 尚水外部 IT 系统调研问卷](25-shangshui-external-it-survey-questionnaire.md) | 供尚水 PMO 与 IT 同事联合填写的系统现状调研表（组织/项目号/ERP/OA/汇联易/PDM-PLM/CRM/SRM/BI/MES-QMS 与字段映射初采表） |
+| [26 尚水面向未来的分阶段对接策略](26-shangshui-phased-integration-strategy.md) | 0–18 个月 Phase 0→3 渐进式对接蓝图、统一 `Inbox/Outbox` 运行时契约、接入方式决策树、主数据主键映射、并行对账与故障降级预案 |
 | [产品功能白皮书](HC-PMS-产品功能白皮书.md) | 面向客户与最终用户的全角色泳道、通俗操作指南、标杆工作台亮点与全生命周期演练摘要 |
 | 全生命周期六角色实战视频（`HCPMS-12`） | `scripts/demo-video/full-lifecycle/`：`HC-2026-LF01` 真实走完 `01 草稿 → 06 关闭` 的 12 镜 6 角色录屏工程与剧本（成片与 SRT 归档云效 `HCPMS-12`） |
 | [当前验证记录](verification.md) | 本轮双库, 浏览器, 构建与运行的真实证据和限制 |
