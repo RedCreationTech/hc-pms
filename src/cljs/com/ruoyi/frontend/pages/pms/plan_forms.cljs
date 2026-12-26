@@ -85,10 +85,10 @@
                :hint "子计划下任一任务排程超出该日期时，系统自动标红冲突告警。"}])
            [{:key :node_id :label "结构节点 (主/子/单机计划)" :type :select
              :options (mapv #(hash-map :value (:node_id %) :label (str (:node_code %) " · " (:name %))) (:nodes model))
-             :hint "留空表示主计划层; 子项目/单机任务映射到对应节点后参与分层卷积."}
+             :hint "留空表示主计划层; 子项目/单机任务映射到对应节点后参与分层汇总."}
             {:key :stage_code :label "所属阶段" :type :select
              :options (mapv #(hash-map :value (:code %) :label (str (:code %) " · " (:name %) " (" (:weight %) "%)")) (:stages model))
-             :hint "阶段权重来自已实例化的项目模板, 用于进度卷积."}
+             :hint "阶段权重来自已实例化的项目模板, 用于进度汇总."}
             {:key :duration_days :label "工期(工作日)" :type :number :min 0 :required? true
              :hint "普通任务至少1天,汇总任务和里程碑填0."}
             {:key :start_date :label "最早开始日期" :type :date}
@@ -214,7 +214,7 @@
   "项目级阶段权重覆盖: 每个阶段一个整数权重, 合计 100."
   [base stages]
   {:title "覆盖阶段权重" :path (str base "/planning/stage-weights")
-   :description "工程默认为模板权重; 覆盖后进度卷积按新权重计算, 模板快照不变, 每次覆盖生成新版本. 待业务口径批准前只是本地规则."
+   :description "工程默认为模板权重; 覆盖后进度汇总按新权重计算, 模板快照不变, 每次覆盖生成新版本. 待业务口径批准前只是本地规则."
    :initial (into {} (map (fn [s] [(keyword (str "w_" (:code s))) (:weight s)]) stages))
    :transform (fn [data]
                 {:stages (mapv (fn [s] {:code (:code s) :weight (js/parseInt (get data (keyword (str "w_" (:code s)))))}) stages)

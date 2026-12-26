@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 /**
- * 尚水智能 PMO 访谈落地方案实操说明视频录制脚本 (Playwright 1440x900).
- * 全程真实操作痕迹：双环可视光标移动、点击波纹、目标高亮框、逐字输入、顶部 HUD 与底部同步字幕.
+ * 尚水智能 PMO 访谈落地方案实操说明视频录制脚本 v2 (Playwright 1440x900).
+ * 改进：
+ *  1) 移除突兀红圆点与蓝色高亮大框，替换为 macOS 风格 SVG 指针箭头 + 柔和点击波纹
+ *  2) 先演示系统功能界面与多角色实操，最后统一梳理 /docs/ 数据对接与过渡架构
+ *  3) 配合全新左侧可折叠计划层级树、单行工具栏与统一树状大项目群汇总表
  */
 const fs = require('fs');
 const path = require('path');
@@ -22,9 +25,9 @@ const OVERLAY_CSS = `
   #ss-hud { position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
     display: flex; align-items: center; gap: 8px; padding: 5px 15px; border-radius: 999px;
     white-space: nowrap; max-width: 94vw;
-    background: rgba(15, 23, 42, 0.92); backdrop-filter: blur(10px);
-    border: 1px solid rgba(148, 163, 184, 0.34); color: #f8fafc; font-size: 12.5px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32); opacity: 0; transition: opacity .22s ease; }
+    background: rgba(15, 23, 42, 0.90); backdrop-filter: blur(10px);
+    border: 1px solid rgba(148, 163, 184, 0.28); color: #f8fafc; font-size: 12.5px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24); opacity: 0; transition: opacity .22s ease; }
   #ss-hud.on { opacity: 1; }
   #ss-hud .pill { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
     background: rgba(37, 99, 235, 0.42); color: #bfdbfe; border: 1px solid rgba(96, 165, 250, 0.44); }
@@ -35,9 +38,9 @@ const OVERLAY_CSS = `
   #ss-caption { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
     max-width: 88%; padding: 9px 22px 9px 16px; border-radius: 12px;
     display: flex; align-items: center; gap: 10px;
-    background: rgba(10, 15, 28, 0.92); backdrop-filter: blur(14px);
-    border: 1px solid rgba(148, 163, 184, 0.32);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+    background: rgba(10, 15, 28, 0.90); backdrop-filter: blur(14px);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.40);
     color: #f8fafc; font-size: 15.5px; font-weight: 500; line-height: 1.45;
     opacity: 0; visibility: hidden; transition: opacity .18s ease, visibility .18s ease; }
   #ss-caption.on { opacity: 1; visibility: visible; }
@@ -61,26 +64,28 @@ const OVERLAY_CSS = `
   #ss-card li { display: flex; align-items: flex-start; gap: 12px; font-size: 16.5px; color: #e2e8f0; line-height: 1.5; }
   #ss-card li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; margin-top: 9px;
     background: linear-gradient(135deg, #38bdf8, #818cf8); flex-shrink: 0; }
-  #ss-cursor { position: fixed; top: 0; left: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px;
-    border-radius: 50%; background: rgba(239, 68, 68, 0.85);
-    border: 2.5px solid #fff; box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.30), 0 4px 12px rgba(0,0,0,0.35);
+  /* 精致 macOS 风格 SVG 指针箭头（尖端对齐坐标原点 0,0） */
+  #ss-cursor { position: fixed; top: 0; left: 0; width: 22px; height: 26px; margin: 0;
     transform: translate3d(-100px, -100px, 0);
-    transition: transform .36s cubic-bezier(.22,.8,.28,1), opacity .2s ease;
-    pointer-events: none; z-index: 2147483500; opacity: 0; }
+    transition: transform .34s cubic-bezier(.22,.8,.28,1), opacity .2s ease;
+    pointer-events: none; z-index: 2147483500; opacity: 0;
+    filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.38)); }
   #ss-cursor.on { opacity: 1; }
-  #ss-ripple { position: fixed; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
-    border: 3px solid #2563eb; background: rgba(59, 130, 246, 0.25);
-    pointer-events: none; z-index: 2147483499; opacity: 0; transform: scale(0.4); }
+  /* 克制、柔和的点击波纹，无突兀大框 */
+  #ss-ripple { position: fixed; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+    border: 1.5px solid rgba(22, 119, 255, 0.55); background: rgba(22, 119, 255, 0.10);
+    pointer-events: none; z-index: 2147483499; opacity: 0; transform: scale(0.5); }
   @keyframes ssRipple {
-    0% { opacity: 0.95; transform: scale(0.4); }
-    100% { opacity: 0; transform: scale(3.6); }
+    0% { opacity: 0.65; transform: scale(0.5); }
+    100% { opacity: 0; transform: scale(2.2); }
   }
-  #ss-ripple.go { animation: ssRipple .55s ease-out forwards; }
-  #ss-hl { position: fixed; border: 2.5px solid #2563eb; border-radius: 8px;
-    box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18); background: rgba(37, 99, 235, 0.05);
-    pointer-events: none; z-index: 2147483400; opacity: 0; transition: all .24s ease; }
-  #ss-hl.on { opacity: 1; }
+  #ss-ripple.go { animation: ssRipple .36s ease-out forwards; }
 `;
+
+const CURSOR_SVG = `<svg width="22" height="26" viewBox="0 0 22 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M2 1.8L2 20.6L6.6 16.2L10.2 23.4L13.1 21.9L9.6 14.9L16 14.9L2 1.8Z"
+        fill="#111827" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>`;
 
 let hudState = { pill: '', stage: '', role: '', title: '', showHud: false };
 let captionState = '';
@@ -88,7 +93,7 @@ let cursorState = { x: 720, y: 450, on: false };
 
 async function ensureOverlay(page) {
   try {
-    await page.evaluate(({ css, hud, cap, cur }) => {
+    await page.evaluate(({ css, svg, hud, cap, cur }) => {
       if (!document.getElementById('ss-root')) {
         const style = document.createElement('style');
         style.textContent = css;
@@ -103,9 +108,8 @@ async function ensureOverlay(page) {
             <span id="ss-hud-txt"></span>
           </div>
           <div id="ss-caption"><div class="bar"></div><div id="ss-cap-txt"></div></div>
-          <div id="ss-hl"></div>
           <div id="ss-ripple"></div>
-          <div id="ss-cursor"></div>
+          <div id="ss-cursor">${svg}</div>
           <div id="ss-card"><div class="shell">
             <div class="kicker" id="ss-card-kicker"></div>
             <div class="ttl" id="ss-card-ttl"></div>
@@ -129,7 +133,7 @@ async function ensureOverlay(page) {
       const c = document.getElementById('ss-cursor');
       c.style.transform = `translate3d(${cur.x}px, ${cur.y}px, 0)`;
       c.classList.toggle('on', !!cur.on);
-    }, { css: OVERLAY_CSS, hud: hudState, cap: captionState, cur: cursorState });
+    }, { css: OVERLAY_CSS, svg: CURSOR_SVG, hud: hudState, cap: captionState, cur: cursorState });
   } catch (_) {}
 }
 
@@ -160,7 +164,6 @@ async function showCard(page, opts) {
       ul.appendChild(li);
     });
     document.getElementById('ss-card').classList.add('on');
-    document.getElementById('ss-hl').classList.remove('on');
   }, opts);
 }
 
@@ -178,42 +181,17 @@ async function moveCursorTo(page, x, y) {
       if (c) { c.classList.add('on'); c.style.transform = `translate3d(${x}px, ${y}px, 0)`; }
     }, cursorState);
   } catch (_) {}
-  await page.waitForTimeout(380);
+  await page.waitForTimeout(360);
 }
 
-async function highlightRect(page, box) {
-  if (!box) return;
-  await ensureOverlay(page);
-  try {
-    await page.evaluate((b) => {
-      const hl = document.getElementById('ss-hl');
-      if (!hl) return;
-      hl.style.left = `${Math.max(2, b.x - 4)}px`;
-      hl.style.top = `${Math.max(2, b.y - 4)}px`;
-      hl.style.width = `${b.width + 8}px`;
-      hl.style.height = `${b.height + 8}px`;
-      hl.classList.add('on');
-    }, box);
-  } catch (_) {}
-}
-
-async function clearHighlight(page) {
-  try {
-    await page.evaluate(() => {
-      const hl = document.getElementById('ss-hl');
-      if (hl) hl.classList.remove('on');
-    });
-  } catch (_) {}
-}
-
-async function highlightLocator(page, locator, holdMs = 700) {
+// 温和指示目标位置：仅平稳移动鼠标指针至元素上，不画任何突兀方框
+async function pointAt(page, locator, holdMs = 800) {
   try {
     if (!(await locator.count())) return;
     await locator.first().scrollIntoViewIfNeeded().catch(() => {});
     const box = await locator.first().boundingBox();
     if (!box) return;
-    await moveCursorTo(page, box.x + box.width / 2, box.y + box.height / 2);
-    await highlightRect(page, box);
+    await moveCursorTo(page, box.x + Math.min(box.width * 0.45, box.width - 10), box.y + box.height / 2);
     if (holdMs > 0) await page.waitForTimeout(holdMs);
   } catch (_) {}
 }
@@ -226,7 +204,6 @@ async function clickWithTrace(page, locator, waitAfterMs = 600) {
       const cx = box.x + box.width / 2;
       const cy = box.y + box.height / 2;
       await moveCursorTo(page, cx, cy);
-      await highlightRect(page, box);
       await page.evaluate(({ x, y }) => {
         const r = document.getElementById('ss-ripple');
         if (!r) return;
@@ -236,21 +213,20 @@ async function clickWithTrace(page, locator, waitAfterMs = 600) {
         void r.offsetWidth;
         r.classList.add('go');
       }, { x: cx, y: cy });
-      await page.waitForTimeout(220);
+      await page.waitForTimeout(180);
     }
     await locator.first().click({ timeout: 8000 });
     await page.waitForTimeout(waitAfterMs);
-    await clearHighlight(page);
   } catch (e) {
     console.warn('[clickWithTrace warn]', e.message);
   }
 }
 
-async function typeWithTrace(page, locator, text, delay = 45) {
+async function typeWithTrace(page, locator, text, delay = 42) {
   await clickWithTrace(page, locator, 120);
   await locator.first().fill('');
   await locator.first().type(text, { delay });
-  await page.waitForTimeout(180);
+  await page.waitForTimeout(160);
 }
 
 function splitChunks(text, maxChars = 34) {
@@ -295,8 +271,8 @@ async function loginUI(page, username, pwd = DEMO_PWD) {
   await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
   await ensureOverlay(page);
   const inputs = page.locator('input');
-  await typeWithTrace(page, inputs.nth(0), username, 55);
-  await typeWithTrace(page, inputs.nth(1), pwd, 40);
+  await typeWithTrace(page, inputs.nth(0), username, 50);
+  await typeWithTrace(page, inputs.nth(1), pwd, 38);
   await clickWithTrace(page, page.locator('button[type="submit"], button:has-text("登 录"), button:has-text("登录")').first(), 2200);
 }
 
@@ -320,7 +296,6 @@ async function runScene(page, t0, timeline, sid, fn) {
   const elapsed = Date.now() - (t0 + startMs);
   const pad = Math.max(450, audioMs + 350 - elapsed);
   await page.waitForTimeout(pad);
-  await clearHighlight(page);
   timeline.push({ id: sid, start_ms: startMs, audio_ms: audioMs, text: scene.text });
 }
 
@@ -344,7 +319,7 @@ async function main() {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
 
-  await page.goto(`${BASE}/docs/`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
   await ensureOverlay(page);
   const t0 = Date.now();
   const timeline = [];
@@ -355,11 +330,148 @@ async function main() {
     await showCard(page, scene);
   });
 
-  // s02: /docs/ 共识文档站浏览
-  await runScene(page, t0, timeline, 's02-docs-portal', async (scene) => {
+  // s02: director_zhou 登录 -> 统一树状大项目群汇总表
+  await runScene(page, t0, timeline, 's02-director-program', async (scene) => {
     await hideCard(page);
     await setHud(page, scene, true);
-    await page.waitForTimeout(1000);
+    await loginUI(page, 'director_zhou');
+    await ensureOverlay(page);
+    await clickWithTrace(page, page.locator('text=项目组合看板').first(), 2200);
+    await pointAt(page, page.locator('text=大项目群层级汇总').first(), 1000);
+    await pointAt(page, page.locator('text=尚水智能·干法电极整线大项目群').first(), 1300);
+    await pointAt(page, page.locator('text=SS-2026-LINE01').first(), 1200);
+    await smoothScroll(page, 260, 6, 200);
+  });
+
+  // s03: ?embed=1 无边框大屏模式
+  await runScene(page, t0, timeline, 's03-embed-bigscreen', async (scene) => {
+    await setHud(page, scene, true);
+    await page.goto(`${BASE}/pms/dashboard?embed=1`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1800);
+    await ensureOverlay(page);
+    await pointAt(page, page.locator('button:has-text("退出大屏模式")').first(), 1200);
+    await pointAt(page, page.locator('text=项目生命周期状态分布').first(), 1100);
+    await pointAt(page, page.locator('text=重点项目实时进度').first(), 1200);
+    await smoothScroll(page, 380, 10, 200);
+  });
+
+  // s04: pm_zhang -> 主计划 + 左侧可折叠计划层级树 + 单行工具栏 + 阶段视图
+  await runScene(page, t0, timeline, 's04-pm-main-plan', async (scene) => {
+    await setHud(page, scene, true);
+    await loginUI(page, 'pm_zhang');
+    await ensureOverlay(page);
+    await openLine1Planning(page);
+    await pointAt(page, page.locator('text=计划层级树').first(), 1000);
+    await pointAt(page, page.locator('div[role="button"]:has-text("主机#1 设计子计划")').first(), 1300);
+    await pointAt(page, page.locator('button:has-text("更多编制")').first(), 1100);
+    // 切换折叠/展开左侧树栏演示灵活性
+    const foldBtn = page.locator('button[title="折叠计划层级树"]').first();
+    if (await foldBtn.count()) {
+      await clickWithTrace(page, foldBtn, 1100);
+      await clickWithTrace(page, page.locator('button[title="展开计划层级树"]').first(), 1100);
+    }
+    // 切换阶段×结构视图展示
+    await clickWithTrace(page, page.locator('.ant-select:has-text("默认树状视图")').first(), 600);
+    const stageOpt = page.locator('.ant-select-item-option:has-text("阶段×结构视图")').first();
+    if (await stageOpt.count()) {
+      await clickWithTrace(page, stageOpt, 1800);
+      await clickWithTrace(page, page.locator('.ant-select:has-text("阶段×结构视图")').first(), 600);
+      await clickWithTrace(page, page.locator('.ant-select-item-option:has-text("默认树状视图")').first(), 1200);
+    }
+  });
+
+  // s05: 左树一键下钻子计划 + 局部 KPI + 甘特图 + 返回主计划
+  await runScene(page, t0, timeline, 's05-pm-drilldown-gantt', async (scene) => {
+    await setHud(page, scene, true);
+    await clickWithTrace(page, page.locator('div[role="button"]:has-text("主机#1 设计子计划")').first(), 1400);
+    await pointAt(page, page.locator('text=整项目主计划 / 主机#1 设计子计划').first(), 1200);
+    await pointAt(page, page.locator('text=子计划进度').first(), 1200);
+    await pointAt(page, page.locator('text=气动与除尘管道设计').first(), 1100);
+    await clickWithTrace(page, page.locator('.ant-segmented-item:has-text("甘特图")').first(), 3600);
+    await page.waitForTimeout(1600);
+    await clickWithTrace(page, page.locator('.ant-segmented-item:has-text("表格视图")').first(), 900);
+    await clickWithTrace(page, page.locator('div[role="button"]:has-text("整项目主计划")').first(), 1100);
+  });
+
+  // s06: design_pm_lin 分权隔离真实操作 (无过渡导入按钮 + 创建/删除任务)
+  await runScene(page, t0, timeline, 's06-design-pm-rbac', async (scene) => {
+    await setHud(page, scene, true);
+    await loginUI(page, 'design_pm_lin');
+    await ensureOverlay(page);
+    await openLine1Planning(page);
+    await pointAt(page, page.locator('text=只读').first(), 1200);
+    await clickWithTrace(page, page.locator('div[role="button"]:has-text("主机#1 设计子计划")').first(), 1200);
+    await pointAt(page, page.locator('text=子计划分权模式').first(), 1100);
+    const addBtn = page.locator('button:has-text("拆解本子计划任务")').first();
+    if (await addBtn.count()) {
+      await clickWithTrace(page, addBtn, 1000);
+      const modal = page.locator('.ant-modal').last();
+      await typeWithTrace(page, modal.locator('input').nth(0), `M1-DES.99`, 48);
+      await typeWithTrace(page, modal.locator('input').nth(1), `安全联锁罩详图校核`, 52);
+      await clickWithTrace(page, modal.locator('button.ant-btn-primary').first(), 1800);
+      const tempRow = page.locator('tr:has-text("安全联锁罩详图校核")').first();
+      if (await tempRow.count()) {
+        await pointAt(page, tempRow, 1000);
+        await clickWithTrace(page, tempRow.locator('button:has-text("删除")').first(), 800);
+        await clickWithTrace(page, page.locator('.ant-modal').last().locator('button.ant-btn-primary').first(), 1400);
+      }
+    }
+  });
+
+  // s07: ERP 齐套禁止手工报工 + 导入 ERP 齐套表
+  await runScene(page, t0, timeline, 's07-erp-kitting-import', async (scene) => {
+    await setHud(page, scene, true);
+    await loginUI(page, 'pm_zhang');
+    await ensureOverlay(page);
+    await openLine1Planning(page);
+    const kitRow = page.locator('tr:has-text("M1-KIT")').first();
+    await pointAt(page, kitRow, 1300);
+    await clickWithTrace(page, page.locator('button:has-text("外部过渡导入")').first(), 1200);
+    const modal = page.locator('.ant-modal').last();
+    await typeWithTrace(page, modal.locator('input[type="text"], input:not([type="file"])').nth(0), `VID2-KIT-${tsBatch}`, 32);
+    await pointAt(page, modal.locator('.ant-table').first(), 900);
+    await clickWithTrace(page, modal.locator('button.ant-btn-primary:has-text("确认导入")').first(), 2000);
+    await page.waitForTimeout(900);
+  });
+
+  // s08: ERP 生产工单入库 + OA/汇联易报销归集
+  await runScene(page, t0, timeline, 's08-erp-wo-and-expense', async (scene) => {
+    await setHud(page, scene, true);
+    const modal = page.locator('.ant-modal').last();
+    await clickWithTrace(page, modal.locator('.ant-tabs-tab:has-text("ERP 生产工单入库")').first(), 1000);
+    await typeWithTrace(page, modal.locator('input[type="text"], input:not([type="file"])').nth(0), `VID2-WO-${tsBatch}`, 32);
+    await clickWithTrace(page, modal.locator('button.ant-btn-primary:has-text("确认导入")').first(), 2500);
+    await page.waitForTimeout(1400);
+    await clickWithTrace(page, modal.locator('.ant-tabs-tab:has-text("OA / 汇联易报销归集")').first(), 1000);
+    await typeWithTrace(page, modal.locator('input[type="text"], input:not([type="file"])').nth(0), `VID2-HLY-${tsBatch}`, 32);
+    await clickWithTrace(page, modal.locator('button.ant-btn-primary:has-text("确认导入")').first(), 2500);
+    await page.waitForTimeout(1200);
+    const closeBtn = modal.locator('button:has-text("关 闭"), button:has-text("关闭"), .ant-modal-close').first();
+    await clickWithTrace(page, closeBtn, 1100);
+    if (await page.locator('.ant-modal-wrap:visible').count()) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+    }
+  });
+
+  // s09: PBS 全景看板 + 项目费用核算自动入账
+  await runScene(page, t0, timeline, 's09-pbs-and-finance', async (scene) => {
+    await setHud(page, scene, true);
+    await pointAt(page, page.locator('div[role="button"]:has-text("主机#1 制造子计划")').first(), 1400);
+    await clickWithTrace(page, page.locator('.ant-tabs-tab:has-text("PBS全景看板")').first(), 2200);
+    await pointAt(page, page.locator('text=零件齐套').first(), 1100);
+    await smoothScroll(page, 260, 6, 180);
+    await clickWithTrace(page, page.locator('.ant-tabs-tab:has-text("项目费用")').first(), 2200);
+    await pointAt(page, page.locator('text=OA/汇联易费用归集核算').first(), 1400);
+    await smoothScroll(page, 260, 6, 180);
+  });
+
+  // s10: 殿后梳理 /docs/ 数据对接与过渡架构
+  await runScene(page, t0, timeline, 's10-docs-data-architecture', async (scene) => {
+    await setHud(page, scene, true);
+    await page.goto(`${BASE}/docs/`, { waitUntil: 'networkidle' });
+    await ensureOverlay(page);
+    await page.waitForTimeout(1100);
     const doc23 = page.locator('a:has-text("单项目数据脉络与缺系统过渡方案")').first();
     if (await doc23.count()) await clickWithTrace(page, doc23, 1800);
     else await page.goto(`${BASE}/docs/posts/shangshui-e2e-transition-plan.html`, { waitUntil: 'networkidle' });
@@ -372,138 +484,6 @@ async function main() {
     await ensureOverlay(page);
     await page.waitForTimeout(1200);
     await smoothScroll(page, 560, 12, 220);
-  });
-
-  // s03: director_zhou 登录 -> 大项目群卷积
-  await runScene(page, t0, timeline, 's03-director-program', async (scene) => {
-    await setHud(page, scene, true);
-    await loginUI(page, 'director_zhou');
-    await ensureOverlay(page);
-    await clickWithTrace(page, page.locator('text=项目组合看板').first(), 2200);
-    await highlightLocator(page, page.locator('text=大项目群层级卷积').first(), 900);
-    await highlightLocator(page, page.locator('text=尚水智能·干法电极整线大项目群').first(), 1400);
-    await highlightLocator(page, page.locator('text=SS-2026-LINE01').first(), 1200);
-    await smoothScroll(page, 260, 6, 200);
-  });
-
-  // s04: ?embed=1 无边框大屏模式
-  await runScene(page, t0, timeline, 's04-embed-bigscreen', async (scene) => {
-    await setHud(page, scene, true);
-    await page.goto(`${BASE}/pms/dashboard?embed=1`, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(1800);
-    await ensureOverlay(page);
-    await highlightLocator(page, page.locator('button:has-text("退出大屏模式")').first(), 1400);
-    await highlightLocator(page, page.locator('text=项目生命周期状态分布').first(), 1200);
-    await highlightLocator(page, page.locator('text=重点项目实时进度').first(), 1200);
-    await smoothScroll(page, 380, 10, 200);
-  });
-
-  // s05: pm_zhang -> L1 主计划与子计划卡片
-  await runScene(page, t0, timeline, 's05-pm-main-plan', async (scene) => {
-    await setHud(page, scene, true);
-    await loginUI(page, 'pm_zhang');
-    await ensureOverlay(page);
-    await openLine1Planning(page);
-    await highlightLocator(page, page.locator('div[role="button"]:has-text("主机#1 设计子计划")').first(), 1500);
-    await highlightLocator(page, page.locator('div[role="button"]:has-text("主机#1 制造子计划")').first(), 1100);
-    await page.evaluate(() => {
-      const wrap = document.querySelector('.ant-table-content');
-      if (wrap) wrap.scrollLeft = 420;
-    });
-    await page.waitForTimeout(900);
-    await highlightLocator(page, page.locator('text=PLM发布').first(), 900);
-    await page.evaluate(() => {
-      const wrap = document.querySelector('.ant-table-content');
-      if (wrap) wrap.scrollLeft = 0;
-    });
-  });
-
-  // s06: 一键下钻子计划 + 甘特图 + 返回主计划
-  await runScene(page, t0, timeline, 's06-pm-drilldown-gantt', async (scene) => {
-    await setHud(page, scene, true);
-    await clickWithTrace(page, page.locator('button:has-text("下钻子计划")').first(), 1300);
-    await highlightLocator(page, page.locator('text=整项目主计划 / 主机#1 设计子计划').first(), 1400);
-    await highlightLocator(page, page.locator('text=机架结构设计').first(), 800);
-    await highlightLocator(page, page.locator('text=气动与除尘管道设计').first(), 1000);
-    await clickWithTrace(page, page.locator('.ant-segmented-item:has-text("甘特图")').first(), 3600);
-    await page.waitForTimeout(2000);
-    await clickWithTrace(page, page.locator('.ant-segmented-item:has-text("表格视图")').first(), 900);
-    await clickWithTrace(page, page.locator('button:has-text("返回主计划")').first(), 1100);
-  });
-
-  // s07: design_pm_lin 分权隔离真实操作 (创建 + 删除临时任务)
-  await runScene(page, t0, timeline, 's07-design-pm-rbac', async (scene) => {
-    await setHud(page, scene, true);
-    await loginUI(page, 'design_pm_lin');
-    await ensureOverlay(page);
-    await openLine1Planning(page);
-    await highlightLocator(page, page.locator('text=只读').first(), 1400);
-    await clickWithTrace(page, page.locator('div[role="button"]:has-text("主机#1 设计子计划")').first(), 1200);
-    await highlightLocator(page, page.locator('text=子计划分权模式').first(), 1200);
-    const addBtn = page.locator('button:has-text("拆解本子计划任务")').first();
-    if (await addBtn.count()) {
-      await clickWithTrace(page, addBtn, 1000);
-      const modal = page.locator('.ant-modal').last();
-      await typeWithTrace(page, modal.locator('input').nth(0), `M1-DES.99`, 50);
-      await typeWithTrace(page, modal.locator('input').nth(1), `安全联锁罩详图校核`, 55);
-      await clickWithTrace(page, modal.locator('button.ant-btn-primary').first(), 1800);
-      // 展示新增成功后再真实删除保持基线整洁
-      const tempRow = page.locator('tr:has-text("安全联锁罩详图校核")').first();
-      if (await tempRow.count()) {
-        await highlightLocator(page, tempRow, 1100);
-        await clickWithTrace(page, tempRow.locator('button:has-text("删除")').first(), 800);
-        await clickWithTrace(page, page.locator('.ant-modal').last().locator('button.ant-btn-primary').first(), 1400);
-      }
-    }
-  });
-
-  // s08: ERP 齐套禁止手工报工 + 导入 ERP 齐套表
-  await runScene(page, t0, timeline, 's08-erp-kitting-import', async (scene) => {
-    await setHud(page, scene, true);
-    await loginUI(page, 'pm_zhang');
-    await ensureOverlay(page);
-    await openLine1Planning(page);
-    const kitRow = page.locator('tr:has-text("M1-KIT")').first();
-    await highlightLocator(page, kitRow, 1400);
-    await clickWithTrace(page, page.locator('button:has-text("外部过渡导入")').first(), 1200);
-    const modal = page.locator('.ant-modal').last();
-    await typeWithTrace(page, modal.locator('input[type="text"], input:not([type="file"])').nth(0), `VID-KIT-${tsBatch}`, 35);
-    await highlightLocator(page, modal.locator('.ant-table').first(), 1000);
-    await clickWithTrace(page, modal.locator('button.ant-btn-primary:has-text("确认导入")').first(), 2000);
-    await page.waitForTimeout(1000);
-  });
-
-  // s09: ERP 生产工单入库 + OA/汇联易报销归集
-  await runScene(page, t0, timeline, 's09-erp-wo-and-expense', async (scene) => {
-    await setHud(page, scene, true);
-    const modal = page.locator('.ant-modal').last();
-    await clickWithTrace(page, modal.locator('.ant-tabs-tab:has-text("ERP 生产工单入库")').first(), 1000);
-    await typeWithTrace(page, modal.locator('input[type="text"], input:not([type="file"])').nth(0), `VID-WO-${tsBatch}`, 35);
-    await clickWithTrace(page, modal.locator('button.ant-btn-primary:has-text("确认导入")').first(), 2600);
-    await page.waitForTimeout(1600);
-    await clickWithTrace(page, modal.locator('.ant-tabs-tab:has-text("OA / 汇联易报销归集")').first(), 1000);
-    await typeWithTrace(page, modal.locator('input[type="text"], input:not([type="file"])').nth(0), `VID-HLY-${tsBatch}`, 35);
-    await clickWithTrace(page, modal.locator('button.ant-btn-primary:has-text("确认导入")').first(), 2600);
-    await page.waitForTimeout(1400);
-    const closeBtn = modal.locator('button:has-text("关 闭"), button:has-text("关闭"), .ant-modal-close').first();
-    await clickWithTrace(page, closeBtn, 1200);
-    // 确保弹窗已完全关闭，避免遮挡后续页签点击
-    if (await page.locator('.ant-modal-wrap:visible').count()) {
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(500);
-    }
-  });
-
-  // s10: PBS 全景看板 + 项目费用核算自动入账
-  await runScene(page, t0, timeline, 's10-pbs-and-finance', async (scene) => {
-    await setHud(page, scene, true);
-    await highlightLocator(page, page.locator('div[role="button"]:has-text("主机#1 制造子计划")').first(), 1400);
-    await clickWithTrace(page, page.locator('.ant-tabs-tab:has-text("PBS全景看板")').first(), 2200);
-    await highlightLocator(page, page.locator('text=零件齐套').first(), 1200);
-    await smoothScroll(page, 260, 6, 180);
-    await clickWithTrace(page, page.locator('.ant-tabs-tab:has-text("项目费用")').first(), 2200);
-    await highlightLocator(page, page.locator('text=OA/汇联易费用归集核算').first(), 1500);
-    await smoothScroll(page, 260, 6, 180);
   });
 
   // s11: 片尾总结卡片

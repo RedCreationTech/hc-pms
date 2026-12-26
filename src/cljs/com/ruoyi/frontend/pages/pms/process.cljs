@@ -79,7 +79,7 @@
 (defn- kitting-board
   [del on-jump]
   (let [rollup (:kitting_rollup del)]
-    [card "零件齐套" "冻结 BOM 按主/子/单机卷积统计齐套与缺件"
+    [card "零件齐套" "冻结 BOM 按主/子/单机逐级汇总齐套与缺件"
      [:div {:style {:display "grid" :gap 8}}
       [antd/progress {:percent (or (:kit_percent rollup) 0) :size "small"}]
       [antd/space {:wrap true}

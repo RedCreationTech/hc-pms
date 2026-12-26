@@ -99,10 +99,18 @@
     (str (case tab "kitting" "KIT-" "work-orders" "WO-" "HLY-") clean)))
 
 
+(def ^:private all-import-tabs
+  [{:key "kitting" :label "1. ERP 齐套与缺件（单向拉取）"}
+   {:key "work-orders" :label "2. ERP 生产工单入库（免车间报工）"}
+   {:key "expenses" :label "3. OA / 汇联易报销归集"}])
+
+
 (defn transition-import-modal
   "外部数据过渡导入弹窗 (ERP 齐套 / ERP 工单入库 / OA·汇联易报销归集)."
-  [{:keys [base project initial-tab on-close on-saved]}]
-  (let [start-tab (or initial-tab "kitting")
+  [{:keys [base project initial-tab allowed-tabs on-close on-saved]}]
+  (let [allowed-set (if (seq allowed-tabs) (set allowed-tabs) #{"kitting" "work-orders" "expenses"})
+        tab-items (filterv #(contains? allowed-set (:key %)) all-import-tabs)
+        start-tab (if (contains? allowed-set initial-tab) initial-tab (:key (first tab-items)))
         [tab set-tab!] (hooks/use-state start-tab)
         [csv-text set-csv-text!] (hooks/use-state (case start-tab "kitting" sample-kitting "work-orders" sample-work-orders sample-expenses))
         [batch-no set-batch-no!] (hooks/use-state (default-batch start-tab))
@@ -160,13 +168,11 @@
      [:div {:style {:display "grid" :gap 12}}
       [antd/tabs {:activeKey tab
                   :onChange switch-tab!
-                  :items [{:key "kitting" :label "1. ERP 齐套与缺件（单向拉取）"}
-                          {:key "work-orders" :label "2. ERP 生产工单入库（免车间报工）"}
-                          {:key "expenses" :label "3. OA / 汇联易报销归集"}]}]
+                  :items tab-items}]
       [antd/alert {:type "info" :showIcon true
                    :message (case tab
                               "kitting" "尚水物料齐套不走手工报工：导入 ERP 导出齐套表后，自动更新 BOM 齐套率/缺件清单，并刷新挂接的「ERP齐套」计划节点进度。"
-                              "work-orders" "应对当前无 MES 现状：导入 ERP 生产工单入库表，按工单号或 WBS 编号自动将对应制造任务推进为完工/部分完工并向上卷积。"
+                              "work-orders" "应对当前无 MES 现状：导入 ERP 生产工单入库表，按工单号或 WBS 编号自动将对应制造任务推进为完工/部分完工并向上自动汇总。"
                               "按项目号导入 OA/汇联易差旅与费用报销单，自动归集进当前期间核算（actual）草稿版本，按报销单号幂等去重，杜绝员工二次录入。")}]
       [:div {:style {:display "grid" :gridTemplateColumns (if (= tab "expenses") "1fr 140px 1fr" "1fr 1fr") :gap 10}}
        [:div

@@ -212,7 +212,7 @@
 
 
 (defn- kitting-rollup-section
-  "D06 齐套率按主/子/单机多层卷积并可下钻缺件清单 (读取时派生)."
+  "D06 齐套率按主/子/单机逐级汇总并可下钻缺件清单 (读取时派生)."
   [{:keys [model options]}]
   (let [rollup (:kitting_rollup model) node-labels {"main" "主项目" "sub" "子项目" "machine" "单机"}]
     [shared/panel "齐套率多层视图" "冻结BOM按关联任务所属结构节点归集: 分子=齐套行数, 分母=冻结行数; 缺件清单可定位责任人"

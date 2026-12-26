@@ -560,13 +560,13 @@
 
 
 (defn progress-rollup
-  "阶段权重进度卷积与主/子/单机结构进度 (B02/B03): 权重来自模板实例或项目级覆盖, 未实例化时等权; 读取时派生不落库.
+  "阶段权重进度汇总与主/子/单机结构进度 (B02/B03): 权重来自模板实例或项目级覆盖, 未实例化时等权; 读取时派生不落库.
    actions 为面板右上角的操作按钮, node-action 为节点行的操作渲染函数 (可选)."
   [model & [actions node-action]]
   (let [rollup (:progress_rollup model) colors (shared/use-colors)
         node-labels {"main" "主项目" "sub" "子项目" "machine" "单机"}]
     [:div {:style {:display "grid" :gap 20}}
-     [shared/panel "阶段进度卷积" (case (:source rollup) "project_override" "权重来自项目级覆盖 (模板快照不变)" "template" "权重来自已实例化项目模板的阶段定义" "未实例化模板, 按已使用阶段等权卷积")
+     [shared/panel "阶段进度汇总" (case (:source rollup) "project_override" "权重来自项目级覆盖 (模板快照不变)" "template" "权重来自已实例化项目模板的阶段定义" "未实例化模板, 按已使用阶段等权汇总")
       [antd/space {:wrap true}
        [antd/tag {:color "blue"} (str "总体进度 " (:overall_percent rollup) "%")]
        [antd/tag (str "叶子任务 " (:leaf_count rollup))]
@@ -583,7 +583,7 @@
                                         {:title "已完成" :dataIndex "done_count" :width 90}
                                         {:title "阶段进度" :dataIndex "percent" :width 240
                                          :render (fn [v] (r/as-element [percent-bar v (:primary colors)]))}])}])]
-     [shared/panel "主/子/单机结构进度" "按任务所属结构节点 (含后代节点) 卷积, 子项目/单机分别可见" nil
+     [shared/panel "主/子/单机结构进度" "按任务所属结构节点 (含后代节点) 逐级汇总, 子项目/单机分别可见" nil
       (if (empty? (:nodes rollup))
         [:span {:style {:color (:muted colors)}} "暂无结构节点."]
         [antd/table {:rowKey "node_id" :size "small" :pagination false :dataSource (clj->js (:nodes rollup))

@@ -108,55 +108,136 @@
     [micro-cell "低风险" (:risks_low p) "#64748b"]]])
 
 
+(defn- program-tree-name-cell
+  [row expanded? toggle!]
+  (let [depth (or (:tree_depth row) 0)
+        is-prog? (boolean (:is_program row))
+        has-kids? (boolean (:has_children row))
+        is-last? (boolean (:is_last row))
+        line-color "#cbd5e1"]
+    [:div {:style {:display "flex" :alignItems "center" :minHeight 40 :whiteSpace "nowrap"}}
+     (when (pos? depth)
+       [:<>
+        [:span {:style (merge {:position "absolute" :left 41 :top 0
+                               :borderLeft (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}
+                              (if is-last? {:height "50%"} {:bottom -1}))}]
+        [:span {:style {:position "absolute" :left 41 :top "50%" :width 16
+                        :borderTop (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}}]])
+     (when (and is-prog? has-kids? expanded?)
+       [:span {:style {:position "absolute" :left 41 :top "50%" :bottom -1
+                       :borderLeft (str "1px solid " line-color) :pointerEvents "none" :zIndex 0}}])
+     [:span {:style {:width 20 :fontSize 11 :color "#8c8c8c" :textAlign "center"
+                     :fontVariantNumeric "tabular-nums" :flexShrink 0 :marginRight 4
+                     :position "relative" :zIndex 1}}
+      depth]
+     (when (pos? depth)
+       [:span {:style {:display "inline-block" :width 20 :flexShrink 0}}])
+     [:span {:style {:display "inline-flex" :alignItems "center" :justifyContent "center"
+                     :width 20 :flexShrink 0 :position "relative" :zIndex 1}}
+      (if (and is-prog? has-kids?)
+        [:button {:type "button"
+                  :aria-label (if expanded? "折叠" "展开")
+                  :on-click (fn [e] (.stopPropagation e) (toggle! (:project_id row)))
+                  :style {:width 14 :height 14 :lineHeight "11px" :fontSize 11 :padding 0
+                          :border "1px solid #91caff" :borderRadius 2 :background "#e6f4ff"
+                          :color "#1677ff" :cursor "pointer" :textAlign "center" :fontWeight 600}}
+         (if expanded? "−" "+")]
+        [:span {:style {:width 8 :height 8 :borderRadius "50%" :background "#1677ff" :display "inline-block"}}])]
+     [antd/tag {:color (if is-prog? "purple" "blue")
+                :style {:marginLeft 6 :marginRight 6 :fontSize 10.5 :lineHeight "16px" :padding "0 5px" :flexShrink 0}}
+      (if is-prog? "项目群" "订单")]
+     [antd/button {:type "link" :size "small"
+                   :style {:padding 0 :fontWeight (if is-prog? 650 500)
+                           :color (if is-prog? "#1f2328" "#0958d9")
+                           :overflow "hidden" :textOverflow "ellipsis"}
+                   :on-click #(if is-prog?
+                                (todo/open-project! (:project_id row))
+                                (todo/open-project! (:project_id row) "planning"))}
+      (:name row)]
+     (when (and is-prog? (pos? (or (:child_count row) 0)))
+       [:span {:style {:marginLeft 6 :fontSize 11 :color "#94a3b8" :flexShrink 0}}
+        (str "(" (:child_count row) " 个订单)")])]))
+
+
+(defn- flatten-program-tree
+  [programs expanded-set]
+  (vec
+    (mapcat (fn [p]
+              (let [kids (vec (or (:children p) []))
+                    pid (:project_id p)
+                    open? (contains? expanded-set pid)
+                    prog-row (-> p (dissoc :children)
+                                 (assoc :tree_key (str "prog::" pid)
+                                        :tree_depth 0
+                                        :is_program true
+                                        :has_children (boolean (seq kids))
+                                        :is_last true))
+                    cnt (count kids)
+                    kid-rows (when open?
+                               (map-indexed (fn [idx k]
+                                              (-> k (dissoc :children)
+                                                  (assoc :tree_key (str "ord::" pid "::" (:project_id k))
+                                                         :tree_depth 1
+                                                         :is_program false
+                                                         :has_children false
+                                                         :is_last (= idx (dec cnt)))))
+                                            kids))]
+                (cons prog-row kid-rows)))
+            programs)))
+
+
 (defn- program-rollup-section
-  "大项目群（Program）-> 订单项目向上卷积视图."
+  "大项目群（Program）-> 订单项目统一树状汇总视图 (与 WBS 树连线语言一致)."
   [programs]
-  (when (seq programs)
-    [shared/panel "大项目群层级卷积（Program → 订单项目）" "自动汇总旗下订单项目进度、齐套率、高危风险与阻断问题，点击展开穿透各订单" nil
-     [antd/table {:rowKey "project_id" :size "small" :pagination false
-                  :dataSource (clj->js programs)
-                  :columns (clj->js
-                             [{:title "大项目群" :dataIndex "name" :width 290
-                               :render (fn [v row]
-                                         (r/as-element [:div
-                                                        [antd/tag {:color "purple" :style {:marginRight 6}} "项目群"]
-                                                        [antd/button {:type "link" :style {:padding 0 :fontWeight 650}
-                                                                      :on-click #(todo/open-project! (aget row "project_id"))} v]
-                                                        [:div {:style {:fontSize 11 :color "#94a3b8"}} (aget row "project_no")]]))}
-                              {:title "订单数" :dataIndex "child_count" :width 80}
-                              {:title "卷积进度" :dataIndex "overall_percent" :width 190
-                               :render (fn [v] (r/as-element [antd/progress {:percent (or v 0) :size "small" :style {:width 140}}]))}
-                              {:title "平均齐套" :dataIndex "kit_percent" :width 100 :render #(str (or % 0) "%")}
-                              {:title "缺件合计" :dataIndex "shortage_count" :width 85}
-                              {:title "阻断/问题" :key "issues" :width 140
-                               :render (fn [_ row]
-                                         (r/as-element [antd/space {:size 4}
-                                                        [antd/tag {:color (if (pos? (aget row "blocker_issues")) "red" "default")} (str "阻断 " (aget row "blocker_issues"))]
-                                                        [antd/tag (str "开放 " (aget row "open_issues"))]]))}
-                              {:title "高/中/低风险" :key "risks" :width 140
-                               :render (fn [_ row]
-                                         (r/as-element [antd/space {:size 4}
-                                                        [antd/tag {:color (if (pos? (aget row "risks_high")) "red" "default")} (str "高" (aget row "risks_high"))]
-                                                        [antd/tag {:color "orange"} (str "中" (aget row "risks_medium"))]
-                                                        [antd/tag (str "低" (aget row "risks_low"))]]))}])
-                  :expandable {:defaultExpandAllRows true :childrenColumnName "__nested_orders__"
-                               :expandedRowRender (fn [row]
-                                                    (let [kids (js->clj (aget row "children") :keywordize-keys true)]
-                                                      (r/as-element
-                                                        [antd/table {:rowKey "project_id" :size "small" :pagination false
-                                                                     :dataSource (clj->js kids)
-                                                                     :columns (clj->js
-                                                                                [{:title "子订单项目" :dataIndex "name" :width 260
-                                                                                  :render (fn [v r]
-                                                                                            (r/as-element [antd/button {:type "link" :size "small" :style {:padding 0}
-                                                                                                                        :on-click #(todo/open-project! (aget r "project_id") "planning")} v]))}
-                                                                                 {:title "编号" :dataIndex "project_no" :width 140}
-                                                                                 {:title "状态" :dataIndex "status" :width 95 :render #(r/as-element [shared/status-tag %])}
-                                                                                 {:title "进度" :dataIndex "overall_percent" :width 180
-                                                                                  :render (fn [v] (r/as-element [antd/progress {:percent (or v 0) :size "small" :style {:width 140}}]))}
-                                                                                 {:title "齐套" :dataIndex "kit_percent" :width 80 :render #(str (or % 0) "%")}
-                                                                                 {:title "经理" :dataIndex "manager_name" :width 95}])}])))
-                               :rowExpandable (fn [row] (pos? (count (aget row "children"))))}}]]))
+  (let [[expanded set-expanded!] (hooks/use-state nil)
+        all-ids (set (map :project_id programs))
+        active-expanded (if (nil? expanded) all-ids expanded)
+        toggle! (fn [pid]
+                  (set-expanded! (let [cur (if (nil? expanded) all-ids expanded)]
+                                   (if (contains? cur pid) (disj cur pid) (conj cur pid)))))
+        rows (when (seq programs) (flatten-program-tree programs active-expanded))]
+    (when (seq programs)
+      [shared/panel "大项目群层级汇总（Program → 订单项目）" "统一树状展示项目群与订单进度、齐套率及风险，点击订单直达计划" nil
+       [antd/table {:rowKey "tree_key" :size "small" :pagination false :scroll {:x 1280}
+                    :dataSource (clj->js rows)
+                    :columns (clj->js
+                               [{:title "项目群 / 订单项目" :key "name" :width 330
+                                 :onCell (fn [_ _] #js {:style #js {:padding "0 8px" :position "relative"}})
+                                 :render (fn [_ js-row]
+                                           (let [row (js->clj js-row :keywordize-keys true)]
+                                             (r/as-element [program-tree-name-cell row (contains? active-expanded (:project_id row)) toggle!])))}
+                                {:title "编号" :dataIndex "project_no" :width 155
+                                 :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12 :color "#475569"}} v]))}
+                                {:title "状态" :dataIndex "status" :width 95
+                                 :render (fn [v js-row]
+                                           (if (aget js-row "is_program")
+                                             (r/as-element [antd/tag {:color "purple" :style {:marginRight 0}} "汇总中"])
+                                             (r/as-element [shared/status-tag v])))}
+                                {:title "汇总进度" :dataIndex "overall_percent" :width 175
+                                 :render (fn [v] (r/as-element [antd/progress {:percent (or v 0) :size "small" :style {:width 135}}]))}
+                                {:title "齐套率" :dataIndex "kit_percent" :width 90 :render #(str (or % 0) "%")}
+                                {:title "缺件" :dataIndex "shortage_count" :width 75
+                                 :render (fn [v] (r/as-element [:span {:style {:color (if (pos? (or v 0)) "#cf1322" "#475569") :fontWeight (if (pos? (or v 0)) 600 400)}} (or v 0)]))}
+                                {:title "阻断 / 问题" :key "issues" :width 140
+                                 :render (fn [_ js-row]
+                                           (if (aget js-row "is_program")
+                                             (r/as-element [antd/space {:size 4}
+                                                            [antd/tag {:color (if (pos? (aget js-row "blocker_issues")) "red" "default") :style {:marginRight 0}} (str "阻断 " (aget js-row "blocker_issues"))]
+                                                            [antd/tag {:style {:marginRight 0}} (str "开放 " (aget js-row "open_issues"))]])
+                                             (r/as-element [:span {:style {:fontSize 12 :color "#64748b"}}
+                                                            (if (pos? (or (aget js-row "blocker_issues") 0))
+                                                              (str "阻断 " (aget js-row "blocker_issues"))
+                                                              "正常")])))}
+                                {:title "风险 (高/中/低)" :key "risks" :width 135
+                                 :render (fn [_ js-row]
+                                           (if (aget js-row "is_program")
+                                             (r/as-element [antd/space {:size 3}
+                                                            [antd/tag {:color (if (pos? (aget js-row "risks_high")) "red" "default") :style {:marginRight 0 :fontSize 11 :padding "0 5px"}} (str "高" (aget js-row "risks_high"))]
+                                                            [antd/tag {:color "orange" :style {:marginRight 0 :fontSize 11 :padding "0 5px"}} (str "中" (aget js-row "risks_medium"))]
+                                                            [antd/tag {:style {:marginRight 0 :fontSize 11 :padding "0 5px"}} (str "低" (aget js-row "risks_low"))]])
+                                             (r/as-element [:span {:style {:fontSize 12 :color "#94a3b8"}} "—"])))}
+                                {:title "项目经理" :dataIndex "manager_name" :width 100
+                                 :render (fn [v] (or (not-empty v) "—"))}])}]])))
 
 
 (defn- portfolio-overview-tab

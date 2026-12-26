@@ -55,7 +55,7 @@
        [antd/select {:options [{:value "order" :label "订单项目（默认）"}
                                {:value "program" :label "大项目群（Program 汇总层）"}]}]]
       [antd/form-item {:name "parent_project_id" :label "所属大项目群（可选）"}
-       [antd/select {:allowClear true :placeholder "挂接到大项目群以向上卷积"
+       [antd/select {:allowClear true :placeholder "挂接到大项目群以向上汇总"
                      :options program-options}]]]
      [text-field "customer" "客户名称" false "客户或业主单位"]]))
 

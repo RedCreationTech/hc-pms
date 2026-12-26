@@ -19,6 +19,7 @@
 (defn- task-type-label
   [row]
   (cond
+    (and (= 1 (or (:subplan_flag row) 0)) (zero? (or (:tree_depth row) 0))) "独立子计划"
     (:is_root row) "项目计划"
     (= "summary" (:task_type row)) (get level-labels (:tree_depth row) (str (:tree_depth row) "级计划"))
     (= "milestone" (:task_type row)) "里程碑"
@@ -392,8 +393,10 @@
      (when (:critical row)
        [antd/tag {:color "red" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "关键"])
      (when (= 1 (or (:subplan_flag row) 0))
-       [antd/tag {:color "purple" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 10.5 :flexShrink 0}}
-        (str "独立子计划" (when (seq (:subplan_owner_name row)) (str "·" (:subplan_owner_name row))))])
+       [antd/tag {:color "purple"
+                  :title (str "独立子计划" (when (seq (:subplan_owner_name row)) (str " · 责任PM: " (:subplan_owner_name row))))
+                  :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 10.5 :padding "0 5px" :flexShrink 0}}
+        "子计划"])
      (when (or (:node_paused row) (= "paused" (:status row)))
        [antd/tag {:color "orange" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "暂停"])
      (when (= "cancelled" (:status row))
@@ -445,34 +448,121 @@
         (attach-layout (assoc sp :tree_key (:task_id sp)) sorted-map 0 [] true)))))
 
 
-(defn- subplan-strip
-  "独立子计划快捷卡片条: 点击任意子计划卡片一键下钻聚焦."
-  [subplans focused-id set-focused-id!]
-  (when (seq subplans)
-    [:div {:style {:display "flex" :gap 8 :flexWrap "wrap" :marginBottom 12}}
-     (for [sp subplans
-           :let [active? (= focused-id (:task_id sp))
-                 pct (or (:rollup_percent sp) 0)
-                 conflict? (pos? (or (:conflict_count sp) 0))]]
-       ^{:key (:task_id sp)}
-       [:div {:role "button"
-              :on-click #(set-focused-id! (if active? nil (:task_id sp)))
-              :style {:padding "8px 12px" :borderRadius 8 :cursor "pointer" :minWidth 210
-                      :border (str (if active? "2px solid #1677ff" (if conflict? "1px solid #ffa39e" "1px solid #e2e8f0")))
-                      :background (cond active? "#e6f4ff" conflict? "#fff2f0" :else "#ffffff")
-                      :display "grid" :gap 4}}
-        [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :gap 8}}
-         [:span {:style {:fontWeight 650 :fontSize 12.5 :color (if active? "#0958d9" "#1e293b")}}
-          (:name sp)]
-         [antd/tag {:color (cond conflict? "red" (>= pct 100) "green" :else "blue")
-                    :style {:marginRight 0 :fontSize 10.5}}
-          (str pct "%")]]
-        [:div {:style {:fontSize 11 :color "#64748b" :display "flex" :gap 8 :alignItems "center"}}
-         [:span (str "责任PM: " (or (not-empty (:subplan_owner_name sp)) "未委派"))]
-         (when (seq (:window_end_date sp))
-           [:span {:style {:color (if conflict? "#cf1322" "#64748b")}} (str "红线 " (:window_end_date sp))])
-         (when conflict?
-           [antd/tag {:color "red" :style {:marginRight 0 :fontSize 10}} (str "超窗 " (:conflict_count sp))])]])]))
+(defn- collect-tree-nodes
+  [node]
+  (when node
+    (cons (dissoc node :children)
+          (mapcat collect-tree-nodes (:children node)))))
+
+
+(defn- compute-scoped-summary
+  [focused-sp raw-tree]
+  (let [nodes (filterv #(not (:virtual? %)) (collect-tree-nodes raw-tree))
+        summaries (filterv #(= "summary" (:task_type %)) nodes)
+        tasks-only (filterv #(= "task" (:task_type %)) nodes)
+        gates (filterv gate-node? nodes)
+        milestones (filterv #(= "milestone" (:task_type %)) nodes)
+        unpublished (filterv #(= "todo" (:status %)) summaries)]
+    {:plan_count (count summaries)
+     :task_count (count tasks-only)
+     :gate_count (count gates)
+     :milestone_count (count milestones)
+     :unpublished_count (count unpublished)
+     :overall_percent (or (:rollup_percent focused-sp) 0)}))
+
+
+(defn- plan-hierarchy-rail
+  "左侧可折叠『主计划 / 独立子计划层级树』导航栏 (风格对齐 PBS 结构树与 WBS 连线)."
+  [{:keys [project main-pct total-count subplans focused-id on-select collapsed? on-toggle-collapse]}]
+  (let [sorted-sp (vec (sort-by code-sort-key subplans))
+        cnt (count sorted-sp)]
+    (if collapsed?
+      [:div {:style {:width 34 :flexShrink 0 :border "1px solid #e2e8f0" :borderRadius 8
+                     :background "#f8fafc" :display "flex" :flexDirection "column"
+                     :alignItems "center" :padding "10px 0" :gap 8}}
+       [antd/button {:size "small" :type "text" :title "展开计划层级树" :style {:padding "0 4px"}
+                     :on-click on-toggle-collapse} "⇉"]
+       [:span {:style {:writingMode "vertical-rl" :fontSize 11.5 :color "#64748b" :letterSpacing 2 :userSelect "none"}}
+        "计划层级"]]
+      [:div {:style {:width 252 :flexShrink 0 :border "1px solid #e2e8f0" :borderRadius 8
+                     :background "#fff" :padding "10px 10px 12px" :display "grid" :gap 8 :alignContent "start"}}
+       [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center"
+                      :paddingBottom 6 :borderBottom "1px solid #f1f5f9"}}
+        [:span {:style {:fontWeight 650 :fontSize 13 :color "#1e293b"}} "计划层级树"]
+        [antd/space {:size 2}
+         [antd/tag {:style {:marginRight 0 :fontSize 10.5 :lineHeight "16px"}} (str (inc cnt))]
+         [antd/button {:size "small" :type "text" :title "折叠计划层级树" :style {:padding "0 4px"}
+                       :on-click on-toggle-collapse} "⇇"]]]
+       ;; 0 级根节点: 整项目主计划
+       [:div {:style {:position "relative"}}
+        [:div {:role "button"
+               :on-click #(on-select nil)
+               :style {:padding "7px 9px" :borderRadius 6 :cursor "pointer"
+                       :background (if (nil? focused-id) "#e6f4ff" "#f8fafc")
+                       :border (if (nil? focused-id) "1px solid #91caff" "1px solid #e2e8f0")
+                       :borderLeft (if (nil? focused-id) "3px solid #1677ff" "1px solid #e2e8f0")
+                       :display "grid" :gap 2}}
+         [:div {:style {:display "flex" :alignItems "center" :justifyContent "space-between" :gap 6}}
+          [:span {:style {:fontSize 12.5 :fontWeight 650 :color (if (nil? focused-id) "#0958d9" "#1e293b")
+                          :display "inline-flex" :alignItems "center" :gap 6 :minWidth 0}}
+           [:span {:style {:width 7 :height 7 :borderRadius "50%" :background "#1677ff" :flexShrink 0}}]
+           [:span {:style {:overflow "hidden" :textOverflow "ellipsis" :whiteSpace "nowrap"}} "整项目主计划"]]
+          [antd/tag {:color "blue" :style {:marginRight 0 :fontSize 10.5 :lineHeight "16px" :padding "0 5px"}}
+           (str (or main-pct 0) "%")]]
+         [:div {:style {:fontSize 11 :color "#64748b" :paddingLeft 13 :overflow "hidden" :textOverflow "ellipsis" :whiteSpace "nowrap"}}
+          (str (:project_no project) " · 共 " total-count " 项")]]
+        ;; 1 级子节点: 独立子计划树枝 (连续竖线 + L型折线)
+        [:div {:style {:marginTop 4 :position "relative"}}
+         (doall
+           (for [[idx sp] (map-indexed vector sorted-sp)
+                 :let [active? (= focused-id (:task_id sp))
+                       last? (= idx (dec cnt))
+                       pct (or (:rollup_percent sp) 0)
+                       conflict? (pos? (or (:conflict_count sp) 0))
+                       dot-c (cond conflict? "#ef4444"
+                                   (>= pct 100) "#22c55e"
+                                   (pos? pct) "#1677ff"
+                                   :else "#94a3b8")]]
+             ^{:key (:task_id sp)}
+             [:div {:style {:position "relative" :paddingLeft 20 :paddingTop 4}}
+              ;; 纵向主干线
+              [:span {:style (merge {:position "absolute" :left 9 :top 0
+                                     :borderLeft "1px solid #cbd5e1" :pointerEvents "none"}
+                                    (if last? {:height 22} {:bottom 0}))}]
+              ;; 横向折线
+              [:span {:style {:position "absolute" :left 9 :top 22 :width 11
+                              :borderTop "1px solid #cbd5e1" :pointerEvents "none"}}]
+              [:div {:role "button"
+                     :on-click #(on-select (if active? nil (:task_id sp)))
+                     :style {:padding "6px 8px" :borderRadius 6 :cursor "pointer"
+                             :background (cond active? "#e6f4ff" conflict? "#fff2f0" :else "#ffffff")
+                             :border (cond active? "1px solid #91caff"
+                                           conflict? "1px solid #ffa39e"
+                                           :else "1px solid #e2e8f0")
+                             :borderLeft (cond active? "3px solid #1677ff"
+                                               conflict? "3px solid #ef4444"
+                                               :else "1px solid #e2e8f0")
+                             :display "grid" :gap 3 :transition "all 0.12s"}}
+               [:div {:style {:display "flex" :alignItems "flex-start" :justifyContent "space-between" :gap 5}}
+                [:span {:style {:fontSize 12 :fontWeight (if active? 650 500) :lineHeight 1.35
+                                :color (if active? "#0958d9" "#1e293b")
+                                :display "inline-flex" :alignItems "flex-start" :gap 5 :minWidth 0}}
+                 [:span {:style {:width 7 :height 7 :borderRadius "50%" :background dot-c
+                                 :flexShrink 0 :marginTop 5}}]
+                 [:span (:name sp)]]
+                [antd/tag {:color (cond conflict? "red" (>= pct 100) "green" (pos? pct) "blue" :else "default")
+                           :style {:marginRight 0 :fontSize 10 :lineHeight "15px" :padding "0 4px" :flexShrink 0}}
+                 (str pct "%")]]
+               [:div {:style {:fontSize 10.5 :color "#64748b" :paddingLeft 12 :display "flex"
+                              :alignItems "center" :gap 6 :flexWrap "wrap"}}
+                [:span (or (not-empty (first (str/split (str (or (:subplan_owner_name sp) "未委派")) #"[(（]")))
+                           "未委派")]
+                (when (seq (:window_end_date sp))
+                  [:span {:style {:color (if conflict? "#cf1322" "#94a3b8") :fontFamily "monospace"}}
+                   (subs (:window_end_date sp) 0 (min 10 (count (:window_end_date sp))))])
+                (when conflict?
+                  [antd/tag {:color "red" :style {:marginRight 0 :fontSize 9.5 :lineHeight "14px" :padding "0 4px"}}
+                   (str "超窗 " (:conflict_count sp))])]]]))]]])))
 
 
 (defn- owner-cell
@@ -488,16 +578,16 @@
 
 
 (defn- kpi-strip
-  [summary]
+  [summary & [progress-label]]
   (let [item (fn [label val color]
-               [:span {:style {:display "inline-flex" :alignItems "center" :gap 3 :fontSize 13 :color "#475569"}}
+               [:span {:style {:display "inline-flex" :alignItems "center" :gap 3 :fontSize 12.5 :color "#475569"}}
                 label
                 [:strong {:style {:color (or color "#1f2328") :fontVariantNumeric "tabular-nums"}}
                  (str "[" (or val 0) "]")]
                 "条"])]
-    [:div {:style {:display "flex" :gap 16 :alignItems "center" :flexWrap "wrap"
-                   :padding "8px 12px" :background "#f8fafc" :border "1px solid #e2e8f0"
-                   :borderRadius 6 :marginBottom 12}}
+    [:div {:style {:display "flex" :gap 14 :alignItems "center" :flexWrap "wrap"
+                   :padding "7px 12px" :background "#f8fafc" :border "1px solid #e2e8f0"
+                   :borderRadius 6 :marginBottom 10}}
      (item "计划" (:plan_count summary) "#1677ff")
      (item "任务" (:task_count summary) "#fa8c16")
      (item "关口" (:gate_count summary) "#722ed1")
@@ -505,12 +595,12 @@
      (item "未发布计划" (:unpublished_count summary) (if (pos? (or (:unpublished_count summary) 0)) "#cf1322" "#389e0d"))
      (when (some? (:overall_percent summary))
        [:span {:style {:marginLeft "auto" :fontSize 12 :color "#64748b"}}
-        "整体进度：" [:strong {:style {:color "#1677ff"}} (str (:overall_percent summary) "%")]])]))
+        (or progress-label "整体进度：") [:strong {:style {:color "#1677ff"}} (str (:overall_percent summary) "%")]])]))
 
 
 (defn wbs-tree-section
   "企业级多级树状项目计划工作台 (支持独立子计划分权、一键下钻聚焦、数据源标识与过渡导入)."
-  [{:keys [base model options editable? plan-open? has-subplan-manage? can-feedback? project open! open-ai! open-clone! open-transition!]}]
+  [{:keys [base model options editable? plan-open? has-subplan-manage? allowed-import-tabs can-feedback? project open! open-ai! open-clone! open-transition!]}]
   (let [[view-mode set-view-mode!] (hooks/use-state "default")
         [query set-query!] (hooks/use-state "")
         [depth-limit set-depth-limit!] (hooks/use-state 99)
@@ -521,6 +611,7 @@
         [selected-ids set-selected-ids!] (hooks/use-state [])
         [batch-busy? set-batch-busy!] (hooks/use-state false)
         [focused-subplan-id set-focused-subplan-id!] (hooks/use-state nil)
+        [rail-collapsed? set-rail-collapsed!] (hooks/use-state false)
         subplans (vec (or (:subplans model) []))
         focused-sp (when focused-subplan-id
                      (first (filter #(= focused-subplan-id (:task_id %)) subplans)))
@@ -562,15 +653,32 @@
         toggle! (fn [k]
                   (set-expanded! (let [cur (if (nil? expanded) all-keys expanded)]
                                    (if (contains? cur k) (disj cur k) (conj cur k)))))
-        summary (or (:plan_summary model)
-                    {:plan_count (count (filter #(= "summary" (:task_type %)) tasks))
-                     :task_count (count (filter #(= "task" (:task_type %)) tasks))
-                     :milestone_count (count (filter #(= "milestone" (:task_type %)) tasks))
-                     :gate_count 0
-                     :unpublished_count (count tasks)
-                     :overall_percent (get-in model [:progress_rollup :overall_percent] 0)})
+        base-summary (or (:plan_summary model)
+                         {:plan_count (count (filter #(= "summary" (:task_type %)) tasks))
+                          :task_count (count (filter #(= "task" (:task_type %)) tasks))
+                          :milestone_count (count (filter #(= "milestone" (:task_type %)) tasks))
+                          :gate_count 0
+                          :unpublished_count (count tasks)
+                          :overall_percent (get-in model [:progress_rollup :overall_percent] 0)})
+        summary (if focused-sp
+                  (compute-scoped-summary focused-sp raw-tree)
+                  base-summary)
+        can-import? (boolean (and open-transition! (seq allowed-import-tabs)))
+        can-import-kitting? (boolean (and can-import? (some #{"kitting"} allowed-import-tabs)))
+        more-menu-items (cond-> []
+                          (and editable? (seq (:stages model)))
+                          (conj {:key "derive" :label "模板派生计划"
+                                 :onClick #(open! (forms/derive-dialog base))})
+                          (and editable? open-clone!)
+                          (conj {:key "clone" :label "复用标杆计划"
+                                 :onClick open-clone!})
+                          editable?
+                          (conj {:key "new-l1" :label "新建一级计划"
+                                 :onClick #(open! (forms/task-dialog base model options nil
+                                                                     {:task_type "summary" :duration_days 0
+                                                                      :wbs_code (forms/next-child-code "" tasks)}))}))
         columns
-        [{:title "名称" :key "name" :width 320
+        [{:title "名称" :key "name" :width 340
           :onCell (fn [_ _] #js {:style #js {:padding "0 8px" :position "relative"}})
           :render (fn [_ js-row]
                     (let [row (js->clj js-row :keywordize-keys true)]
@@ -702,7 +810,7 @@
                               [w/edit-button "编辑" #(open! (forms/task-dialog base model options row))])
                             (when row-edit?
                               [w/edit-button "删除" #(open! (remove-dialog (str base "/tasks/" (:task_id row)) "删除WBS任务"))])
-                            (when (and (= "erp_kitting" mode) (not= "summary" (:task_type row)) open-transition!)
+                            (when (and (= "erp_kitting" mode) (not= "summary" (:task_type row)) can-import-kitting?)
                               [antd/button {:type "link" :size "small" :style {:padding "0 4px" :color "#0891b2" :fontWeight 600}
                                             :on-click #(open-transition! "kitting")} "ERP导入"])
                             (when row-fb?
@@ -714,66 +822,64 @@
                               [w/edit-button "业务单据→" #(rf/dispatch [:navigate :pms-project {:id (:project_id project) :tab "delivery"}])])])])))}]
         visible-columns (filterv #(not (contains? hidden-cols (:key % (name (or (:dataIndex %) ""))))) columns)
         scroll-x (reduce (fn [acc c] (+ acc (or (:width c) 120))) 0 visible-columns)]
-        [shared/panel (if focused-sp (str "独立子计划工作区：" (:name focused-sp)) "项目计划与 WBS 树")
+        [shared/panel (if focused-sp (str "独立子计划：" (:name focused-sp)) "项目计划与 WBS 树")
      (if focused-sp
-       "已下钻至独立子计划容器，仅展示所辖专业任务块；上级汇总进度实时自动卷积"
-       "支持项目计划 → 独立子计划（分权委派/一键下钻）→ 专业任务/里程碑多级分解，汇总节点自动卷积进度与状态")
-     (when can-write-any?
-       [antd/space {:size 8 :wrap true}
-        (when open-transition!
+       "当前子计划工作区，进度自动向上汇总"
+       "多级 WBS 分解与逐级自动汇总")
+     (when (or can-write-any? can-import?)
+       [antd/space {:size 8 :wrap false :style {:flexShrink 0}}
+        (when can-import?
           [antd/button {:style {:borderColor "#0891b2" :color "#0891b2" :background "#ecfeff" :fontWeight 600}
-                        :on-click #(open-transition! "kitting")}
-           "外部过渡导入 (ERP/汇联易)"])
+                        :on-click #(open-transition! (first allowed-import-tabs))}
+           "外部过渡导入"])
         (when (and editable? open-ai!)
           [antd/button {:style {:borderColor "#1677ff" :color "#1677ff" :background "#f0f7ff" :fontWeight 600}
                         :on-click open-ai!}
-           "✦ AI 智能制定计划"])
-        (when (and editable? (seq (:stages model)))
-          [antd/button {:on-click #(open! (forms/derive-dialog base))}
-           "模板派生计划"])
-        (when (and editable? open-clone!)
-          [antd/button {:on-click open-clone!}
-           "复用标杆计划"])
-        (when editable?
-          [antd/button {:on-click #(open! (forms/task-dialog base model options nil
-                                                             {:task_type "summary" :duration_days 0
-                                                              :wbs_code (forms/next-child-code "" tasks)}))}
-           "新建一级计划"])
+           "✦ AI 制定计划"])
+        (when (seq more-menu-items)
+          [antd/dropdown {:menu {:items (clj->js more-menu-items)} :trigger ["click"]}
+           [antd/button "更多编制 ▾"]])
         (when editable?
           [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil))}
-           "新建WBS任务"])
+           "+ 新建WBS任务"])
         (when (and (not editable?) focused-sp (:can_manage focused-sp))
           [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil
                                                                              {:parent_id (:task_id focused-sp)
                                                                               :wbs_code (forms/next-child-code (:wbs_code focused-sp) tasks)
                                                                               :task_type "task" :duration_days 1}))}
            "+ 拆解本子计划任务"])])
-     [:div
-      (when focused-sp
-        [:div {:style {:display "flex" :alignItems "center" :gap 12 :flexWrap "wrap"
-                       :padding "10px 14px" :marginBottom 12 :borderRadius 8
-                       :background "#eff6ff" :border "1px solid #bfdbfe"}}
-         [antd/button {:size "small" :on-click #(do (set-focused-subplan-id! nil) (set-expanded! nil))}
-          "← 返回主计划"]
-         [:span {:style {:fontSize 13 :color "#1e3a8a" :fontWeight 650}}
-          (str "整项目主计划 / " (:name focused-sp))]
-         [antd/tag {:color "purple" :style {:marginRight 0}}
-          (str "责任PM: " (or (not-empty (:subplan_owner_name focused-sp)) "未委派"))]
-         (when (seq (:window_end_date focused-sp))
-           [antd/tag {:color (if (pos? (or (:conflict_count focused-sp) 0)) "red" "blue") :style {:marginRight 0}}
-            (str "主计划红线: " (:window_end_date focused-sp))])
-         [antd/tag {:color (if (>= (or (:rollup_percent focused-sp) 0) 100) "green" "blue") :style {:marginRight 0}}
-          (str "卷积进度: " (or (:rollup_percent focused-sp) 0) "%")]
-         (when (pos? (or (:conflict_count focused-sp) 0))
-           [antd/tag {:color "red" :style {:marginRight 0}} (str "超窗冲突 " (:conflict_count focused-sp) " 项")])
-         (when-not main-editor?
-           [antd/tag {:color "gold" :style {:marginRight 0}} "子计划分权模式：仅可维护所辖子计划"])])
-      (when (and (not focused-sp) (seq subplans))
-        [:div
-         [:div {:style {:fontSize 12 :fontWeight 650 :color "#475569" :marginBottom 6}}
-          "独立子计划快速下钻（点击进入对应专业/单机分权子计划）："]
-         [subplan-strip subplans focused-subplan-id #(do (set-focused-subplan-id! %) (set-expanded! nil))]])
-      [kpi-strip summary]
+     [:div {:style {:display "flex" :gap 12 :alignItems "flex-start" :minWidth 0}}
+      (when (seq subplans)
+        [plan-hierarchy-rail
+         {:project project
+          :main-pct (:overall_percent base-summary)
+          :total-count (count (filter #(not (:virtual? %)) tasks))
+          :subplans subplans
+          :focused-id focused-subplan-id
+          :collapsed? rail-collapsed?
+          :on-toggle-collapse #(set-rail-collapsed! not)
+          :on-select #(do (set-focused-subplan-id! %) (set-expanded! nil))}])
+      [:div {:style {:flex 1 :minWidth 0}}
+       (when focused-sp
+         [:div {:style {:display "flex" :alignItems "center" :gap 10 :flexWrap "wrap"
+                        :padding "8px 12px" :marginBottom 10 :borderRadius 6
+                        :background "#eff6ff" :border "1px solid #bfdbfe"}}
+          [antd/button {:size "small" :on-click #(do (set-focused-subplan-id! nil) (set-expanded! nil))}
+           "← 返回主计划"]
+          [:span {:style {:fontSize 13 :color "#1e3a8a" :fontWeight 650}}
+           (str "整项目主计划 / " (:name focused-sp))]
+          [antd/tag {:color "purple" :style {:marginRight 0}}
+           (str "责任PM: " (or (not-empty (:subplan_owner_name focused-sp)) "未委派"))]
+          (when (seq (:window_end_date focused-sp))
+            [antd/tag {:color (if (pos? (or (:conflict_count focused-sp) 0)) "red" "blue") :style {:marginRight 0}}
+             (str "主计划红线: " (:window_end_date focused-sp))])
+          [antd/tag {:color (if (>= (or (:rollup_percent focused-sp) 0) 100) "green" "blue") :style {:marginRight 0}}
+           (str "汇总进度: " (or (:rollup_percent focused-sp) 0) "%")]
+          (when (pos? (or (:conflict_count focused-sp) 0))
+            [antd/tag {:color "red" :style {:marginRight 0}} (str "超窗冲突 " (:conflict_count focused-sp) " 项")])
+          (when-not main-editor?
+            [antd/tag {:color "gold" :style {:marginRight 0}} "子计划分权模式：仅可维护所辖子计划"])])
+       [kpi-strip summary (if focused-sp "子计划进度：" "整体进度：")]
       [:div {:style {:display "flex" :gap 10 :alignItems "center" :flexWrap "wrap" :marginBottom 12}}
        [antd/input {:allowClear true :value query :placeholder "请输入搜索关键字 (编码 / 名称 / 执行人)"
                     :on-change #(set-query! (.. % -target -value))
@@ -835,4 +941,4 @@
                      :pagination false
                      :scroll {:x scroll-x}
                      :locale {:emptyText "暂无计划记录"}
-                     :columns (clj->js visible-columns)}])]]))
+                     :columns (clj->js visible-columns)}])]]]))

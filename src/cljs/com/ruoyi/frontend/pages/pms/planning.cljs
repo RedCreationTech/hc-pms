@@ -267,7 +267,7 @@
 
 
 (defn- rollup-tab
-  "进度卷积 + 挣值预测 + 主子冲突 + 绩效偏差纠正措施 + 趋势快照 + 重排记录 (增量6)."
+  "进度汇总 + 挣值预测 + 主子冲突 + 绩效偏差纠正措施 + 趋势快照 + 重排记录 (增量6)."
   [{:keys [base model editable? can-feedback? project open! options]}]
   (let [actions [antd/space {:wrap true}
                  (when (and editable? (seq (:stages model)))
@@ -309,7 +309,7 @@
                   {:key "resources" :label "资源与日历" :children (r/as-element [:div {:style {:display "grid" :gap 20}}
                                                                             [resource-section context] [allocation-section context]
                                                                             [calendar-section context] [views/allocation-coverage model] [views/critical-path-staffing model] [views/schedule-sensitivity model] [views/schedule-tightness model] [views/schedule-connectivity model] [views/dependency-type-mix model] [views/duration-granularity model] [views/wbs-hierarchy model] [views/resource-load-leveling model] [views/capacity-utilization model] [views/resource-type-mix model] [views/overloads model]])}
-                  {:key "rollup" :label "进度卷积" :children (r/as-element [rollup-tab context])}
+                  {:key "rollup" :label "进度汇总" :children (r/as-element [rollup-tab context])}
                   {:key "baselines" :label "审批与基线" :children (r/as-element [baseline-section context])}
                   {:key "feedback" :label "执行反馈" :children (r/as-element [feedback-section context])}]}]]))
 
@@ -325,18 +325,41 @@
         [clone-open? set-clone-open!] (hooks/use-state false)
         [transition-tab set-transition-tab!] (hooks/use-state nil)
         can-edit? (shared/use-permission "pms:project:edit")
+        can-delivery-edit? (shared/use-permission "pms:delivery:edit")
+        can-finance-edit? (shared/use-permission "pms:finance:edit")
         can-approve? (and (shared/use-permission "pms:plan:approve") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))
         plan-open? (and (not (contains? #{"closed" "cancelled" "paused" "closing"} (:status project)))
                         (not= "submitted" (get-in resource [:data :plan_status])))
-        has-subplan-manage? (boolean (some :can_manage (get-in resource [:data :subplans])))
+        subplans-data (get-in resource [:data :subplans])
+        tasks-data (get-in resource [:data :tasks])
+        has-subplan-manage? (boolean (some :can_manage subplans-data))
+        managed-sp-ids (set (keep #(when (:can_manage %) (:task_id %)) subplans-data))
+        has-wo-subplan? (boolean
+                          (and (seq managed-sp-ids)
+                               (let [by-id (into {} (map (juxt :task_id identity) tasks-data))
+                                     in-managed? (fn [t]
+                                                   (loop [cur t depth 0]
+                                                     (cond
+                                                       (or (nil? cur) (> depth 20)) false
+                                                       (contains? managed-sp-ids (:task_id cur)) true
+                                                       :else (recur (get by-id (:parent_id cur)) (inc depth)))))]
+                                 (some #(and (= "erp_wo_receipt" (:data_source_mode %))
+                                             (in-managed? %))
+                                       tasks-data))))
+        allowed-import-tabs (cond-> []
+                              (or can-edit? can-delivery-edit?) (conj "kitting")
+                              (or can-edit? can-delivery-edit? has-wo-subplan?) (conj "work-orders")
+                              (or can-edit? can-finance-edit?) (conj "expenses"))
         editable? (and can-edit? plan-open?)
         can-feedback? (or can-edit? has-subplan-manage?
-                          (boolean (some :can_feedback (get-in resource [:data :tasks]))))
+                          (boolean (some :can_feedback tasks-data)))
         context {:base base :model (:data resource) :project project :options options :editable? editable?
                  :plan-open? plan-open? :has-subplan-manage? has-subplan-manage?
+                 :allowed-import-tabs allowed-import-tabs
                  :can-approve? can-approve? :can-feedback? can-feedback? :open! set-dialog! :compare! set-comparing!
                  :open-ai! #(set-ai-open! true) :open-clone! #(set-clone-open! true)
-                 :open-transition! #(set-transition-tab! (or % "kitting"))}]
+                 :open-transition! (when (and plan-open? (seq allowed-import-tabs))
+                                     #(set-transition-tab! (if (some #{%} allowed-import-tabs) % (first allowed-import-tabs))))}]
     [:div
      [w/resource-view resource (fn [_] [planning-content context])]
      (when dialog [w/mutation-dialog (merge dialog {:project project :on-close #(set-dialog! nil)
@@ -348,8 +371,9 @@
      (when clone-open? [ai-studio/clone-plan-modal {:base base :project project
                                                     :on-close #(set-clone-open! false)
                                                     :on-saved (fn [] (set-clone-open! false) (changed!))}])
-     (when transition-tab
+     (when (and transition-tab (seq allowed-import-tabs))
        [transition-modal/transition-import-modal
         {:base base :project project :initial-tab transition-tab
+         :allowed-tabs allowed-import-tabs
          :on-close #(set-transition-tab! nil)
          :on-saved (fn [_] (changed!))}])]))

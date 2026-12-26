@@ -17,6 +17,12 @@ STORYBOARD = HERE / "storyboard.json"
 OUT = REPO / "outputs" / "pms-shangshui-pmo"
 AUDIO = OUT / "audio"
 
+PRONUNCIATION_RULE = (
+    "遇到所有英文缩写（如 M-E-S、Q-M-S、P-L-M、P-D-M、E-R-P、P-M-O、P-M-S、"
+    "W-B-S、P-B-S、B-O-M、O-A、C-S-V、B-I、P-M、P-L-C、S-I-T、F-A-T、S-A-T）"
+    "必须按英文字母逐个清晰拼读，严禁连读成英文单词。"
+)
+
 
 def load_mimo_credentials():
     key = os.environ.get("MIMO_API_KEY", "").strip()
@@ -49,14 +55,15 @@ def synth_one(api_key, base_url, model, voice, style, item):
         ms = probe_ms(wav)
         print(f"[Cached] {sid} -> {ms/1000:.2f}s", flush=True)
         return sid, ms
+    speak_text = item.get("tts_text") or item["text"]
     client = OpenAI(api_key=api_key, base_url=base_url)
     for attempt in range(3):
         try:
             comp = client.chat.completions.create(
                 model=model,
                 messages=[
-                    {"role": "user", "content": f"请按以下风格朗读，不要添加额外词语：{style}"},
-                    {"role": "assistant", "content": item["text"]},
+                    {"role": "user", "content": f"请按以下风格朗读，不要添加额外词语。{PRONUNCIATION_RULE} 风格：{style}"},
+                    {"role": "assistant", "content": speak_text},
                 ],
                 audio={"format": "wav", "voice": voice},
                 timeout=120,
