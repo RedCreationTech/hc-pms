@@ -1,5 +1,5 @@
 (ns com.ruoyi.frontend.pages.pms.finance
-  "项目工时,成本版本与按实际工时分摊工作台."
+  "项目四算 (概算/预算/核算/决算), 费用来源归集, 工时分摊与承诺预算控制工作台."
   (:require
     [clojure.string :as str]
     [com.ruoyi.frontend.antd :as antd]
@@ -7,20 +7,32 @@
     [com.ruoyi.frontend.pages.pms.finance-matrix :as fm]
     [com.ruoyi.frontend.pages.pms.governance-forms :as forms]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
+    [com.ruoyi.frontend.pages.pms.transition-import-modal :as transition-modal]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
     [reagent.core :as r]
     [reagent.hooks :as hooks]))
 
 
 (def kinds
-  [{:value "estimate" :label "概算"} {:value "budget" :label "预算"}
-   {:value "actual" :label "核算"} {:value "settlement" :label "决算"}])
+  [{:value "estimate" :label "概算" :sub "售前/立项测算底线" :step "01"}
+   {:value "budget" :label "预算" :sub "执行期成本红线" :step "02"}
+   {:value "actual" :label "核算" :sub "ERP/工时/汇联易动态归集" :step "03"}
+   {:value "settlement" :label "决算" :sub "结项复盘真实毛利" :step "04"}])
+
+
+(def kind-label-map {"estimate" "概算" "budget" "预算" "actual" "核算" "settlement" "决算"})
+(def kind-color-map {"estimate" "default" "budget" "blue" "actual" "cyan" "settlement" "purple"})
 
 
 (def categories
   [{:value "material" :label "材料"} {:value "labor" :label "人工"}
    {:value "manufacturing" :label "制造"} {:value "travel" :label "差旅"}
    {:value "other" :label "其他"} {:value "change_loss" :label "变更损失"}])
+
+
+(def category-labels
+  {"material" "材料" "labor" "人工" "manufacturing" "制造"
+   "travel" "差旅/现场" "other" "外协/其他" "change_loss" "变更损失"})
 
 
 (def commitment-kinds
@@ -35,6 +47,67 @@
 (def budget-action-options
   [{:value "warn" :label "提醒"} {:value "require_approval" :label "需上级审批"}
    {:value "block" :label "阻断"}])
+
+
+(defn- parse-num
+  [v]
+  (let [n (js/parseFloat (str (or v "0")))]
+    (if (js/Number.isFinite n) n 0)))
+
+
+(defn- fmt-cny
+  "千分位货币格式化 (如 ¥4,620,000.00)."
+  ([v] (fmt-cny v "CNY"))
+  ([v cur]
+   (if (or (nil? v) (= "" v))
+     "—"
+     (let [n (parse-num v)
+           sym (case cur "USD" "$" "EUR" "€" "GBP" "£" "HKD" "HK$" "¥")]
+       (str sym (.toLocaleString n "zh-CN" #js {:minimumFractionDigits 2 :maximumFractionDigits 2}))))))
+
+
+(defn- fmt-pct
+  [num denom]
+  (let [d (parse-num denom)]
+    (when (pos? d)
+      (.toFixed (* 100.0 (/ (parse-num num) d)) 1))))
+
+
+(defn- latest-version
+  "取指定口径最新版本: 优先最新已批准版本, 若无则返回最新草稿/待审版本."
+  [versions kind]
+  (let [same (filter #(= kind (:kind %)) (or versions []))
+        approved (->> same (filter #(= "approved" (:status %))) (sort-by :version_no >) first)
+        active (->> same (remove #(= "cancelled" (:status %))) (sort-by :version_no >) first)]
+    (or approved active)))
+
+
+(defn- classify-entry-source
+  "按单据引用或摘要识别费用业务来源."
+  [entry]
+  (let [ref (str/upper-case (str (or (:source_ref entry) "")))
+        lbl (str (or (:label entry) ""))]
+    (cond
+      (or (str/starts-with? ref "HLY")
+          (str/starts-with? ref "OA")
+          (str/includes? lbl "[汇联易]")
+          (str/includes? lbl "[OA]"))
+      {:key "oa_hly" :label "OA / 汇联易报销" :short "汇联易/OA" :color "cyan"}
+
+      (or (str/starts-with? ref "ERP-PO")
+          (str/includes? lbl "[ERP采购]")
+          (and (= "material" (:category entry)) (str/includes? ref "ERP")))
+      {:key "erp_po" :label "ERP 采购/物料" :short "ERP采购" :color "blue"}
+
+      (or (str/starts-with? ref "ERP-WO")
+          (str/starts-with? ref "HR-TIME")
+          (str/starts-with? ref "ALLOCATION:")
+          (str/includes? lbl "[ERP工单]")
+          (str/includes? lbl "[工时核算]"))
+      {:key "erp_mfg" :label "ERP 制造/工时" :short "制造/工时" :color "purple"}
+
+      :else
+      {:key "manual" :label "手工/其他补录" :short "手工补录" :color "default"})))
 
 
 (defn- cost-dialog
@@ -199,18 +272,162 @@
        (not= (:currentUserId options) (or (:submitted_by record) (:user_id record)))))
 
 
+(defn- lifecycle-flow-strip
+  "顶部四算闭环引导条: 让非财务角色 3 秒看懂概算->预算->核算->决算流转."
+  []
+  [:div {:style {:display "flex" :alignItems "center" :gap 8 :flexWrap "wrap"
+                 :padding "10px 14px" :marginBottom 14 :borderRadius 8
+                 :background "linear-gradient(90deg, #f8fafc 0%, #eff6ff 100%)"
+                 :border "1px solid #e2e8f0" :fontSize 12 :color "#334155"}}
+   [:strong {:style {:color "#1e3a8a" :marginRight 4}} "四算闭环口径："]
+   [:span "① 售前概算（中标底线）"]
+   [:span {:style {:color "#94a3b8"}} "→"]
+   [:span "② 目标预算（成本红线）"]
+   [:span {:style {:color "#94a3b8"}} "→"]
+   [:span "③ 动态核算（ERP采购/制造 + 审批工时 + OA/汇联易报销归集）"]
+   [:span {:style {:color "#94a3b8"}} "→"]
+   [:span "④ 结项决算（真实毛利复盘）"]])
+
+
 (defn- summary-cards
-  "展示按服务端口径计算的四阶段金额与毛利."
+  "升级版四算阶段卡: 分别取最新已批准或当前归集中草稿, 消除满屏 — 的困惑."
   [model]
-  [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit,minmax(200px,1fr))" :gap 14 :marginBottom 22}}
-   (for [{:keys [value label]} kinds
-         :let [summary (get-in model [:summary (keyword value)])]]
-     ^{:key value}
-     [:div {:style {:border "1px solid #e8edf3" :borderRadius 8 :padding 18}}
-      [:div {:style {:color "#718096"}} label]
-      [:div {:style {:fontSize 24 :fontWeight 650 :margin "10px 0"}} (or (:amount summary) "—")]
-      [:div {:style {:fontSize 12 :color "#718096"}}
-       (str (when (seq (:currency summary)) (str (:currency summary) " · ")) "收入 " (or (:revenue summary) "—") " · 毛利 " (or (:margin summary) "—"))]])])
+  (let [versions (or (:cost_versions model) [])
+        budget-v (latest-version versions "budget")
+        budget-tot (when budget-v (parse-num (:total budget-v)))
+        status-meta (fn [v]
+                      (cond
+                        (nil? v) {:text "待编制" :color "default"}
+                        (= "approved" (:status v)) {:text (str "已批准 v" (:version_no v)) :color "green"}
+                        (= "submitted" (:status v)) {:text "审批中" :color "blue"}
+                        (= "actual" (:kind v)) {:text "当期归集中 (草稿)" :color "orange"}
+                        :else {:text (str "草稿 v" (:version_no v)) :color "default"}))]
+    [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(225px, 1fr))" :gap 12 :marginBottom 16}}
+     (for [{:keys [value label sub step]} kinds
+           :let [v (latest-version versions value)
+                 sm (status-meta v)
+                 cur (or (:currency v) "CNY")
+                 rev (when v (parse-num (:revenue v)))
+                 cost (when v (parse-num (:total v)))
+                 margin (when v (- rev cost))
+                 margin-pct (when (and v (pos? rev)) (fmt-pct margin rev))
+                 exec-pct (when (and (= "actual" value) v budget-tot (pos? budget-tot))
+                            (fmt-pct cost budget-tot))
+                 accent (case value "estimate" "#64748b" "budget" "#1677ff" "actual" "#0891b2" "settlement" "#722ed1")]]
+       ^{:key value}
+       [:div {:style {:border "1px solid #e2e8f0" :borderTop (str "3px solid " accent)
+                      :borderRadius 8 :padding "14px 16px" :background "#fff" :minWidth 0}}
+        [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :gap 6}}
+         [:span {:style {:fontSize 13 :fontWeight 650 :color "#0f172a"}}
+          (str step " · " label)]
+         [antd/tag {:color (:color sm) :style {:marginRight 0 :fontSize 10.5 :lineHeight "17px"}} (:text sm)]]
+        [:div {:style {:fontSize 11 :color "#64748b" :marginTop 2}} sub]
+        [:div {:style {:fontSize 22 :fontWeight 700 :margin "10px 0 6px" :color (if v "#0f172a" "#94a3b8")
+                       :fontVariantNumeric "tabular-nums"}}
+         (if v (fmt-cny (:total v) cur) "暂未编制")]
+        (if v
+          [:div {:style {:display "grid" :gap 3 :fontSize 11.5 :color "#475569"}}
+           [:div (str "合同收入：" (fmt-cny (:revenue v) cur))]
+           [:div {:style {:display "flex" :justifyContent "space-between" :gap 6 :flexWrap "wrap"}}
+            [:span (str "毛利：" (fmt-cny margin cur)
+                        (when margin-pct (str " (" margin-pct "%)")))]
+            (when exec-pct
+              [:span {:style {:color "#0891b2" :fontWeight 600}} (str "占预算 " exec-pct "%")])]]
+          [:div {:style {:fontSize 11.5 :color "#94a3b8"}}
+           (if (= value "settlement") "结项前根据最终核算定稿生成" "可在下方台账新建版本")])])]))
+
+
+(defn- finance-executive-board
+  "双卡总览看板: 左卡『目标预算 vs 动态核算（按科目）』, 右卡『动态核算费用来源拆解』."
+  [{:keys [model can-import-expense? open-import!]}]
+  (let [versions (or (:cost_versions model) [])
+        budget-v (latest-version versions "budget")
+        actual-v (latest-version versions "actual")
+        cur (or (:currency actual-v) (:currency budget-v) "CNY")
+        sum-cat (fn [v cat]
+                  (reduce + 0 (map #(parse-num (:amount %))
+                                   (filter #(= cat (:category %)) (:entries v)))))
+        bud-total (when budget-v (parse-num (:total budget-v)))
+        act-total (when actual-v (parse-num (:total actual-v)))
+        overall-pct (when (and bud-total (pos? bud-total) act-total)
+                      (min 100 (Math/round (* 100.0 (/ act-total bud-total)))))
+        cat-rows (for [{:keys [value label]} categories
+                       :let [b (if budget-v (sum-cat budget-v value) 0)
+                             a (if actual-v (sum-cat actual-v value) 0)]
+                       :when (or (pos? b) (pos? a))]
+                   {:key value :label label :bud b :act a
+                    :pct (if (pos? b) (Math/round (* 100.0 (/ a b))) (if (pos? a) 100 0))})
+        src-groups (reduce (fn [acc e]
+                             (let [s (classify-entry-source e)
+                                   k (:key s)]
+                               (-> acc
+                                   (update-in [k :meta] #(or % s))
+                                   (update-in [k :count] (fnil inc 0))
+                                   (update-in [k :amount] (fnil + 0) (parse-num (:amount e))))))
+                           {} (or (:entries actual-v) []))
+        ordered-src (for [k ["erp_po" "erp_mfg" "oa_hly" "manual"]
+                          :let [g (get src-groups k)]
+                          :when g]
+                      g)
+        total-act (max 0 (or act-total 0))]
+    [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(420px, 1fr))" :gap 16 :minWidth 0}}
+     ;; 左卡: 目标预算 vs 动态核算
+     [shared/panel "目标预算 vs 动态核算（按科目）"
+      (cond
+        (and budget-v actual-v)
+        (str "对比预算 v" (:version_no budget-v) " 与核算"
+             (when (= "draft" (:status actual-v)) " (当期草稿)") " · 执行率 " (or overall-pct 0) "%")
+        actual-v "当前已有动态核算数据，补充批准预算后自动对比"
+        :else "建立目标预算与动态核算后自动生成执行对比")
+      nil
+      (if (empty? cat-rows)
+        [:span {:style {:color "#94a3b8" :fontSize 13}} "暂无预算或核算明细。"]
+        [:div {:style {:display "grid" :gap 10}}
+         (for [{:keys [key label bud act pct]} cat-rows
+               :let [bar-c (cond (> pct 100) "#ef4444" (> pct 85) "#f59e0b" :else "#1677ff")]]
+           ^{:key key}
+           [:div {:style {:display "grid" :gap 4}}
+            [:div {:style {:display "flex" :justifyContent "space-between" :fontSize 12.5 :gap 8}}
+             [:span {:style {:fontWeight 600 :color "#1e293b"}} label]
+             [:span {:style {:color "#475569" :fontVariantNumeric "tabular-nums"}}
+              (str (fmt-cny act cur) " / " (if (pos? bud) (fmt-cny bud cur) "未设预算"))
+              (when (pos? bud)
+                [:strong {:style {:marginLeft 6 :color bar-c}} (str pct "%")])]]
+            [:div {:style {:height 7 :borderRadius 4 :background "#f1f5f9" :overflow "hidden"}}
+             [:div {:style {:height "100%" :width (str (min 100 pct) "%")
+                            :background bar-c :borderRadius 4 :transition "width 0.2s"}}]]])
+         (when (and (some? bud-total) (some? act-total))
+           [:div {:style {:marginTop 4 :paddingTop 8 :borderTop "1px dashed #e2e8f0"
+                          :display "flex" :justifyContent "space-between" :fontSize 12.5 :color "#334155"}}
+            [:span "剩余可用预算额度"]
+            [:strong {:style {:color (if (< (- bud-total act-total) 0) "#cf1322" "#0f766e") :fontVariantNumeric "tabular-nums"}}
+             (fmt-cny (- bud-total act-total) cur)]])])]
+
+     ;; 右卡: 动态核算费用来源拆解
+     [shared/panel "动态核算费用来源拆解"
+      (if actual-v
+        (str (:name actual-v) " · 共 " (count (:entries actual-v)) " 笔明细")
+        "自动归集 ERP 采购/工单、审批工时与 OA/汇联易报销")
+      (when can-import-expense?
+        [antd/button {:size "small" :type "primary" :ghost true :on-click open-import!}
+         "+ 导入 OA/汇联易报销"])
+      (if (empty? ordered-src)
+        [:span {:style {:color "#94a3b8" :fontSize 13}} "尚无动态核算费用明细，可点击右上角直接导入 OA/汇联易报销 CSV。"]
+        [:div {:style {:display "grid" :gap 12}}
+         (for [{:keys [meta count amount]} ordered-src
+               :let [share (if (pos? total-act) (Math/round (* 100.0 (/ amount total-act))) 0)
+                     bar-c (case (:color meta) "cyan" "#0891b2" "blue" "#1677ff" "purple" "#7c3aed" "#64748b")]]
+           ^{:key (:key meta)}
+           [:div {:style {:padding "10px 12px" :borderRadius 8 :border "1px solid #e2e8f0" :background "#f8fafc" :display "grid" :gap 6}}
+            [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :gap 8}}
+             [antd/space {:size 6}
+              [antd/tag {:color (:color meta) :style {:marginRight 0 :fontSize 11.5}} (:label meta)]
+              [:span {:style {:fontSize 12 :color "#64748b"}} (str count " 笔")]]
+             [:span {:style {:fontSize 13.5 :fontWeight 650 :color "#0f172a" :fontVariantNumeric "tabular-nums"}}
+              (fmt-cny amount cur)
+              [:span {:style {:marginLeft 6 :fontSize 11.5 :fontWeight 500 :color "#64748b"}} (str share "%")]]]
+            [:div {:style {:height 5 :borderRadius 3 :background "#e2e8f0" :overflow "hidden"}}
+             [:div {:style {:height "100%" :width (str (min 100 share) "%") :background bar-c :borderRadius 3}}]]])])]]))
 
 
 (defn- time-section
@@ -246,10 +463,6 @@
                                                (forms/reviewer-field options)]})])])]])
 
 
-(def category-labels
-  {"material" "材料" "labor" "人工" "manufacturing" "制造" "travel" "差旅/现场" "other" "其它" "change_loss" "变更损失"})
-
-
 (defn- bind-change-dialog
   "F07 把一条变更损失明细关联到已独立批准的正式变更."
   [base cost entry]
@@ -262,29 +475,29 @@
 (defn- four-count-section
   "F06 四算拉通: 概算/预算/核算/决算最新批准版本按分类对比与逐级差异 (只读派生)."
   [{:keys [model]}]
-  (let [fc (:four_count model) v (:versions fc)]
-    [shared/panel "四算拉通" (if (:comparable fc) (str "各口径最新已批准版本 · " (or (:currency fc) "")) "各口径币种不一致, 不可直接比较") nil
+  (let [fc (:four_count model) v (:versions fc) cur (or (:currency fc) "CNY")]
+    [shared/panel "四算拉通对比（已批准基线）" (if (:comparable fc) (str "各口径最新已批准版本 · " cur) "各口径币种不一致, 不可直接比较") nil
      (if (empty? (:rows fc))
        [:span {:style {:color "#98a2b3"}} "尚无已批准的成本版本, 批准后自动拉通比较."]
-       [:div {:style {:display "grid" :gap 12}}
+       [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 12}}
         [antd/space {:wrap true}
-         (for [[k label] [[:budget_vs_estimate "预算-概算"] [:actual_vs_budget "核算-预算"] [:settlement_vs_actual "决算-核算"] [:settlement_vs_budget "决算-预算"]]
+         (for [[k label] [[:budget_vs_estimate "预算 − 概算"] [:actual_vs_budget "核算 − 预算"] [:settlement_vs_actual "决算 − 核算"] [:settlement_vs_budget "决算 − 预算"]]
                :let [val (get-in fc [:variances k])] :when val] ^{:key k}
-              [antd/tag {:color (if (.startsWith val "-") "green" "volcano")} (str label " " val)])]
-        [antd/table {:rowKey "category" :size "small" :pagination false
+              [antd/tag {:color (if (.startsWith val "-") "green" "volcano")} (str label "  " (fmt-cny val cur))])]
+        [antd/table {:rowKey "category" :size "small" :bordered true :pagination false :scroll {:x "max-content"}
                      :dataSource (clj->js (conj (vec (:rows fc)) (assoc (:totals fc) :category "合计")))
-                     :columns (clj->js [{:title "分类" :dataIndex "category" :render (fn [c] (get category-labels c c))}
-                                        {:title (str "概算" (when (:estimate v) (str " v" (:version_no (:estimate v))))) :dataIndex "estimate" :render (fn [x] (or x "—"))}
-                                        {:title (str "预算" (when (:budget v) (str " v" (:version_no (:budget v))))) :dataIndex "budget" :render (fn [x] (or x "—"))}
-                                        {:title (str "核算" (when (:actual v) (str " v" (:version_no (:actual v))))) :dataIndex "actual" :render (fn [x] (or x "—"))}
-                                        {:title (str "决算" (when (:settlement v) (str " v" (:version_no (:settlement v))))) :dataIndex "settlement" :render (fn [x] (or x "—"))}])}]])]))
+                     :columns (clj->js [{:title "成本科目" :dataIndex "category" :width 130 :render (fn [c] (get category-labels c c))}
+                                        {:title (str "概算" (when (:estimate v) (str " v" (:version_no (:estimate v))))) :dataIndex "estimate" :align "right" :width 150 :render (fn [x] (fmt-cny x cur))}
+                                        {:title (str "预算" (when (:budget v) (str " v" (:version_no (:budget v))))) :dataIndex "budget" :align "right" :width 150 :render (fn [x] (fmt-cny x cur))}
+                                        {:title (str "核算" (when (:actual v) (str " v" (:version_no (:actual v))))) :dataIndex "actual" :align "right" :width 150 :render (fn [x] (fmt-cny x cur))}
+                                        {:title (str "决算" (when (:settlement v) (str " v" (:version_no (:settlement v))))) :dataIndex "settlement" :align "right" :width 150 :render (fn [x] (fmt-cny x cur))}])}]])]))
 
 
 (defn- timesheet-review-section
-  "F04 工时审核闭环健康度: 按项目全部工时单只读派生, 汇总待审核/已批准/已驳回/已更正/更正待审与审核完成率及工时小时分布."
+  "F04 工时审核闭环健康度."
   [{:keys [model]}]
   (let [tr (:timesheet_review model)]
-    [shared/panel "工时审核闭环汇总" "只读派生 · 反映工时单独立审批的推进情况, 不构成任何门控" nil
+    [shared/panel "工时审核闭环汇总" "只读派生 · 反映工时单独立审批的推进情况" nil
      (if-not (:available tr)
        [:span {:style {:color "#98a2b3"}} "尚无人提交工时单, 提交后此处自动汇总审核闭环健康度."]
        [:div {:style {:display "grid" :gap 12}}
@@ -301,11 +514,10 @@
 
 
 (defn- cost-review-section
-  "F06 四算版本审批闭环健康度: 按项目全部费用版本只读派生, 汇总草稿/审批中/已批准/已驳回/已取消与审批完成率及概算-预算-核算-决算各口径分布."
+  "F06 四算版本审批闭环健康度."
   [{:keys [model]}]
-  (let [cr (:cost_review model)
-        kind-labels {"estimate" "概算" "budget" "预算" "actual" "核算" "settlement" "决算"}]
-    [shared/panel "四算版本审批闭环汇总" "只读派生 · 反映概算/预算/核算/决算版本独立审批的推进情况, 不构成任何门控" nil
+  (let [cr (:cost_review model)]
+    [shared/panel "四算版本审批闭环汇总" "只读派生 · 反映概算/预算/核算/决算版本独立审批推进情况" nil
      (if-not (:available cr)
        [:span {:style {:color "#98a2b3"}} "尚无四算费用版本, 建立后此处自动汇总审批闭环健康度."]
        [:div {:style {:display "grid" :gap 12}}
@@ -320,14 +532,14 @@
          (str "共 " (:total cr) " 个四算版本, 已作决定 " (:processed cr) " 个, 待处理 " (:pending cr) " 个, 审批完成率 " (:review-pct cr) "%")]
         [antd/space {:wrap true}
          (for [bk (:by-kind cr) :when (pos? (:total bk))] ^{:key (:kind bk)}
-              [antd/tag {} (str (get kind-labels (:kind bk) (:kind bk)) " · 总" (:total bk) " 批准" (:approved bk) " 待" (:pending bk))])]])]))
+              [antd/tag {} (str (get kind-label-map (:kind bk) (:kind bk)) " · 总" (:total bk) " 批准" (:approved bk) " 待" (:pending bk))])]])]))
 
 
 (defn- allocation-review-section
-  "F05 研发费用分摊闭环健康度: 按项目全部分摊批次只读派生, 汇总冻结费用池金额, 实际摊出金额, 生成成本条目数, 覆盖任务数与舍入零头, 不构成门控."
+  "F05 研发费用分摊闭环健康度."
   [{:keys [model]}]
   (let [ar (:allocation_review model)]
-    [shared/panel "研发费用分摊闭环汇总" "只读派生 · 反映费用池按批准工时分摊的固化情况与总额守恒, 不构成任何门控" nil
+    [shared/panel "研发费用分摊闭环汇总" "只读派生 · 反映费用池按批准工时分摊的固化情况与总额守恒" nil
      (if-not (:available ar)
        [:span {:style {:color "#98a2b3"}} "尚无费用分摊批次, 执行分摊后此处自动汇总闭环健康度."]
        [:div {:style {:display "grid" :gap 12}}
@@ -343,27 +555,25 @@
 
 
 (defn- cost-margin-section
-  "F08 成本毛利看板: 概算-预算-核算-决算各口径取最新已批准版本, 只读派生收入, 成本, 毛利与毛利率, 零或负收入标注不可算, 不构成门控."
+  "F08 成本毛利看板."
   [{:keys [model]}]
   (let [cm (:cost_margin model)
-        kind-labels {"estimate" "概算" "budget" "预算" "actual" "核算" "settlement" "决算"}
         row (fn [bk]
-              (let [label (get kind-labels (:kind bk) (:kind bk))]
+              (let [label (get kind-label-map (:kind bk) (:kind bk))]
                 (if-not (:present bk)
                   ^{:key (:kind bk)}
                   [:div {:style {:fontSize 13 :color "#98a2b3"}} (str label " · 尚无已批准版本")]
                   ^{:key (:kind bk)}
                   [:div {:style {:fontSize 13 :color "#4b5563"}}
-                   (str label " (v" (:version_no bk) ") 收入 " (:revenue bk) " 成本 " (:cost bk) " 毛利 " (:margin bk) " ")
+                   (str label " (v" (:version_no bk) ") 收入 " (fmt-cny (:revenue bk)) " 成本 " (fmt-cny (:cost bk)) " 毛利 " (fmt-cny (:margin bk)) " ")
                    (if (:computable bk)
                      [antd/tag {:color (if (neg? (or (:margin-pct bk) 0)) "red" "green")}
                       (str "毛利率 " (:margin-pct bk) "%")]
                      [antd/tag {:color "orange"} "不可算 (零或负收入)"])
-                   ;; F08 税后净利: 仅在已发布税率表且币种口径一致时派生, 否则如实留白.
                    (when (:taxable bk)
                      [antd/tag {:color (if (neg? (or (:net_margin_pct bk) 0)) "red" "blue")}
                       (str "税后净利 " (:net_margin bk) " 元 (" (:net_margin_pct bk) "%) 含税 " (:tax_amount bk) " 元")])])))]
-    [shared/panel "成本毛利看板" "只读派生 · 各口径最新已批准版本的收入, 成本, 毛利与毛利率, 已发布税率表时再派生税额与税后净利, 不构成任何门控" nil
+    [shared/panel "成本毛利看板" "只读派生 · 各口径最新已批准版本的收入、成本、毛利与毛利率" nil
      (if-not (:available cm)
        [:span {:style {:color "#98a2b3"}} "尚无已批准的四算版本, 独立批准后此处自动汇总各口径毛利."]
        (into [:div {:style {:display "grid" :gap 12}}]
@@ -377,23 +587,23 @@
 
 
 (defn- change-loss-section
-  "F07 变更损失按产品线与变更类型只读汇总, 只统计已关联已批准变更的损失, 不与成本账项重复计费."
+  "F07 变更损失按产品线与变更类型只读汇总."
   [{:keys [model]}]
   (let [cl (:change_loss model)
         bucket-table (fn [rows label]
-                       [antd/table {:rowKey "key" :size "small" :pagination false
+                       [antd/table {:rowKey "key" :size "small" :bordered true :pagination false :scroll {:x "max-content"}
                                     :dataSource (clj->js (vec rows))
                                     :columns (clj->js [{:title label :dataIndex "key"}
                                                        {:title "笔数" :dataIndex "count"}
                                                        {:title "损失金额" :dataIndex "amount"}
                                                        {:title "量化工期 (天)" :dataIndex "schedule_days"}])}])]
-    [shared/panel "变更损失汇总" "只读派生 · 已批准变更的逐项损失, 按产品线与变更类型汇总, 不与成本账项重复计费" nil
+    [shared/panel "变更损失汇总" "只读派生 · 已批准变更的逐项损失, 按产品线与变更类型汇总" nil
      (cond
        (not (:available cl)) [:span {:style {:color "#98a2b3"}} "尚无已批准的四算版本, 无法汇总变更损失."]
        (and (zero? (or (:total_count cl) 0)) (zero? (or (:unapproved_count cl) 0)) (zero? (or (:orphan_count cl) 0)))
        [:span {:style {:color "#98a2b3"}} "暂无已关联的变更损失; 在核算口径草稿版本的变更损失条目上点击“关联变更”."]
        :else
-       [:div {:style {:display "grid" :gap 12}}
+       [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 12}}
         [antd/space {:wrap true}
          [antd/tag {:color "blue"} (str "已计入笔数 " (:total_count cl))]
          [antd/tag {:color "purple"} (str "累计损失 " (:total_amount cl) " " (or (:currency cl) ""))]
@@ -409,8 +619,7 @@
 
 
 (defn- forecast-section
-  "H12/H13 预测完工成本: 按预算与概算两个基线口径只读派生 BAC/AC/已承诺/ETC/EAC,
-   预算缺失或币种不一致时如实标注不可算, 不做隐式换汇, 不构成门控."
+  "H12/H13 预测完工成本 (EAC/ETC)."
   [{:keys [model]}]
   (let [fc (:forecast model)
         label {"budget" "预算基线" "estimate" "概算基线"}
@@ -430,19 +639,18 @@
 
                   :else
                   ^{:key (name k)}
-                  [:div {:style {:fontSize 13 :color "#4b5563"}}
-                   (str title " · BAC " (:bac v) " 元, AC " (:ac v) " 元"
+                  [:div {:style {:fontSize 13 :color "#4b5563" :lineHeight 1.8}}
+                   [:strong (str title " · ")]
+                   (str "BAC " (fmt-cny (:bac v)) "，AC " (fmt-cny (:ac v))
                         (when-let [fx (:fx v)]
-                          (str " (由 " (:ac_source_minor v) " 分 " (:from fx) " 按 "
-                               (if (:via_base fx) "中转" "直连") "汇率 " (:rate fx) " 折算, 折算日 " (:date fx) ")"))
-                        ", 已承诺 " (quot (:committed_minor v) 100) "."
-                        (let [m (mod (:committed_minor v) 100)] (if (< m 10) (str "0" m) m))
-                        " 元, ETC " (:etc v) " 元, EAC " (:eac v) " 元 ")
+                          (str " (折算 @" (:rate fx) ")"))
+                        "，已承诺 " (fmt-cny (/ (double (:committed_minor v)) 100.0))
+                        "，ETC " (fmt-cny (:etc v)) "，EAC " (fmt-cny (:eac v)) " ")
                    (when-let [fx (:fx v)]
                      [antd/tag {:color "blue"} (str "已折算 " (:from fx) "→" (:to fx) " @" (:rate fx))])
                    [antd/tag {:color (if (:over_budget v) "red" "green")}
                     (str "已用 " (:used_pct v) "%" (when (:over_budget v) " · 预计超支"))]])))]
-    [shared/panel "预测完工成本 (EAC/ETC)" "只读派生 · 已批准预算 - 已核销实际 - 已承诺未发生 = 完工尚需, 不构成任何门控" nil
+    [shared/panel "预测完工成本 (EAC/ETC)" "只读派生 · 已批准预算 − 已核销实际 − 已承诺未发生 = 完工尚需" nil
      (if-not (:forecast model)
        [:span {:style {:color "#98a2b3"}} "本版本后端未提供预测完工成本派生."]
        (into [:div {:style {:display "grid" :gap 8}}]
@@ -450,7 +658,7 @@
 
 
 (defn- labor-section
-  "H07 人工成本 (费率折算): 已批准工时按有效期费率只读派生, 人员费率优先于角色费率, 缺费率分钟如实未覆盖."
+  "H07 人工成本 (费率折算)."
   [{:keys [model]}]
   (let [lc (:labor_cost model)
         yuan (fn [minor] (str (quot minor 100) "." (let [m (mod minor 100)] (if (< m 10) (str "0" m) m))))
@@ -462,10 +670,10 @@
                               "未覆盖")
                       :amount (if (:covered r) (str (:amount r) " " (:base_currency lc)) "—")})
                    (:rows lc))]
-    [shared/panel "人工成本 (费率折算)" "只读派生 · 已批准工时按当前生效费率表折算 (人员费率优先于角色费率), 不构成任何门控"
+    [shared/panel "人工成本 (费率折算)" "只读派生 · 已批准工时按当前生效费率表折算" nil
      (if-not (:configured? lc)
        [:span {:style {:color "#98a2b3"}} "尚未发布费率表; 在 模板与规则 > 费率表 建立并发布后, 此处自动按生效费率折算人工成本."]
-       [:div {:style {:display "grid" :gap 12}}
+       [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 12}}
         [antd/space {:wrap true}
          [antd/tag {:color "green"} (str "已覆盖 " (yuan (:covered_minor lc)) " " (:base_currency lc))]
          [antd/tag {:color "blue"} (str "已覆盖工时 " (:covered_minutes lc) " 分钟")]
@@ -473,20 +681,20 @@
            [antd/tag {:color "orange"} (str "未覆盖 " (:uncovered_minutes lc) " 分钟 (缺生效费率, 不计成本)")])]
         (if (empty? rows)
           [:span {:style {:color "#98a2b3"}} "尚无已批准的工时单."]
-          [antd/table {:size "small" :pagination false :rowKey "entry_id"
+          [antd/table {:size "small" :bordered true :pagination false :rowKey "entry_id" :scroll {:x "max-content"}
                        :dataSource (clj->js rows)
                        :columns (clj->js [{:title "日期" :dataIndex "work_date" :width 120}
                                           {:title "人员" :dataIndex "user_id" :width 100 :render (fn [v] (str "用户 " v))}
                                           {:title "工时" :dataIndex "hours" :width 90}
                                           {:title "适用费率" :dataIndex "rate" :width 220}
-                                          {:title "金额" :dataIndex "amount" :width 150}])}])])]))
+                                          {:title "金额" :dataIndex "amount" :width 150 :align "right"}])}])])]))
 
 
 (defn- commitment-closure-section
-  "H12 承诺成本闭环健康度: 按项目全部承诺台账行只读派生, 汇总草稿/审批中/已批准/已驳回/已释放/已取消与审批完成率, 并对已批准与已释放承诺给出本位承诺总额, 已转实付额, 剩余未释放额与释放闭环率, 不构成任何门控."
+  "H12 承诺成本闭环健康度."
   [{:keys [model]}]
   (let [cc (:commitment_closure model)]
-    [shared/panel "承诺成本闭环汇总" "只读派生 · 反映承诺独立审批与转实付释放的推进情况, 不构成任何门控" nil
+    [shared/panel "承诺成本闭环汇总" "只读派生 · 反映承诺独立审批与转实付释放推进情况" nil
      (if-not (:available cc)
        [:span {:style {:color "#98a2b3"}} "尚无承诺登记, 登记后此处自动汇总承诺闭环健康度."]
        [:div {:style {:display "grid" :gap 12}}
@@ -500,8 +708,8 @@
          (when (pos? (:cancelled cc)) [antd/tag {:color "orange"} (str "已取消 " (:cancelled cc))])]
         [:div {:style {:fontSize 13 :color "#4b5563"}}
          (str "共 " (:total cc) " 条承诺, 已作决定 " (:processed cc) " 条, 待处理 " (:pending cc) " 条, 审批完成率 " (:review-pct cc) "%")]
-        [:div {:style {:fontSize 12 :color "#718096"}}
-         (str "本位承诺总额 " (:base-amount cc) " 元 / 已转实付 " (:released-amount cc) " 元 / 剩余未释放 " (:remaining-amount cc) " 元 ")]
+        [:div {:style {:fontSize 12.5 :color "#334155"}}
+         (str "本位承诺总额 " (fmt-cny (:base-amount cc)) " / 已转实付 " (fmt-cny (:released-amount cc)) " / 剩余未释放 " (fmt-cny (:remaining-amount cc)) " ")]
         [antd/space {:wrap true}
          [antd/tag {:color (if (>= (:release-pct cc) 100) "green" "purple")} (str "释放闭环率 " (:release-pct cc) "%")]]])]))
 
@@ -510,7 +718,7 @@
   "根据版本状态提供条目维护,提交或独立审批."
   [{:keys [base options editable? approve? open! select!]} cost]
   (let [path (str base "/cost-versions/" (:id cost))]
-    [antd/space {:wrap true}
+    [antd/space {:wrap false :size 4}
      [w/edit-button "查看明细" #(select! (:id cost))]
      (when (and editable? (= "draft" (:status cost)))
        [:<>
@@ -521,8 +729,8 @@
        [w/edit-button "新修订" #(open! {:title "修订成本版本" :path (str path "/revise")
                                      :fields [(forms/reviewer-field options)]})])
      (when (and editable? (contains? #{"draft" "rejected"} (:status cost)))
-       [w/edit-button "放弃版本" #(open! {:title "放弃成本版本" :path (str path "/cancel")
-                                      :fields [{:key :reason :label "放弃原因" :type :textarea :required? true}]})])
+       [w/edit-button "放弃" #(open! {:title "放弃成本版本" :path (str path "/cancel")
+                                     :fields [{:key :reason :label "放弃原因" :type :textarea :required? true}]})])
      (when (and approve? (= "submitted" (:status cost)) (not (:chain_pending cost)) (reviewer? options cost))
        [:<>
         [w/edit-button "批准" #(open! (review-dialog (str path "/review") "approved" "批准成本版本"))]
@@ -530,43 +738,77 @@
 
 
 (defn- cost-section
-  "四阶段成本版本相互独立,批准后形成比较依据."
-  [{:keys [base model options editable? open!] :as context}]
+  "四阶段成本版本相互独立, 选中版本在下方自动展开明细."
+  [{:keys [base model options editable? open!] :as context} selected]
   (let [locked (set (:locked_periods model))]
-    [shared/panel "成本版本台账" "概算 / 预算 / 核算 / 决算"
+    [shared/panel "成本版本台账" "概算 / 预算 / 核算 / 决算独立版本管理，点击「查看明细」切换下方明细表"
      (when editable? [antd/button {:type "primary" :on-click #(open! (cost-dialog base options))} "新建成本版本"])
      (when (seq locked)
        [antd/alert {:type "warning" :show-icon true :style #js {:marginBottom 12}
                     :message (str "已封账会计期间: " (str/join " " (sort locked)) " - 该期间的费用版本不可新建或变更, 需先在平台配置解锁")
                     :description "封期后该期间的成本版本提交,增删明细,修订与取消均被拒绝; 已提交版本的独立审批不受影响"}])
      [w/record-table (:cost_versions model)
-      [(w/text-column :name "版本名称") {:title "阶段" :dataIndex "kind" :render #(or (:label (some (fn [x] (when (= % (:value x)) x)) kinds)) %)}
-       {:title "期间" :dataIndex "period" :render (fn [period] (if (locked period) (r/as-element [:span period " " [antd/tag {:color "red"} "已封账"]]) period))}
-       (w/text-column :currency "币种") (w/text-column :total "成本金额")
-       (w/text-column :revenue "收入") (w/state-column)] #(cost-actions context %)]]))
+      [{:title "版本名称" :dataIndex "name" :width 260
+        :render (fn [v row]
+                  (let [active? (= selected (aget row "id"))]
+                    (r/as-element [:span {:style {:fontWeight (if active? 700 500)
+                                                  :color (if active? "#0958d9" "#1f2937")}}
+                                   (when active? "▸ ") v])))}
+       {:title "阶段" :dataIndex "kind" :width 82 :align "center"
+        :render #(r/as-element [antd/tag {:color (get kind-color-map % "default") :style {:marginRight 0}}
+                                (get kind-label-map % %)])}
+       {:title "期间" :dataIndex "period" :width 110 :align "center"
+        :render (fn [period]
+                  (if (locked period)
+                    (r/as-element [:span period " " [antd/tag {:color "red"} "已封账"]])
+                    period))}
+       {:title "币种" :dataIndex "currency" :width 72 :align "center"}
+       {:title "成本总额" :dataIndex "total" :width 140 :align "right"
+        :render (fn [v row] (r/as-element [:span {:style {:fontVariantNumeric "tabular-nums" :fontWeight 600}}
+                                           (fmt-cny v (aget row "currency"))]))}
+       {:title "合同收入" :dataIndex "revenue" :width 140 :align "right"
+        :render (fn [v row] (r/as-element [:span {:style {:fontVariantNumeric "tabular-nums" :color "#475569"}}
+                                           (fmt-cny v (aget row "currency"))]))}
+       (w/state-column)]
+      #(cost-actions context %)]]))
 
 
 (defn- ledger-section
-  "按选中的真实成本版本显示条目与来源."
+  "按选中的成本版本显示明细, 带业务来源标签、等宽单据号与千分位金额."
   [{:keys [base model editable? open!]} selected]
   (when-let [cost (some #(when (= selected (:id %)) %) (:cost_versions model))]
-    [shared/panel (str "成本明细 / " (:name cost)) (:currency cost) nil
-     [approval/biz-flow base "cost-version" (:id cost)]
-     [w/record-table (:entries cost)
-      [(w/text-column :label "条目") {:title "类别" :dataIndex "category" :render #(or (:label (some (fn [x] (when (= % (:value x)) x)) categories)) %)}
-       (w/text-column :amount "金额") (w/text-column :source_ref "来源引用")
-       {:title "关联变更" :dataIndex "change_code" :render (fn [code] (or code [antd/tag {:color "default"} "未关联"]))}]
-      (fn [entry]
-        (when-not (.startsWith (or (:source_ref entry) "") "allocation:")
-          [antd/space {:wrap true}
-           (when (and editable? (= "draft" (:status cost)) (= "actual" (:kind cost))
-                      (= "change_loss" (:category entry)) (nil? (:change_code entry)))
-             [w/edit-button "关联变更" #(open! (bind-change-dialog base cost entry))])
-           (when (and editable? (= "draft" (:status cost)))
-             [w/edit-button "删除条目"
-              #(open! {:title "删除成本条目" :method :delete :fields []
-                       :description (str "删除条目: " (:label entry))
-                       :path (str base "/cost-versions/" (:id cost) "/entries/" (:id entry))})])]))]]))
+    (let [cur (or (:currency cost) "CNY")]
+      [shared/panel (str "成本明细 · " (:name cost))
+       (str (get kind-label-map (:kind cost) (:kind cost)) " · 期间 " (:period cost) " · 共 " (count (:entries cost)) " 笔 · 合计 " (fmt-cny (:total cost) cur))
+       (when (and editable? (= "draft" (:status cost)))
+         [antd/button {:size "small" :on-click #(open! (cost-entry-dialog base cost))} "+ 添加明细"])
+       [approval/biz-flow base "cost-version" (:id cost)]
+       [w/record-table (:entries cost)
+        [{:title "业务来源" :key "source_badge" :width 112 :align "center"
+          :render (fn [_ row]
+                    (let [s (classify-entry-source (js->clj row :keywordize-keys true))]
+                      (r/as-element [antd/tag {:color (:color s) :style {:marginRight 0 :fontSize 11.5}} (:short s)])))}
+         {:title "费用说明 / 条目" :dataIndex "label" :width 310}
+         {:title "科目" :dataIndex "category" :width 95 :align "center"
+          :render #(r/as-element [antd/tag {:style {:marginRight 0 :fontSize 11.5}} (get category-labels % %)])}
+         {:title "金额" :dataIndex "amount" :width 140 :align "right"
+          :render (fn [v] (r/as-element [:span {:style {:fontVariantNumeric "tabular-nums" :fontWeight 600 :color "#0f172a"}}
+                                         (fmt-cny v cur)]))}
+         {:title "来源单据号" :dataIndex "source_ref" :width 175
+          :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12 :color "#475569"}} (or (not-empty v) "—")]))}
+         {:title "关联变更" :dataIndex "change_code" :width 110 :align "center"
+          :render (fn [code] (or code (r/as-element [:span {:style {:color "#94a3b8" :fontSize 12}} "—"])))}]
+        (fn [entry]
+          (when-not (.startsWith (or (:source_ref entry) "") "allocation:")
+            [antd/space {:wrap false :size 4}
+             (when (and editable? (= "draft" (:status cost)) (= "actual" (:kind cost))
+                        (= "change_loss" (:category entry)) (nil? (:change_code entry)))
+               [w/edit-button "关联变更" #(open! (bind-change-dialog base cost entry))])
+             (when (and editable? (= "draft" (:status cost)))
+               [w/edit-button "删除"
+                #(open! {:title "删除成本条目" :method :delete :fields []
+                         :description (str "删除条目: " (:label entry))
+                         :path (str base "/cost-versions/" (:id cost) "/entries/" (:id entry))})])]))]])))
 
 
 (defn- allocation-history
@@ -597,7 +839,7 @@
   "按承诺状态提供草稿修改/提交/审批/释放/取消入口."
   [{:keys [base options editable? approve? open!]} commitment]
   (let [status (:status commitment)]
-    [antd/space {:wrap true}
+    [antd/space {:wrap false :size 4}
      (when (and editable? (= "draft" status))
        [:<>
         [w/edit-button "修改" #(open! (commitment-edit-dialog base options commitment))]
@@ -615,23 +857,25 @@
 
 
 (defn- commitment-section
-  "H12 承诺台账: 已下达但未验收/结算的义务, 独立审批+预算占用评估; H13c 纳入会计期间封期."
+  "H12 承诺台账."
   [{:keys [base model options editable? open!] :as context}]
   (let [locked (set (:locked_periods model))]
     [shared/panel "承诺台账" "合同/采购/人工/其他承诺, 提交时按预算占用评估, 支持部分转实付"
+     (when editable? [antd/button {:type "primary" :on-click #(open! (commitment-dialog base options))} "登记承诺"])
      (when (seq locked)
        [antd/alert {:type "warning" :show-icon true :style #js {:marginBottom 12}
                     :message (str "已封账会计期间: " (str/join " " (sort locked)) " - 该期间的承诺不可登记或变更, 需先在平台配置解锁")
                     :description "封期后该期间的承诺登记,草稿修改,提交,转实付与取消均被拒绝; 已提交承诺的独立审批不受影响"}])
-     (when editable? [antd/button {:type "primary" :on-click #(open! (commitment-dialog base options))} "登记承诺"])
      [w/record-table (:commitments model)
       [(w/text-column :code "承诺编号")
        {:title "期间" :dataIndex "period" :width 110 :render (fn [period] (if (locked period) (r/as-element [:span (or period "—") " " [antd/tag {:color "red"} "已封账"]]) (or period "—")))}
        {:title "类别" :dataIndex "kind" :render #(or (:label (some (fn [x] (when (= % (:value x)) x)) commitment-kinds)) %)}
        (w/text-column :supplier "供应商/承包方")
-       (w/text-column :gross "结算总额") (w/text-column :currency "币种")
-       (w/text-column :base "本位金额") (w/text-column :released "已释放")
-       (w/text-column :remaining "剩余")
+       {:title "结算总额" :dataIndex "gross" :align "right" :render (fn [v row] (fmt-cny v (aget row "currency")))}
+       (w/text-column :currency "币种")
+       {:title "本位金额" :dataIndex "base" :align "right" :render (fn [v] (fmt-cny v))}
+       {:title "已释放" :dataIndex "released" :align "right" :render (fn [v] (fmt-cny v))}
+       {:title "剩余" :dataIndex "remaining" :align "right" :render (fn [v] (fmt-cny v))}
        {:title "预算评估" :dataIndex "control_note" :width 220 :render (fn [v] (r/as-element [:span {:style {:fontSize 12 :color "#718096"}} (or v "—")]))}
        {:title "状态" :dataIndex "status" :width 100 :render commitment-status-tag}]
       (fn [row] (commitment-actions context row))]]))
@@ -639,11 +883,11 @@
 
 (defn- format-minor
   [v]
-  (if (nil? v) "—" (.toFixed (/ (double v) 100.0) 2)))
+  (if (nil? v) "—" (fmt-cny (/ (double v) 100.0))))
 
 
 (defn- budget-control-panel
-  "H12 预算占用评估: 显示基线/占用率/触发规则/决策."
+  "H12 预算占用评估."
   [{:keys [model]}]
   (let [control (get-in model [:budget_control :budget])]
     [shared/panel "预算占用评估" "预算基线口径下的已承诺占用率与最近一次提交的门控决定" nil
@@ -651,7 +895,7 @@
        [:span {:style {:color "#98a2b3"}} "尚无已批准预算基线, 无法评估占用率."]
        [:div {:style {:display "grid" :gap 12}}
         [antd/space {:wrap true}
-         [antd/tag {:color "blue"} (str "已批准预算 " (or (:currency control) "") " " (format-minor (get-in control [:budget :total_minor])))]
+         [antd/tag {:color "blue"} (str "已批准预算 " (format-minor (get-in control [:budget :total_minor])))]
          [antd/tag (str "已承诺 " (format-minor (:consumed_minor control)))]
          [antd/tag {:color (if (and (:remaining_minor control) (neg? (:remaining_minor control))) "red" "default")}
           (str "剩余 " (format-minor (:remaining_minor control)))]
@@ -666,7 +910,7 @@
 
 
 (defn- budget-rules-section
-  "H12 预算控制规则: 系统默认与项目层叠加, 项目层可覆盖."
+  "H12 预算控制规则."
   [{:keys [base model editable? open!]}]
   [shared/panel "预算控制规则" "系统默认与项目层规则共同生效, 阈值命中即触发"
    (when editable? [antd/button {:on-click #(open! (budget-rule-dialog base))} "新增项目规则"])
@@ -685,52 +929,76 @@
 
 
 (defn- finance-content
-  "以成本与工时双视图组织财务工作."
+  "重构后的四算财务工作台: 4 个清晰业务页签 + 默认自动展开明细."
   [context selected]
-  [:div
-   [:p {:style {:fontSize 12 :color "#718096"}}
-    (if-let [period (get-in context [:model :summary_context :period])]
-      (str "比较口径: " period " / " (get-in context [:model :summary_context :currency]) " / 仅采用各阶段最新批准版本")
-      "成本比较将在版本获得批准后生成.")]
+  [:div {:style {:minWidth 0}}
+   [lifecycle-flow-strip]
    [summary-cards (:model context)]
-   [antd/tabs {:items [{:key "costs" :label "成本与分摊"
-                        :children (r/as-element [:div {:style {:display "grid" :gap 20}}
-                                                 [cost-section context]
+   [antd/tabs {:items [{:key "overview" :label "四算总览与明细"
+                        :children (r/as-element [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 18}}
+                                                 [finance-executive-board context]
+                                                 [cost-section context selected]
                                                  [ledger-section context selected]
-                                                 [four-count-section context]
+                                                 [four-count-section context]])}
+                       {:key "margin" :label "毛利与完工预测"
+                        :children (r/as-element [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 18}}
                                                  [fm/cost-matrix-section (:model context) (:planning context)]
                                                  [cost-margin-section context]
                                                  [forecast-section context]
-                                                 [labor-section context]
-                                                 [change-loss-section context]
-                                                 [cost-review-section context]
-                                                 [allocation-review-section context]
-                                                 [allocation-history (:model context)]])}
+                                                 [change-loss-section context]])}
                        {:key "commitments" :label "承诺与预算控制"
-                        :children (r/as-element [:div {:style {:display "grid" :gap 20}}
-                                                 [commitment-closure-section context]
+                        :children (r/as-element [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 18}}
                                                  [budget-control-panel context]
+                                                 [commitment-closure-section context]
                                                  [commitment-section context]
                                                  [budget-rules-section context]])}
-                       {:key "time" :label "实际工时" :children (r/as-element [:div {:style {:display "grid" :gap 20}} [timesheet-review-section context] [time-section context]])}]}]])
+                       {:key "time" :label "工时与费用分摊"
+                        :children (r/as-element [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr)" :gap 18}}
+                                                 [timesheet-review-section context]
+                                                 [time-section context]
+                                                 [labor-section context]
+                                                 [allocation-review-section context]
+                                                 [allocation-history (:model context)]
+                                                 [cost-review-section context]])}]}]])
+
+
+(defn- default-selected-id
+  [versions]
+  (or (:id (latest-version versions "actual"))
+      (:id (first (sort-by :version_no > (or versions []))))))
 
 
 (defn- finance-data
-  "集中加载费用读模型,审批结果会刷新项目版本."
+  "集中加载费用读模型, 默认自动展开动态核算版本明细."
   [project revision options changed!]
   (let [base (str "/projects/" (:project_id project))
         resource (shared/use-resource (str base "/finance") {} [revision])
         planning (shared/use-resource (str base "/planning") {} [revision])
-        [dialog set-dialog!] (hooks/use-state nil) [selected set-selected!] (hooks/use-state nil)
+        [dialog set-dialog!] (hooks/use-state nil)
+        [selected set-selected!] (hooks/use-state nil)
+        [import-open? set-import-open!] (hooks/use-state false)
+        can-fin-edit? (shared/use-permission "pms:finance:edit")
+        can-proj-edit? (shared/use-permission "pms:project:edit")
+        open-status? (not (contains? #{"closed" "cancelled" "paused"} (:status project)))
+        active-selected (or selected (default-selected-id (get-in resource [:data :cost_versions])))
         context {:base base :model (:data resource) :planning (:data planning) :options options
-                 :editable? (and (shared/use-permission "pms:finance:edit") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))
-                 :time-editable? (and (shared/use-permission "pms:project:edit") (= "execution" (:status project)))
-                 :approve? (and (shared/use-permission "pms:finance:approve") (not (contains? #{"closed" "cancelled" "paused"} (:status project)))) :time-approve? (and (shared/use-permission "pms:time:approve") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))
+                 :editable? (and can-fin-edit? open-status?)
+                 :can-import-expense? (and (or can-fin-edit? can-proj-edit?) open-status?)
+                 :open-import! #(set-import-open! true)
+                 :time-editable? (and can-proj-edit? (= "execution" (:status project)))
+                 :approve? (and (shared/use-permission "pms:finance:approve") open-status?)
+                 :time-approve? (and (shared/use-permission "pms:time:approve") open-status?)
                  :open! set-dialog! :select! set-selected!}]
-    [:div
-     [w/resource-view (shared/first-load resource planning) (fn [_] [finance-content context selected])]
+    [:div {:style {:minWidth 0}}
+     [w/resource-view (shared/first-load resource planning) (fn [_] [finance-content context active-selected])]
      (when dialog [w/mutation-dialog (merge dialog {:project project :on-close #(set-dialog! nil)
-                                                    :on-saved (fn [_] (set-dialog! nil) (changed!))})])]))
+                                                    :on-saved (fn [_] (set-dialog! nil) (changed!))})])
+     (when import-open?
+       [transition-modal/transition-import-modal
+        {:base base :project project :initial-tab "expenses"
+         :allowed-tabs ["expenses"]
+         :on-close #(set-import-open! false)
+         :on-saved (fn [_] (changed!))}])]))
 
 
 (defn time-workspace
@@ -744,7 +1012,6 @@
                  :planning (:data planning) :options options :open! set-dialog!
                  :time-editable? (and (shared/use-permission "pms:project:edit") (= "execution" (:status project)))
                  :time-approve? (and (shared/use-permission "pms:time:approve") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))}]
-    ;; 弹窗在点击时固化计划读模型里的任务/节点选项; 首次加载时两类资源都返回后才渲染可操作内容 (与工程交付页一致).
     [:div [w/resource-view (shared/first-load resource planning) (fn [_] [time-section context])]
      (when dialog [w/mutation-dialog (merge dialog {:project project :on-close #(set-dialog! nil)
                                                     :on-saved (fn [_] (set-dialog! nil) (changed!))})])]))

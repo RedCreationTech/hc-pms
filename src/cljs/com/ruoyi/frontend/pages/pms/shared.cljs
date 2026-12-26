@@ -128,13 +128,13 @@
   [title subtitle actions & children]
   (let [colors (use-colors)]
     [:section {:style {:border (str "1px solid " (:border colors))
-                       :background (:bg colors) :borderRadius 10 :overflow "hidden"}}
+                       :background (:bg colors) :borderRadius 10 :overflow "hidden" :minWidth 0}}
      [:div {:style {:display "flex" :alignItems "center" :justifyContent "space-between"
                     :gap 16 :padding "18px 22px" :borderBottom (str "1px solid " (:border colors))}}
       [:div [:h3 {:style {:fontSize 15 :margin 0 :fontWeight 650}} title]
        (when subtitle [:div {:style {:fontSize 12 :marginTop 4 :color (:muted colors)}} subtitle])]
       actions]
-     (into [:div {:style {:padding 22}}] children)]))
+     (into [:div {:style {:padding 22 :minWidth 0}}] children)]))
 
 
 (defn error-panel

@@ -458,6 +458,93 @@ async function main() {
     log('imported initial ERP kitting snapshot');
   } catch (e) { log(`kitting init note: ${e.message}`); }
 
+  // 财务四算示范数据 (SS-2026-LINE01: 合同收入 ¥6,800,000.00)
+  // 1) 已批准立项概算 v1 (¥4,850,000.00, 毛利率 28.7%)
+  // 2) 已批准目标预算 v1 (¥4,620,000.00, 毛利率 32.1%, 较概算压降 ¥230,000.00)
+  // 3) 执行期动态核算草稿 v1 (基础 ¥2,165,000.00 + 后续导入 OA/汇联易自动合并)
+  // 4) 已批准采购承诺 PO-SS-2026-01 (¥1,280,000.00, 已转实付 ¥640,000.00)
+  async function ensureCostVersion(kind, period, name, revenue, entries, approve = false) {
+    const fin = await get(`/api/pms/projects/${line1.project_id}/finance`, adminToken);
+    const existing = (fin.cost_versions || []).find(v => v.kind === kind && v.name === name && v.status !== 'cancelled');
+    if (existing) return existing;
+    const cr = await post(`/api/pms/projects/${line1.project_id}/cost-versions`, {
+      version: await getVer(line1.project_id, adminToken),
+      kind, period, currency: 'CNY', revenue, name, reviewer_id: directorId
+    }, adminToken);
+    const cv = cr.result || cr;
+    for (const e of entries) {
+      await post(`/api/pms/projects/${line1.project_id}/cost-versions/${cv.id}/entries`, {
+        version: await getVer(line1.project_id, adminToken),
+        ...e
+      }, adminToken);
+    }
+    if (approve) {
+      await post(`/api/pms/projects/${line1.project_id}/cost-versions/${cv.id}/submit`, {
+        version: await getVer(line1.project_id, adminToken)
+      }, adminToken);
+      await post(`/api/pms/projects/${line1.project_id}/cost-versions/${cv.id}/review`, {
+        version: await getVer(line1.project_id, directorToken),
+        decision: 'approved',
+        reason: `总监独立批准${name}`
+      }, directorToken);
+    }
+    log(`created cost version ${kind} "${name}" (approve=${approve})`);
+    return cv;
+  }
+
+  try {
+    await ensureCostVersion('estimate', '2026-02', '立项售前概算（整线6台）', '6800000.00', [
+      { category: 'material', label: '[概算] 核心精密压延与电控主材', amount: '3100000.00', source_ref: 'EST-MAT-2026' },
+      { category: 'labor', label: '[概算] 机械/电气研发与调试人工', amount: '680000.00', source_ref: 'EST-LAB-2026' },
+      { category: 'manufacturing', label: '[概算] 厂内焊接装配与FAT制造', amount: '760000.00', source_ref: 'EST-MFG-2026' },
+      { category: 'travel', label: '[概算] 宁德基地交底与SAT差旅', amount: '160000.00', source_ref: 'EST-TRV-2026' },
+      { category: 'other', label: '[概算] 检测外协与包装运保', amount: '150000.00', source_ref: 'EST-OTH-2026' }
+    ], true);
+
+    await ensureCostVersion('budget', '2026-02', '目标控制预算（整线6台）', '6800000.00', [
+      { category: 'material', label: '[预算] 核心压延辊系/伺服/PLC控制目标', amount: '2950000.00', source_ref: 'BUD-MAT-2026' },
+      { category: 'labor', label: '[预算] 研发与交付工时预算池', amount: '650000.00', source_ref: 'BUD-LAB-2026' },
+      { category: 'manufacturing', label: '[预算] 制造工单与FAT装配预算', amount: '740000.00', source_ref: 'BUD-MFG-2026' },
+      { category: 'travel', label: '[预算] 差旅与现场驻场预算', amount: '150000.00', source_ref: 'BUD-TRV-2026' },
+      { category: 'other', label: '[预算] 外协检测与其他杂费', amount: '130000.00', source_ref: 'BUD-OTH-2026' }
+    ], true);
+
+    await ensureCostVersion('actual', '2026-12', '2026年12月执行期动态核算', '6800000.00', [
+      { category: 'material', label: '[ERP采购] 主机#1-#3 精密压延主辊/伺服/倍福PLC入库', amount: '1620000.00', source_ref: 'ERP-PO-2026-0801' },
+      { category: 'labor', label: '[工时核算] 机械与电气研发及交付人工成本', amount: '265000.00', source_ref: 'HR-TIME-2026-12' },
+      { category: 'manufacturing', label: '[ERP工单] 主机#1 机架焊接与厂内装配制造费', amount: '280000.00', source_ref: 'ERP-WO-2026-0301' }
+    ], false);
+  } catch (e) { log(`cost versions init note: ${e.message}`); }
+
+  try {
+    const fin = await get(`/api/pms/projects/${line1.project_id}/finance`, adminToken);
+    let cm = (fin.commitments || []).find(c => c.code === 'PO-SS-2026-01');
+    if (!cm) {
+      const cr = await post(`/api/pms/projects/${line1.project_id}/commitments`, {
+        version: await getVer(line1.project_id, adminToken),
+        code: 'PO-SS-2026-01', period: '2026-12', kind: 'purchase',
+        supplier: '德国精密辊系与倍福华南代理',
+        currency: 'CNY', gross: '1280000.00', base_currency: 'CNY', exchange_rate: '1',
+        description: '长周期压延主辊与PLC模块框架采购承诺（含50%首付款）',
+        reviewer_id: directorId
+      }, adminToken);
+      cm = cr.result || cr;
+      await post(`/api/pms/projects/${line1.project_id}/commitments/${cm.id}/submit`, {
+        version: await getVer(line1.project_id, adminToken),
+        baseline: 'budget', reason: '按目标预算评估长周期采购占用率'
+      }, adminToken);
+      await post(`/api/pms/projects/${line1.project_id}/commitments/${cm.id}/review`, {
+        version: await getVer(line1.project_id, directorToken),
+        decision: 'approved', reason: '预算占用可控，批准长周期采购承诺'
+      }, directorToken);
+      await post(`/api/pms/projects/${line1.project_id}/commitments/${cm.id}/release`, {
+        version: await getVer(line1.project_id, adminToken),
+        amount: '640000.00'
+      }, adminToken);
+      log('created and partially released commitment PO-SS-2026-01');
+    }
+  } catch (e) { log(`commitment init note: ${e.message}`); }
+
   try {
     await post(`/api/pms/projects/${line1.project_id}/transition-import/oa-expenses`, {
       version: await getVer(line1.project_id, adminToken),

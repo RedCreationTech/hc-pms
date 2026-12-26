@@ -34,6 +34,15 @@
        "OA-202612-088,OA,other,洁净区成膜样件检测外协费,18500.00,吴工,2026-12-20"))
 
 
+(def ^:private expense-cat-labels
+  {"material" "直接材料"
+   "labor" "人工成本"
+   "manufacturing" "制造费用"
+   "travel" "差旅费用"
+   "other" "外协/其他"
+   "change_loss" "变更损失"})
+
+
 (defn- parse-csv
   "简易 CSV 解析 (首行为表头, 跳过空行, 自动 trim)."
   [text]
@@ -54,6 +63,14 @@
   [s default-val]
   (let [t (str/trim (str (or s "")))]
     (if (re-matches #"[0-9]+" t) (js/parseInt t 10) default-val)))
+
+
+(defn- fmt-cny
+  [v]
+  (let [n (js/parseFloat (str (or v "0")))]
+    (if (js/Number.isFinite n)
+      (str "¥" (.toLocaleString n "zh-CN" #js {:minimumFractionDigits 2 :maximumFractionDigits 2}))
+      (str v))))
 
 
 (defn- build-payload
@@ -97,6 +114,67 @@
   (let [ts (.slice (.toISOString (js/Date.)) 0 19)
         clean (str/replace ts #"[^0-9]" "")]
     (str (case tab "kitting" "KIT-" "work-orders" "WO-" "HLY-") clean)))
+
+
+(defn- preview-columns
+  [tab rows]
+  (let [base-cols (case tab
+                    "kitting"
+                    [{:title "BOM编码" :dataIndex "bom_code" :width 125 :ellipsis true :sorter false}
+                     {:title "物料编码" :dataIndex "material_code" :width 120 :ellipsis true :sorter false}
+                     {:title "物料名称" :dataIndex "material_name" :width 195 :ellipsis true :sorter false}
+                     {:title "需用量" :dataIndex "required_qty" :width 72 :align "right" :sorter false}
+                     {:title "齐套量" :dataIndex "available_qty" :width 72 :align "right" :sorter false
+                      :render (fn [v row]
+                                (let [req (parse-int-or (aget row "required_qty") 0)
+                                      avail (parse-int-or v 0)]
+                                  (r/as-element [:span {:style {:color (if (< avail req) "#cf1322" "#389e0d")
+                                                                :fontWeight 600}} v])))}
+                     {:title "单位" :dataIndex "unit" :width 56 :align "center" :sorter false}
+                     {:title "关联WBS" :dataIndex "task_wbs" :width 88 :align "center" :sorter false
+                      :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12}} v]))}]
+
+                    "work-orders"
+                    [{:title "ERP工单号" :dataIndex "work_order_no" :width 155 :ellipsis true :sorter false
+                      :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12}} v]))}
+                     {:title "WBS编号" :dataIndex "wbs_code" :width 105 :align "center" :sorter false
+                      :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12}} v]))}
+                     {:title "计划数" :dataIndex "planned_qty" :width 78 :align "right" :sorter false}
+                     {:title "已入库" :dataIndex "completed_qty" :width 78 :align "right" :sorter false}
+                     {:title "入库状态" :dataIndex "receipt_status" :width 108 :align "center" :sorter false
+                      :render (fn [v]
+                                (r/as-element [antd/tag {:color (if (= v "completed") "green" "blue")
+                                                         :style {:marginRight 0 :fontSize 11.5}}
+                                               (case v "completed" "已完工入库" "partial" "部分入库" v)]))}
+                     {:title "入库日期" :dataIndex "receipt_date" :width 115 :align "center" :sorter false}]
+
+                    "expenses"
+                    [{:title "报销单号" :dataIndex "voucher_no" :width 138 :ellipsis true :sorter false
+                      :render (fn [v] (r/as-element [:span {:style {:fontFamily "monospace" :fontSize 12}} v]))}
+                     {:title "来源系统" :dataIndex "source_system" :width 82 :align "center" :sorter false
+                      :render (fn [v]
+                                (r/as-element [antd/tag {:color (cond (str/includes? (str v) "汇联易") "cyan"
+                                                                      (str/includes? (str v) "OA") "blue"
+                                                                      :else "default")
+                                                         :style {:marginRight 0 :fontSize 11.5}}
+                                               (or (not-empty v) "外部")]))}
+                     {:title "费用科目" :dataIndex "category" :width 88 :align "center" :sorter false
+                      :render (fn [v]
+                                (r/as-element [antd/tag {:style {:marginRight 0 :fontSize 11.5}}
+                                               (get expense-cat-labels v v)]))}
+                     {:title "费用摘要" :dataIndex "label" :width 230 :ellipsis true :sorter false}
+                     {:title "金额 (元)" :dataIndex "amount" :width 106 :align "right" :sorter false
+                      :render (fn [v]
+                                (r/as-element [:span {:style {:fontVariantNumeric "tabular-nums" :fontWeight 600 :color "#0f172a"}}
+                                               (fmt-cny v)]))}
+                     {:title "报销人" :dataIndex "employee_name" :width 72 :align "center" :sorter false}
+                     {:title "发生日期" :dataIndex "expense_date" :width 102 :align "center" :sorter false}]
+
+                    nil)]
+    (or base-cols
+        (when (seq rows)
+          (mapv (fn [k] {:title (name k) :dataIndex (name k) :width 120 :ellipsis true :sorter false})
+                (keys (first rows)))))))
 
 
 (def ^:private all-import-tabs
@@ -152,12 +230,10 @@
                                        (fn [msg]
                                          (set-busy! false)
                                          (set-err-msg! msg))))))
-        preview-cols (when (seq rows)
-                       (mapv (fn [k] {:title (name k) :dataIndex (name k) :ellipsis true})
-                             (keys (first rows))))]
+        preview-cols (preview-columns tab rows)]
     [antd/modal {:title "外部数据过渡导入中心（ERP / OA · 汇联易）"
                  :open true
-                 :width 860
+                 :width 920
                  :onCancel on-close
                  :footer (r/as-element
                            [antd/space
@@ -165,24 +241,27 @@
                             [antd/button {:type "primary" :loading busy? :disabled (empty? rows)
                                           :on-click submit!}
                              (str "确认导入 (" (count rows) " 行)")]])}
-     [:div {:style {:display "grid" :gap 12}}
+     [:div {:style {:display "flex" :flexDirection "column" :gap 12 :width "100%" :minWidth 0}}
       [antd/tabs {:activeKey tab
                   :onChange switch-tab!
                   :items tab-items}]
       [antd/alert {:type "info" :showIcon true
+                   :style {:width "100%"}
                    :message (case tab
                               "kitting" "尚水物料齐套不走手工报工：导入 ERP 导出齐套表后，自动更新 BOM 齐套率/缺件清单，并刷新挂接的「ERP齐套」计划节点进度。"
                               "work-orders" "应对当前无 MES 现状：导入 ERP 生产工单入库表，按工单号或 WBS 编号自动将对应制造任务推进为完工/部分完工并向上自动汇总。"
                               "按项目号导入 OA/汇联易差旅与费用报销单，自动归集进当前期间核算（actual）草稿版本，按报销单号幂等去重，杜绝员工二次录入。")}]
-      [:div {:style {:display "grid" :gridTemplateColumns (if (= tab "expenses") "1fr 140px 1fr" "1fr 1fr") :gap 10}}
-       [:div
+      [:div {:style {:display "grid"
+                     :gridTemplateColumns (if (= tab "expenses") "minmax(0, 1fr) 140px minmax(0, 1fr)" "minmax(0, 1fr) minmax(0, 1fr)")
+                     :gap 10 :width "100%"}}
+       [:div {:style {:minWidth 0}}
         [:div {:style {:fontSize 12 :color "#64748b" :marginBottom 4}} "导入批次号（收件箱幂等去重键）"]
         [antd/input {:value batch-no :onChange #(set-batch-no! (.. % -target -value))}]]
        (when (= tab "expenses")
-         [:div
+         [:div {:style {:minWidth 0}}
           [:div {:style {:fontSize 12 :color "#64748b" :marginBottom 4}} "核算期间"]
           [antd/input {:value period :placeholder "YYYY-MM" :onChange #(set-period! (.. % -target -value))}]])
-       [:div
+       [:div {:style {:minWidth 0}}
         [:div {:style {:fontSize 12 :color "#64748b" :marginBottom 4}} "备注说明"]
         [antd/input {:value reason :placeholder "如：12月第4周 ERP 导出快照" :onChange #(set-reason! (.. % -target -value))}]]]
       [:div {:style {:display "flex" :gap 8 :alignItems "center" :flexWrap "wrap"}}
@@ -193,9 +272,10 @@
                      :on-click #(set-csv-text! (case tab "kitting" sample-kitting "work-orders" sample-work-orders sample-expenses))}
         "填入尚水示例数据"]
        [antd/button {:size "small" :on-click #(do (set-csv-text! "") (set-result! nil))} "清空"]]
-      [antd/text-area {:rows 5 :value csv-text :style {:fontFamily "monospace" :fontSize 12}
-                            :placeholder "粘贴 CSV 内容（首行为英文字段表头）"
-                            :onChange #(set-csv-text! (.. % -target -value))}]
+      [antd/text-area {:rows 4 :value csv-text
+                       :style {:fontFamily "monospace" :fontSize 12 :width "100%"}
+                       :placeholder "粘贴 CSV 内容（首行为英文字段表头）"
+                       :onChange #(set-csv-text! (.. % -target -value))}]
       (when err-msg
         [antd/alert {:type "error" :showIcon true :message err-msg}])
       (when result
@@ -205,9 +285,11 @@
                                 "work-orders" (str "导入完成：更新 " (:updated_count result) " 条工单任务，跳过 " (:skipped_count result) " 条。")
                                 (str "归集完成：导入 " (:imported_count result) " 笔（¥" (:total_amount result) "），去重跳过 " (:skipped_count result) " 笔。"))}])
       (when (seq rows)
-        [antd/table {:rowKey (fn [_ idx] (str "row-" idx))
-                     :size "small"
-                     :pagination false
-                     :scroll {:y 180 :x true}
-                     :dataSource (clj->js rows)
-                     :columns (clj->js preview-cols)}])]]))
+        [:div {:style {:width "100%" :minWidth 0 :overflow "hidden"}}
+         [antd/table {:rowKey (fn [_ idx] (str "row-" idx))
+                      :size "small"
+                      :bordered true
+                      :pagination false
+                      :scroll {:y 200 :x "max-content"}
+                      :dataSource (clj->js rows)
+                      :columns (clj->js preview-cols)}]])]]))

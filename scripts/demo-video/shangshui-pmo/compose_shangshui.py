@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""合成尚水 PMO 实操说明视频 MP4 + SRT + storyboard.md."""
+"""合成尚水 PMO 实操说明视频 v3：逐拍 (Beat) 1:1 音画锁帧拼接，彻底消除累积漂移."""
 import json
 import re
 import subprocess
-import wave
 from pathlib import Path
-
-import numpy as np
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent.parent
 OUT = REPO / "outputs" / "pms-shangshui-pmo"
 AUDIO_DIR = OUT / "audio"
-SAMPLE_RATE = 48000
+BUILD_DIR = OUT / "_beats_build"
 
 
 def fmt_srt(ms: int) -> str:
@@ -28,20 +25,7 @@ def fmt_mmss(ms: int) -> str:
     return f"{m:02d}:{s:02d}"
 
 
-def load_wav_48k_mono(path: Path) -> np.ndarray:
-    tmp = path.with_suffix(".48k.wav")
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-i", str(path), "-ar", str(SAMPLE_RATE),
-         "-ac", "1", "-c:a", "pcm_s16le", str(tmp)],
-        check=True,
-    )
-    with wave.open(str(tmp), "rb") as wf:
-        raw = wf.readframes(wf.getnframes())
-    tmp.unlink(missing_ok=True)
-    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-
-
-def probe_duration_ms(path: Path) -> int:
+def probe_ms(path: Path) -> int:
     out = subprocess.check_output(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
@@ -56,10 +40,7 @@ def split_srt_lines(text: str, max_len: int = 26):
     for p in parts:
         while len(p) > max_len:
             cut = p.rfind("，", 0, max_len)
-            if cut < 10:
-                cut = max_len
-            else:
-                cut += 1
+            cut = max_len if cut < 10 else cut + 1
             out.append(p[:cut].strip())
             p = p[cut:].strip()
         if p:
@@ -71,39 +52,86 @@ def main():
     sb = json.loads((HERE / "storyboard.json").read_text(encoding="utf-8"))
     tl = json.loads((OUT / "timeline.json").read_text(encoding="utf-8"))
     scene_meta = {s["id"]: s for s in sb["scenes"]}
-    raw_video = Path(tl["raw_video"])
-    video_ms = probe_duration_ms(raw_video)
-    total_samples = int((video_ms / 1000.0 + 0.5) * SAMPLE_RATE)
-    mix = np.zeros(total_samples, dtype=np.float32)
 
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    for old in BUILD_DIR.glob("*.mp4"):
+        old.unlink()
+
+    concat_list = []
     srt_entries = []
+    cursor_ms = 0
+    scene_starts = {}
+
+    print("=== Beat-locked Video/Audio Alignment Report ===")
     for sc in tl["scenes"]:
-        wav = AUDIO_DIR / f"{sc['id']}.wav"
-        samples = load_wav_48k_mono(wav)
-        start_idx = int((sc["start_ms"] / 1000.0) * SAMPLE_RATE)
-        end_idx = min(total_samples, start_idx + len(samples))
-        if end_idx > start_idx:
-            mix[start_idx:end_idx] += samples[: end_idx - start_idx]
+        clip = Path(sc["clip"])
+        clip_ms = probe_ms(clip)
+        wall_ms = max(1, int(sc["wall_total_ms"]))
+        scale = clip_ms / float(wall_ms)
+        scene_starts[sc["id"]] = cursor_ms
 
-        lines = split_srt_lines(sc["text"])
-        total_chars = sum(len(ln) for ln in lines) or 1
-        cur = sc["start_ms"]
-        audio_ms = sc["audio_ms"]
-        for i, ln in enumerate(lines):
-            dur = audio_ms - (cur - sc["start_ms"]) if i == len(lines) - 1 else int(round(audio_ms * len(ln) / total_chars))
-            dur = max(650, dur)
-            srt_entries.append((cur, cur + dur, ln))
-            cur += dur
+        for beat in sc["beats"]:
+            bid = beat["id"]
+            wav = AUDIO_DIR / f"{bid}.wav"
+            aud_ms = probe_ms(wav)
+            v0 = max(0, int(round(beat["wall_start_ms"] * scale)))
+            v1 = min(clip_ms, int(round(beat["wall_end_ms"] * scale)))
+            v_dur_ms = max(250, v1 - v0)
+            target_ms = max(v_dur_ms, aud_ms)
+            pad_v_s = max(0.0, (target_ms - v_dur_ms) / 1000.0)
+            pad_a_s = max(0.0, (target_ms - aud_ms) / 1000.0)
 
-    peak = float(np.max(np.abs(mix))) if len(mix) else 0.0
-    if peak > 0.95:
-        mix = mix * (0.95 / peak)
-    mixed_wav = OUT / "mixed_narration.wav"
-    with wave.open(str(mixed_wav), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SAMPLE_RATE)
-        wf.writeframes((np.clip(mix, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes())
+            seg_path = BUILD_DIR / f"{bid}.mp4"
+            vf = (
+                f"scale=1440:900,fps=25,format=yuv420p"
+                + (f",tpad=stop_mode=clone:stop_duration={pad_v_s:.3f}" if pad_v_s > 0.005 else "")
+            )
+            af = (
+                "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+                + (f",apad=pad_dur={pad_a_s:.3f}" if pad_a_s > 0.005 else "")
+            )
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                "-ss", f"{v0 / 1000.0:.3f}",
+                "-t", f"{v_dur_ms / 1000.0:.3f}",
+                "-i", str(clip),
+                "-i", str(wav),
+                "-filter_complex", f"[0:v]{vf}[v];[1:a]{af}[a]",
+                "-map", "[v]", "-map", "[a]",
+                "-t", f"{target_ms / 1000.0:.3f}",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
+                str(seg_path),
+            ]
+            subprocess.run(cmd, check=True)
+            actual_ms = probe_ms(seg_path)
+            drift_ms = actual_ms - target_ms
+            print(f"  {bid:10s} | v_src={v_dur_ms/1000:5.2f}s | aud={aud_ms/1000:5.2f}s | out={actual_ms/1000:5.2f}s | drift={drift_ms:+4d}ms")
+            concat_list.append(seg_path)
+
+            lines = split_srt_lines(beat["text"])
+            total_chars = sum(len(ln) for ln in lines) or 1
+            cur = cursor_ms
+            for i, ln in enumerate(lines):
+                dur = aud_ms - (cur - cursor_ms) if i == len(lines) - 1 else int(round(aud_ms * len(ln) / total_chars))
+                dur = max(600, dur)
+                srt_entries.append((cur, cur + dur, ln))
+                cur += dur
+
+            cursor_ms += actual_ms
+
+    list_file = BUILD_DIR / "concat.txt"
+    list_file.write_text("\n".join(f"file '{p.name}'" for p in concat_list) + "\n", encoding="utf-8")
+    mp4_path = OUT / "hc-pms-shangshui-pmo.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-f", "concat", "-safe", "0", "-i", str(list_file),
+            "-c", "copy", "-movflags", "+faststart",
+            str(mp4_path),
+        ],
+        check=True,
+    )
 
     srt_path = OUT / "hc-pms-shangshui-pmo.zh-CN.srt"
     with srt_path.open("w", encoding="utf-8") as f:
@@ -115,52 +143,39 @@ def main():
         f"# {sb['title']}",
         "",
         f"- **示范项目**：{sb['project_name']}（`{sb['project_no']}`）",
-        f"- **成片文件**：`hc-pms-shangshui-pmo.mp4`（1440×900，H.264 / AAC 48kHz，MiMo TTS 音色 `{sb['voice']}`）",
-        f"- **字幕文件**：`hc-pms-shangshui-pmo.zh-CN.srt`（共 {len(srt_entries)} 条时间轴字幕）",
-        f"- **视频总时长**：{fmt_mmss(video_ms)}",
+        f"- **成片文件**：`hc-pms-shangshui-pmo.mp4`（1440×900，H.264 / AAC 48kHz，逐拍 1:1 锁帧拼接，MiMo TTS 音色 `{sb['voice']}`）",
+        f"- **字幕文件**：`hc-pms-shangshui-pmo.zh-CN.srt`（共 {len(srt_entries)} 条精确时间轴字幕）",
+        f"- **视频总时长**：{fmt_mmss(probe_ms(mp4_path))}",
         f"- **录制环境**：`{tl.get('base_url')}`",
         "",
-        "## 分镜总览与操作路线表",
+        "## 分镜总览表",
         "",
         "| 镜头 | 时间点 | 阶段 / 主题 | 视角角色 | 画面标题 |",
         "|------|--------|-------------|---------|---------|",
     ]
-    for idx, sc in enumerate(tl["scenes"], 1):
-        meta = scene_meta.get(sc["id"], {})
+    for idx, sc in enumerate(sb["scenes"], 1):
         lines.append(
-            f"| {idx:02d} | {fmt_mmss(sc['start_ms'])} | {meta.get('stage', '')} | {meta.get('role', '')} | {meta.get('title', '')} |"
+            f"| {idx:02d} | {fmt_mmss(scene_starts.get(sc['id'], 0))} | {sc.get('stage', '')} | {sc.get('role', '')} | {sc.get('title', '')} |"
         )
     lines.append("")
-    lines.append("## 逐镜解说剧本")
+    lines.append("## 逐拍解说剧本")
     lines.append("")
-    for idx, sc in enumerate(tl["scenes"], 1):
-        meta = scene_meta.get(sc["id"], {})
-        lines.append(f"### {idx:02d}｜{meta.get('stage', '')} · {meta.get('role', '')} — {meta.get('title', '')}（{fmt_mmss(sc['start_ms'])}）")
+    for idx, sc in enumerate(sb["scenes"], 1):
+        lines.append(f"### {idx:02d}｜{sc.get('stage', '')} · {sc.get('role', '')} — {sc.get('title', '')}（{fmt_mmss(scene_starts.get(sc['id'], 0))}）")
         lines.append("")
-        lines.append(sc["text"])
+        for b in sc["beats"]:
+            lines.append(f"- **`{b['id']}`**：{b['text']}")
         lines.append("")
     md_path.write_text("\n".join(lines), encoding="utf-8")
 
-    mp4_path = OUT / "hc-pms-shangshui-pmo.mp4"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-v", "error",
-            "-i", str(raw_video),
-            "-i", str(mixed_wav),
-            "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2",
-            "-shortest", "-movflags", "+faststart",
-            str(mp4_path),
-        ],
-        check=True,
-    )
-    mixed_wav.unlink(missing_ok=True)
+    # 清理中间片段节约空间
+    for p in BUILD_DIR.glob("*"):
+        p.unlink(missing_ok=True)
+    BUILD_DIR.rmdir()
 
-    dur = probe_duration_ms(mp4_path) / 1000.0
+    final_dur = probe_ms(mp4_path) / 1000.0
     size_mb = mp4_path.stat().st_size / (1024 * 1024)
-    print(f"COMPOSED: {mp4_path} | duration={dur:.1f}s | size={size_mb:.2f} MiB | peak={peak:.2f}")
-    print(f"SRT: {srt_path} ({len(srt_entries)} cues)")
-    print(f"STORYBOARD: {md_path}")
+    print(f"COMPOSED: {mp4_path} | duration={final_dur:.2f}s | size={size_mb:.2f} MiB | beats={len(concat_list)} | srt_cues={len(srt_entries)}")
 
 
 if __name__ == "__main__":

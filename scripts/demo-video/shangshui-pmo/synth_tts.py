@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为尚水 PMO 访谈落地实操说明视频并行合成 MiMo TTS 语音并生成 durations.json."""
+"""为尚水 PMO 实操说明视频 v3 按 Beat 并行合成 MiMo TTS 语音并生成 durations.json."""
 import base64
 import importlib.util
 import json
@@ -18,7 +18,7 @@ OUT = REPO / "outputs" / "pms-shangshui-pmo"
 AUDIO = OUT / "audio"
 
 PRONUNCIATION_RULE = (
-    "遇到所有英文缩写（如 M-E-S、Q-M-S、P-L-M、P-D-M、E-R-P、P-M-O、P-M-S、"
+    "遇到所有英文缩写（如 H-C-P-M-S、M-E-S、Q-M-S、P-L-M、P-D-M、E-R-P、P-M-O、P-M-S、"
     "W-B-S、P-B-S、B-O-M、O-A、C-S-V、B-I、P-M、P-L-C、S-I-T、F-A-T、S-A-T）"
     "必须按英文字母逐个清晰拼读，严禁连读成英文单词。"
 )
@@ -48,14 +48,14 @@ def probe_ms(wav_path: Path) -> int:
     return int(round(float(out) * 1000))
 
 
-def synth_one(api_key, base_url, model, voice, style, item):
-    sid = item["id"]
-    wav = AUDIO / f"{sid}.wav"
+def synth_one(api_key, base_url, model, voice, style, beat):
+    bid = beat["id"]
+    wav = AUDIO / f"{bid}.wav"
     if wav.exists() and wav.stat().st_size > 1000:
         ms = probe_ms(wav)
-        print(f"[Cached] {sid} -> {ms/1000:.2f}s", flush=True)
-        return sid, ms
-    speak_text = item.get("tts_text") or item["text"]
+        print(f"[Cached] {bid} -> {ms/1000:.2f}s", flush=True)
+        return bid, ms
+    speak_text = beat.get("tts_text") or beat["text"]
     client = OpenAI(api_key=api_key, base_url=base_url)
     for attempt in range(3):
         try:
@@ -66,15 +66,15 @@ def synth_one(api_key, base_url, model, voice, style, item):
                     {"role": "assistant", "content": speak_text},
                 ],
                 audio={"format": "wav", "voice": voice},
-                timeout=120,
+                timeout=90,
             )
             wav.write_bytes(base64.b64decode(comp.choices[0].message.audio.data))
             ms = probe_ms(wav)
-            print(f"[MiMo TTS] {sid} ({voice}) -> {ms/1000:.2f}s", flush=True)
-            return sid, ms
+            print(f"[MiMo TTS] {bid} ({voice}) -> {ms/1000:.2f}s", flush=True)
+            return bid, ms
         except Exception as e:
             if attempt < 2:
-                print(f"  retry {sid} #{attempt+1}: {e}", file=sys.stderr, flush=True)
+                print(f"  retry {bid} #{attempt+1}: {e}", file=sys.stderr, flush=True)
                 time.sleep(2 ** attempt)
             else:
                 raise
@@ -86,16 +86,17 @@ def main():
     api_key, base_url, model = load_mimo_credentials()
     voice = data.get("voice", "冰糖")
     style = data.get("style", "沉稳专业、条理清晰的企业级方案演示风格。")
+    beats = [b for sc in data["scenes"] for b in sc["beats"]]
     durations = {}
     with ThreadPoolExecutor(max_workers=5) as ex:
-        futs = [ex.submit(synth_one, api_key, base_url, model, voice, style, sc) for sc in data["scenes"]]
+        futs = [ex.submit(synth_one, api_key, base_url, model, voice, style, b) for b in beats]
         for f in as_completed(futs):
-            sid, ms = f.result()
-            durations[sid] = ms
-    ordered = {sc["id"]: durations[sc["id"]] for sc in data["scenes"]}
+            bid, ms = f.result()
+            durations[bid] = ms
+    ordered = {b["id"]: durations[b["id"]] for b in beats}
     (OUT / "durations.json").write_text(json.dumps(ordered, indent=2, ensure_ascii=False), encoding="utf-8")
     total = sum(ordered.values()) / 1000.0
-    print(f"TOTAL_TTS_DURATION: {total:.2f}s ({len(ordered)} scenes)", flush=True)
+    print(f"TOTAL_TTS_DURATION: {total:.2f}s ({len(ordered)} beats across {len(data['scenes'])} scenes)", flush=True)
 
 
 if __name__ == "__main__":

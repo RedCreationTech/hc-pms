@@ -42,7 +42,7 @@
                   existing (if (map? col) (:sorter col) (aget col "sorter"))]
               (cond
                 ;; 没有数据列(操作列)跳过; 已有自定义/函数 sorter 的不覆盖
-                (or (nil? di) (fn? existing)) col
+                (or (nil? di) (false? existing) (fn? existing)) col
                 ;; :sorter true 是 antd 的服务端排序模式, 没有 onChange 配合就是死的, 换成客户端排序
                 (map? col) (assoc col :sorter (column-sorter (name di)))
                 :else (js/Object.assign #js {} col #js {:sorter (column-sorter di)}))))
