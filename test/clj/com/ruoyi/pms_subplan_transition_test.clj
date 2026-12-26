@@ -221,14 +221,22 @@
                                   *svc* main-pm pid
                                   {:version (ver pid) :batch_no "KIT-B01" :rows [{:bom_code "BOM-01" :material_code "M1" :material_name "主辊" :required_qty 2 :available_qty 2 :unit "件"}]}))))))
 
-    (testing "ERP 生产工单入库导入推进任务完工 (支持子计划PM导入)"
+    (testing "ERP 生产工单入库多行批量导入推进任务完工 (支持子计划PM导入且不撞 UNIQUE(project_id,project_version))"
+      (planning/create-task! *svc* mfg-pm pid
+                             {:version (ver pid) :parent_id (:task_id mfg-sp)
+                              :wbs_code "M1-MFG.02" :name "辊系装配工单"
+                              :task_type "task" :duration_days 10 :start_date "2026-03-10"
+                              :data_source_mode "erp_wo_receipt"
+                              :external_work_order "WO-ERP-002"})
       (let [res (:result (transition/import-erp-work-orders!
                            *svc* mfg-pm pid
                            {:version (ver pid) :batch_no "WO-B01"
-                            :rows [{:work_order_no "WO-ERP-001" :planned_qty 1 :completed_qty 1 :receipt_status "completed"}]}))]
-        (is (= 1 (:updated_count res)))
+                            :rows [{:work_order_no "WO-ERP-001" :planned_qty 1 :completed_qty 1 :receipt_status "completed"}
+                                   {:work_order_no "WO-ERP-002" :planned_qty 2 :completed_qty 1 :receipt_status "partial"}]}))]
+        (is (= 2 (:updated_count res)))
         (is (= 100 (:percent_complete (first (:updated_tasks res)))))
-        (is (= "done" (:status (first (:updated_tasks res)))))))
+        (is (= "done" (:status (first (:updated_tasks res)))))
+        (is (= 50 (:percent_complete (second (:updated_tasks res)))))))
 
     (testing "OA/汇联易报销费用归集导入并按单号去重"
       (let [r1 (:result (transition/import-oa-expenses!

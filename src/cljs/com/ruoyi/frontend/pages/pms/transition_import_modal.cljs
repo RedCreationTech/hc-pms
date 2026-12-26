@@ -111,6 +111,7 @@
         [busy? set-busy!] (hooks/use-state false)
         [result set-result!] (hooks/use-state nil)
         [err-msg set-err-msg!] (hooks/use-state nil)
+        [cur-ver set-cur-ver!] (hooks/use-state (:version project))
         rows (parse-csv csv-text)
         switch-tab! (fn [k]
                       (set-tab! k)
@@ -130,13 +131,14 @@
                                      "kitting" "/transition-import/erp-kitting"
                                      "work-orders" "/transition-import/erp-work-orders"
                                      "/transition-import/oa-expenses")
-                          payload (build-payload tab project batch-no period reason rows)]
+                          payload (build-payload tab (assoc project :version (or cur-ver (:version project))) batch-no period reason rows)]
                       (set-busy! true)
                       (set-err-msg! nil)
                       (shared/request! :post (str base endpoint) payload
                                        (fn [data]
                                          (set-busy! false)
-                                         (set-result! data)
+                                         (when-let [nv (:project_version data)] (set-cur-ver! nv))
+                                         (set-result! (or (:result data) data))
                                          (antd/success! "过渡数据导入成功，已同步写入审计与收件箱")
                                          (when on-saved (on-saved data)))
                                        (fn [msg]

@@ -71,8 +71,16 @@
                today)
         actual-start (or (:actual_start task) (when (contains? #{"in_progress" "done"} new-status) dt))
         actual-end (when (= "done" new-status) (or (:actual_end task) dt))
+        pid (:project_id project)
+        cur-proj (q :pms/project {:project_id pid})
+        cur-ver (:version cur-proj)
+        existing-fb (some #(= cur-ver (:project_version %)) (q :planning/feedback {:project_id pid}))
+        fb-ver (if existing-fb
+                 (do (r/changed! (q :pms/touch-project! {:project_id pid :version cur-ver}))
+                     (inc cur-ver))
+                 cur-ver)
         record {:feedback_id (k/id)
-                :project_id (:project_id project)
+                :project_id pid
                 :task_id (:task_id task)
                 :user_id (:user_id actor)
                 :status new-status
@@ -80,7 +88,7 @@
                 :remaining_days remaining
                 :actual_start actual-start
                 :actual_end actual-end
-                :project_version (inc (:version project))
+                :project_version fb-ver
                 :comment comment}]
     (q :planning/create-feedback! record)
     (q :planning/task-progress! record)
