@@ -15,7 +15,59 @@
 
 (def fields
   "客户端允许维护的任务设计字段."
-  [:version :parent_id :wbs_code :name :task_type :duration_days :owner_id :start_date :description :node_id :stage_code :required_skills])
+  [:version :parent_id :wbs_code :name :task_type :duration_days :owner_id :start_date :description :node_id :stage_code :required_skills
+   :subplan_flag :subplan_owner_id :data_source_mode :external_work_order :window_end_date])
+
+(def data-source-modes
+  "任务数据驱动模式受控枚举."
+  #{"manual_report" "plm_release" "erp_kitting" "erp_wo_receipt"})
+
+(defn- subplan-flag?
+  "判定任务是否为独立子计划容器."
+  [task]
+  (= 1 (or (:subplan_flag task) 0)))
+
+(defn enclosing-subplan
+  "沿 parent_id 向上查找最近的子计划容器; include-self? 为真时若自身是子计划容器则返回自身."
+  [by-id task include-self?]
+  (loop [cur (if include-self? task (get by-id (:parent_id task)))
+         depth 0]
+    (cond (nil? cur) nil
+          (> depth 40) nil
+          (subplan-flag? cur) cur
+          :else (recur (get by-id (:parent_id cur)) (inc depth)))))
+
+(defn- has-perm?
+  [actor perm]
+  (or (:admin? actor)
+      (contains? (:permissions actor) "*:*:*")
+      (contains? (:permissions actor) perm)))
+
+(defn main-plan-editor?
+  "判断当前操作者是否具备全项目主计划编辑权限."
+  [q actor project]
+  (let [uid (:user_id actor)
+        member (rules/active-member q actor project)]
+    (and (has-perm? actor "pms:project:edit")
+         (or (:admin? actor)
+             (= uid (:manager_id project))
+             (contains? #{"manager" "editor"} (:role member))))))
+
+(defn- normalize-subplan-flag!
+  [type raw]
+  (let [flag (cond (or (nil? raw) (false? raw) (= 0 raw) (= "0" raw)) 0
+                   (or (true? raw) (= 1 raw) (= "1" raw)) 1
+                   :else (rules/fail! 400 "subplan_flag 必须是 0/1 或布尔值"))]
+    (when (and (= 1 flag) (not= "summary" type))
+      (rules/fail! 400 "只有汇总任务 (summary) 可以标记为独立子计划容器"))
+    flag))
+
+(defn- normalize-data-source!
+  [raw]
+  (let [mode (or (not-empty raw) "manual_report")]
+    (when-not (contains? data-source-modes mode)
+      (rules/fail! 400 "data_source_mode 必须为 manual_report/plm_release/erp_kitting/erp_wo_receipt"))
+    mode))
 
 
 (defn- node!
@@ -67,17 +119,27 @@
 
 
 (defn- task-row
-  "组装任务设计行: 必填名称/说明/阶段编码与可选负责人/结构节点, 按原 map 求值顺序逐段校验."
+  "组装任务设计行: 必填名称/说明/阶段编码与可选负责人/结构节点/子计划与数据源属性."
   [q project task-id body code start type duration]
-  {:task_id task-id :project_id (:project_id project) :parent_id (:parent_id body)
-   :wbs_code code :name (rules/text! (:name body) "任务名称" 200 true)
-   :task_type type :duration_days duration :start_date start
-   :owner_id (when (:owner_id body) (kernel/user! q project (:owner_id body) "任务负责人"))
-   :description (rules/text! (:description body) "任务说明" 2000 false)
-   :node_id (node! q project (:node_id body))
-   :stage_code (not-empty (rules/text! (:stage_code body) "阶段编码" 50 false))
-   :required_skills (required-skills! body)
-   :source_type (:source_type body) :source_id (:source_id body)})
+  (let [subplan-flag (normalize-subplan-flag! type (:subplan_flag body))
+        subplan-owner (when (:subplan_owner_id body)
+                        (kernel/user! q project (:subplan_owner_id body) "子计划负责人"))
+        window-end (when (and (some? (:window_end_date body)) (not= "" (:window_end_date body)))
+                     (rules/date! (:window_end_date body) "子计划截止红线日期"))]
+    {:task_id task-id :project_id (:project_id project) :parent_id (:parent_id body)
+     :wbs_code code :name (rules/text! (:name body) "任务名称" 200 true)
+     :task_type type :duration_days duration :start_date start
+     :owner_id (when (:owner_id body) (kernel/user! q project (:owner_id body) "任务负责人"))
+     :description (rules/text! (:description body) "任务说明" 2000 false)
+     :node_id (node! q project (:node_id body))
+     :stage_code (not-empty (rules/text! (:stage_code body) "阶段编码" 50 false))
+     :required_skills (required-skills! body)
+     :subplan_flag subplan-flag
+     :subplan_owner_id subplan-owner
+     :data_source_mode (normalize-data-source! (:data_source_mode body))
+     :external_work_order (rules/text! (:external_work_order body) "外部工单号" 100 false)
+     :window_end_date window-end
+     :source_type (:source_type body) :source_id (:source_id body)}))
 
 
 (defn- task-duration
@@ -122,12 +184,45 @@
     (store/task! q project id)))
 
 
+(defn- assert-subplan-fields-unchanged!
+  "子计划负责人无权修改子计划容器自身或委派/时间窗红线字段."
+  [body old]
+  (when (or (and (contains? body :subplan_flag)
+                 (not= (normalize-subplan-flag! (or (:task_type old) (:task_type body) "task") (:subplan_flag body))
+                       (or (:subplan_flag old) 0)))
+            (and (contains? body :subplan_owner_id)
+                 (not= (:subplan_owner_id body) (:subplan_owner_id old)))
+            (and (contains? body :window_end_date)
+                 (not= (not-empty (str (:window_end_date body))) (not-empty (str (:window_end_date old))))))
+    (rules/fail! 403 "仅主项目经理可设置独立子计划容器、负责人或时间窗红线")))
+
+(defn- subplan-mutate!
+  "支持主计划编辑者或所辖子计划负责人执行写操作, 非授权子计划一律 403."
+  ([svc actor id body event-type f]
+   (subplan-mutate! svc actor id body event-type true f))
+  ([svc actor id body event-type bump? f]
+   (kernel/mutate! svc actor id ["pms:project:edit" "pms:project:query"] body event-type {:write? false}
+                   (fn [q project]
+                     (rules/editable! project)
+                     (store/editable! q project)
+                     (let [result (f q project (main-plan-editor? q actor project))]
+                       (when bump? (store/changed! q project))
+                       result)))))
+
 (defn create!
-  "创建项目WBS任务及事务审计."
+  "创建项目WBS任务及事务审计 (主计划编辑者全项目可建; 子计划负责人仅可在所辖子计划内拆解)."
   [svc actor id body]
   (rules/object! body fields)
-  (kernel/mutate! svc actor id "pms:project:edit" body "plan.task.created"
-                  #(create-record! %1 %2 actor (dissoc body :version))))
+  (subplan-mutate! svc actor id body "plan.task.created" false
+                   (fn [q project main?]
+                     (when-not main?
+                       (let [by-id (into {} (map (juxt :task_id identity) (store/rows q project :planning/tasks)))
+                             parent (get by-id (:parent_id body))
+                             sp (when parent (enclosing-subplan by-id parent true))]
+                         (when-not (and sp (= (:user_id actor) (:subplan_owner_id sp)))
+                           (rules/fail! 403 "仅主项目经理可维护主计划，子计划负责人仅可在所辖子计划内拆解任务"))
+                         (assert-subplan-fields-unchanged! body {:subplan_flag 0 :subplan_owner_id nil :window_end_date nil})))
+                     (create-record! q project actor (dissoc body :version)))))
 
 
 (defn- type-change!
@@ -145,31 +240,47 @@
 
 
 (defn update!
-  "更新任务设计而不覆盖已上报的实际进度."
+  "更新任务设计而不覆盖已上报的实际进度 (主计划编辑者全项目可改; 子计划负责人仅可改所辖子计划严格后代)."
   [svc actor id task-id body]
   (rules/object! body fields)
-  (store/mutation! svc actor id body "plan.task.updated"
-                   (fn [q project]
+  (subplan-mutate! svc actor id body "plan.task.updated"
+                   (fn [q project main?]
                      (let [old (store/task! q project task-id)
-                           task (task-input! q project task-id (merge old (dissoc body :version)))]
-                       (type-change! q project old task)
-                       (q :planning/update-task! task)
-                       (store/task! q project task-id)))))
+                           by-id (into {} (map (juxt :task_id identity) (store/rows q project :planning/tasks)))]
+                       (when-not main?
+                         (let [sp (enclosing-subplan by-id old false)
+                               new-pid (if (contains? body :parent_id) (:parent_id body) (:parent_id old))
+                               new-parent (get by-id new-pid)
+                               new-sp (when new-parent (enclosing-subplan by-id new-parent true))]
+                           (when-not (and sp (= (:user_id actor) (:subplan_owner_id sp))
+                                          new-sp (= (:task_id sp) (:task_id new-sp)))
+                             (rules/fail! 403 "仅主项目经理可修改主计划或子计划边界，子计划负责人仅可在所辖子计划内调整任务"))
+                           (assert-subplan-fields-unchanged! body old)))
+                       (let [task (task-input! q project task-id (merge old (dissoc body :version)))]
+                         (type-change! q project old task)
+                         (q :planning/update-task! task)
+                         (store/task! q project task-id))))))
 
 
 (defn delete!
-  "只允许删除没有子任务,依赖,资源分配和反馈的未开始任务."
+  "只允许删除没有子任务,依赖,资源分配和反馈的未开始任务 (子计划负责人仅可删所辖子计划严格后代)."
   [svc actor id task-id body]
   (rules/object! body [:version])
-  (store/mutation! svc actor id body "plan.task.deleted"
-                   (fn [q project]
+  (subplan-mutate! svc actor id body "plan.task.deleted"
+                   (fn [q project main?]
                      (let [task (store/task! q project task-id)
+                           all-tasks (store/rows q project :planning/tasks)
+                           by-id (into {} (map (juxt :task_id identity) all-tasks))
                            dependencies (store/rows q project :planning/dependencies)]
+                       (when-not main?
+                         (let [sp (enclosing-subplan by-id task false)]
+                           (when-not (and sp (= (:user_id actor) (:subplan_owner_id sp)))
+                             (rules/fail! 403 "仅主项目经理或该子计划负责人可删除此任务"))))
                        (when (or (= "meeting_action" (:source_type task))
                                  (governance/task-referenced? q project task-id)
                                  (delivery/task-referenced? q project task-id)
                                  (pos? (:total (q :planning/task-finance-references {:project_id id :task_id task-id})))
-                                 (some #(= task-id (:parent_id %)) (store/rows q project :planning/tasks))
+                                 (some #(= task-id (:parent_id %)) all-tasks)
                                  (some #(or (= task-id (:predecessor_id %)) (= task-id (:successor_id %))) dependencies)
                                  (some #(= task-id (:task_id %)) (store/rows q project :planning/allocations))
                                  (some #(= task-id (:task_id %)) (store/rows q project :planning/feedback))
@@ -261,30 +372,42 @@
 
 
 (defn feedback!
-  "执行期间记录实际进度,完成任务不可回退,不修改计划设计修订."
+  "执行期间记录实际进度,完成任务不可回退,不修改计划设计修订.
+   支持主计划编辑者、所辖子计划负责人或子计划内责任人报工; ERP齐套节点禁止手工报工."
   [svc actor id task-id body]
   (rules/object! body [:version :status :percent_complete :remaining_days :comment :actual_start :actual_end])
-  (kernel/mutate! svc actor id "pms:project:edit" body "plan.task.feedback"
+  (kernel/mutate! svc actor id ["pms:project:edit" "pms:project:query"] body "plan.task.feedback" {:write? false}
                   (fn [q project]
                     (when-not (= "execution" (:status project)) (rules/fail! 409 "仅执行阶段可以反馈任务进度"))
-                    (let [task (store/task! q project task-id) status (:status body)
-                          percent (store/integer! (:percent_complete body) "完成百分比" 0 100)
-                          remaining (store/integer! (:remaining_days body) "剩余工期" 0 3650)
-                          today (str (java.time.LocalDate/now))
-                          [actual-start actual-end] (feedback-dates! body task status today)
-                          record {:feedback_id (kernel/id) :project_id id :task_id task-id :user_id (:user_id actor)
-                                  :status status :percent_complete percent :remaining_days remaining
-                                  :actual_start actual-start :actual_end actual-end
-                                  :project_version (inc (:version project))
-                                  :comment (rules/text! (:comment body) "进度说明" 2000 false)}]
-                      (when (= "summary" (:task_type task)) (rules/fail! 400 "汇总任务不能直接反馈进度"))
-                      (let [node (progress/task-node (store/rows q project :planning/tasks) task)]
-                        (when (and node (contains? (quality/paused-node-ids q project) node))
-                          (rules/fail! 409 "所属子项目/单机已局部暂停,恢复后才能反馈进度")))
-                      (feedback-progress-guard! task status percent remaining)
-                      (q :planning/create-feedback! record)
-                      (q :planning/task-progress! record)
-                      record))))
+                    (let [task (store/task! q project task-id)
+                          all-tasks (store/rows q project :planning/tasks)
+                          by-id (into {} (map (juxt :task_id identity) all-tasks))
+                          sp (enclosing-subplan by-id task false)
+                          main? (main-plan-editor? q actor project)
+                          subplan-allowed? (and sp (or (= (:user_id actor) (:subplan_owner_id sp))
+                                                       (= (:user_id actor) (:owner_id task))))]
+                      (when-not (or main? subplan-allowed?)
+                        (rules/fail! 403 "没有该任务的进度反馈权限"))
+                      (when (= "erp_kitting" (:data_source_mode task))
+                        (rules/fail! 409 "物料齐套节点采用 ERP 单向拉取模式，不支持手工报工，请使用 ERP 齐套过渡导入更新"))
+                      (let [status (:status body)
+                            percent (store/integer! (:percent_complete body) "完成百分比" 0 100)
+                            remaining (store/integer! (:remaining_days body) "剩余工期" 0 3650)
+                            today (str (java.time.LocalDate/now))
+                            [actual-start actual-end] (feedback-dates! body task status today)
+                            record {:feedback_id (kernel/id) :project_id id :task_id task-id :user_id (:user_id actor)
+                                    :status status :percent_complete percent :remaining_days remaining
+                                    :actual_start actual-start :actual_end actual-end
+                                    :project_version (inc (:version project))
+                                    :comment (rules/text! (:comment body) "进度说明" 2000 false)}]
+                        (when (= "summary" (:task_type task)) (rules/fail! 400 "汇总任务不能直接反馈进度"))
+                        (let [node (progress/task-node all-tasks task)]
+                          (when (and node (contains? (quality/paused-node-ids q project) node))
+                            (rules/fail! 409 "所属子项目/单机已局部暂停,恢复后才能反馈进度")))
+                        (feedback-progress-guard! task status percent remaining)
+                        (q :planning/create-feedback! record)
+                        (q :planning/task-progress! record)
+                        record)))))
 
 
 (defn- leaf-task?

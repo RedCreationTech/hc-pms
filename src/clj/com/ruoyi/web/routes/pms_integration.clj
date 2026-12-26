@@ -6,6 +6,7 @@
     [com.ruoyi.domain.pms.integration.inbox :as inbox]
     [com.ruoyi.domain.pms.integration.outbox :as outbox]
     [com.ruoyi.domain.pms.reopen :as reopen]
+    [com.ruoyi.domain.pms.transition-import :as transition-import]
     [com.ruoyi.web.controllers.pms-finance :as http]
     [com.ruoyi.web.controllers.pms-http :as common]))
 
@@ -34,4 +35,7 @@
    ["/projects/:id/integration/outbox/:message_id/deliver" {:post (command svc dispatch/deliver! [:message_id])}]
    ["/projects/:id/integration/outbox/:message_id/retry" {:post (command svc dispatch/retry! [:message_id])}]
    ["/projects/:id/reopen-requests" {:post (command svc reopen/request! [])}]
-   ["/projects/:id/reopen-requests/:request_id/review" {:post (command svc reopen/review! [:request_id])}]])
+   ["/projects/:id/reopen-requests/:request_id/review" {:post (command svc reopen/review! [:request_id])}]
+   ["/projects/:id/transition-import/erp-kitting" {:post (command svc transition-import/import-erp-kitting! [])}]
+   ["/projects/:id/transition-import/erp-work-orders" {:post (command svc transition-import/import-erp-work-orders! [])}]
+   ["/projects/:id/transition-import/oa-expenses" {:post (command svc transition-import/import-oa-expenses! [])}]])

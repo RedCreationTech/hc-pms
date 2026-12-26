@@ -391,6 +391,9 @@
       (:name row)]
      (when (:critical row)
        [antd/tag {:color "red" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "关键"])
+     (when (= 1 (or (:subplan_flag row) 0))
+       [antd/tag {:color "purple" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 10.5 :flexShrink 0}}
+        (str "独立子计划" (when (seq (:subplan_owner_name row)) (str "·" (:subplan_owner_name row))))])
      (when (or (:node_paused row) (= "paused" (:status row)))
        [antd/tag {:color "orange" :style {:marginLeft 6 :marginRight 0 :lineHeight "16px" :fontSize 11 :flexShrink 0}} "暂停"])
      (when (= "cancelled" (:status row))
@@ -411,6 +414,65 @@
       [:div {:style {:width (str p "%") :height "100%" :background bar-color :borderRadius 3 :transition "width 0.2s"}}]]
      [:span {:style {:fontSize 12 :color "#595959" :minWidth 32 :textAlign "right" :fontVariantNumeric "tabular-nums"}}
       (str p "%")]]))
+
+
+(def ^:private data-source-meta
+  {"manual_report" {:label "手工报工" :color "blue"}
+   "plm_release" {:label "PLM发布" :color "purple"}
+   "erp_kitting" {:label "ERP齐套(只读)" :color "cyan"}
+   "erp_wo_receipt" {:label "ERP工单入库" :color "orange"}})
+
+
+(defn- data-source-badge
+  [mode wo-no]
+  (let [m (get data-source-meta (or (not-empty mode) "manual_report") {:label "手工报工" :color "blue"})]
+    [:span {:style {:display "inline-flex" :alignItems "center" :gap 4 :flexWrap "wrap"}}
+     [antd/tag {:color (:color m) :style {:marginRight 0 :fontSize 11}} (:label m)]
+     (when (seq (or wo-no ""))
+       [:span {:style {:fontSize 10.5 :color "#64748b" :fontFamily "monospace"}} wo-no])]))
+
+
+(defn- build-subplan-tree
+  "以指定独立子计划容器为根构造聚焦下钻子树."
+  [model subplan-id]
+  (let [tasks (vec (or (:tasks model) []))
+        by-id (into {} (map (juxt :task_id identity) tasks))
+        sp (get by-id subplan-id)]
+    (when sp
+      (let [items (mapv #(assoc % :tree_key (:task_id %)) tasks)
+            grouped (group-by (fn [t] (:parent_id t)) items)
+            sorted-map (into {} (map (fn [[k vs]] [k (vec (sort-by code-sort-key vs))]) grouped))]
+        (attach-layout (assoc sp :tree_key (:task_id sp)) sorted-map 0 [] true)))))
+
+
+(defn- subplan-strip
+  "独立子计划快捷卡片条: 点击任意子计划卡片一键下钻聚焦."
+  [subplans focused-id set-focused-id!]
+  (when (seq subplans)
+    [:div {:style {:display "flex" :gap 8 :flexWrap "wrap" :marginBottom 12}}
+     (for [sp subplans
+           :let [active? (= focused-id (:task_id sp))
+                 pct (or (:rollup_percent sp) 0)
+                 conflict? (pos? (or (:conflict_count sp) 0))]]
+       ^{:key (:task_id sp)}
+       [:div {:role "button"
+              :on-click #(set-focused-id! (if active? nil (:task_id sp)))
+              :style {:padding "8px 12px" :borderRadius 8 :cursor "pointer" :minWidth 210
+                      :border (str (if active? "2px solid #1677ff" (if conflict? "1px solid #ffa39e" "1px solid #e2e8f0")))
+                      :background (cond active? "#e6f4ff" conflict? "#fff2f0" :else "#ffffff")
+                      :display "grid" :gap 4}}
+        [:div {:style {:display "flex" :justifyContent "space-between" :alignItems "center" :gap 8}}
+         [:span {:style {:fontWeight 650 :fontSize 12.5 :color (if active? "#0958d9" "#1e293b")}}
+          (:name sp)]
+         [antd/tag {:color (cond conflict? "red" (>= pct 100) "green" :else "blue")
+                    :style {:marginRight 0 :fontSize 10.5}}
+          (str pct "%")]]
+        [:div {:style {:fontSize 11 :color "#64748b" :display "flex" :gap 8 :alignItems "center"}}
+         [:span (str "责任PM: " (or (not-empty (:subplan_owner_name sp)) "未委派"))]
+         (when (seq (:window_end_date sp))
+           [:span {:style {:color (if conflict? "#cf1322" "#64748b")}} (str "红线 " (:window_end_date sp))])
+         (when conflict?
+           [antd/tag {:color "red" :style {:marginRight 0 :fontSize 10}} (str "超窗 " (:conflict_count sp))])]])]))
 
 
 (defn- owner-cell
@@ -447,8 +509,8 @@
 
 
 (defn wbs-tree-section
-  "企业级多级树状项目计划工作台 (兼容原有 E2E 选择器与所有业务操作)."
-  [{:keys [base model options editable? can-feedback? project open! open-ai! open-clone!]}]
+  "企业级多级树状项目计划工作台 (支持独立子计划分权、一键下钻聚焦、数据源标识与过渡导入)."
+  [{:keys [base model options editable? plan-open? has-subplan-manage? can-feedback? project open! open-ai! open-clone! open-transition!]}]
   (let [[view-mode set-view-mode!] (hooks/use-state "default")
         [query set-query!] (hooks/use-state "")
         [depth-limit set-depth-limit!] (hooks/use-state 99)
@@ -458,6 +520,12 @@
         [hidden-cols set-hidden-cols!] (hooks/use-state #{"actual" "source_type" "scope_base"})
         [selected-ids set-selected-ids!] (hooks/use-state [])
         [batch-busy? set-batch-busy!] (hooks/use-state false)
+        [focused-subplan-id set-focused-subplan-id!] (hooks/use-state nil)
+        subplans (vec (or (:subplans model) []))
+        focused-sp (when focused-subplan-id
+                     (first (filter #(= focused-subplan-id (:task_id %)) subplans)))
+        main-editor? (not= false (:is_main_plan_editor model))
+        can-write-any? (or editable? (and (not= false plan-open?) has-subplan-manage?))
         toggle-col! (fn [k]
                       (set-hidden-cols! (fn [s] (if (contains? s k) (disj s k) (conj s k)))))
         run-batch! (fn [action label]
@@ -478,9 +546,11 @@
                                           (set-batch-busy! false)
                                           (antd/error! (str "批量操作失败：" msg))))))
         tasks (or (:tasks model) [])
-        raw-tree (if (= view-mode "stage")
-                   (build-stage-structure-tree project model)
-                   (build-default-tree project model))
+        raw-tree (cond
+                   focused-sp (or (build-subplan-tree model (:task_id focused-sp))
+                                  (build-default-tree project model))
+                   (= view-mode "stage") (build-stage-structure-tree project model)
+                   :else (build-default-tree project model))
         all-keys (collect-expandable-keys raw-tree 99)
         active-expanded (if (nil? expanded) all-keys expanded)
         filtered (filter-tree raw-tree query)
@@ -548,6 +618,12 @@
                                (or (:rollup_status row) (:status row))
                                (:status row))]
                       (r/as-element [progress-bar-cell pct st])))}
+         {:title "数据驱动" :key "data_source_mode" :width 155
+          :render (fn [_ js-row]
+                    (let [row (js->clj js-row :keywordize-keys true)]
+                      (if (or (:is_root row) (:virtual? row))
+                        "—"
+                        (r/as-element [data-source-badge (:data_source_mode row) (:external_work_order row)]))))}
          {:title "进度偏差" :key "variance" :width 95
           :render (fn [_ js-row]
                     (let [fv (aget js-row "baseline_finish_variance")]
@@ -580,9 +656,17 @@
                                         :style {:marginRight 0 :fontSize 11}}
                               (str (get {"behind" "延后" "ahead" "提前" "added" "新增" "on_baseline" "持平"} st st)
                                    (when (and (= "behind" st) (number? fv) (pos? fv)) (str "+" fv "天")))])]))))}
-         {:title "操作" :key "actions" :width 215 :fixed "right"
+         {:title "操作" :key "actions" :width 275 :fixed "right"
           :render (fn [_ js-row]
-                    (let [row (js->clj js-row :keywordize-keys true)]
+                    (let [row (js->clj js-row :keywordize-keys true)
+                          is-sp? (= 1 (or (:subplan_flag row) 0))
+                          mode (or (not-empty (:data_source_mode row)) "manual_report")
+                          row-edit? (and (not= false plan-open?) (if (contains? row :can_edit) (boolean (:can_edit row)) editable?))
+                          row-add? (and (not= false plan-open?) (if (contains? row :can_add_child) (boolean (:can_add_child row)) (and editable? (= "summary" (:task_type row)))))
+                          row-fb? (and (not= "summary" (:task_type row))
+                                       (not= "erp_kitting" mode)
+                                       (= "execution" (:status project))
+                                       (if (contains? row :can_feedback) (boolean (:can_feedback row)) can-feedback?))]
                       (r/as-element
                         [:div {:style {:display "flex" :alignItems "center" :gap 2 :whiteSpace "nowrap"}}
                          (cond
@@ -598,7 +682,15 @@
 
                            :else
                            [:<>
-                            (when (and editable? (= "summary" (:task_type row)))
+                            (when (and is-sp? (not= focused-subplan-id (:task_id row)))
+                              [antd/button {:type "link" :size "small" :style {:padding "0 4px" :fontWeight 650 :color "#722ed1"}
+                                            :on-click #(do (set-focused-subplan-id! (:task_id row)) (set-expanded! nil))}
+                               "下钻子计划 →"])
+                            (when (and is-sp? (= focused-subplan-id (:task_id row)))
+                              [antd/button {:type "link" :size "small" :style {:padding "0 4px"}
+                                            :on-click #(do (set-focused-subplan-id! nil) (set-expanded! nil))}
+                               "← 返回主计划"])
+                            (when (and row-add? (= "summary" (:task_type row)))
                               [w/edit-button "+ 子项"
                                #(open! (forms/task-dialog base model options nil
                                                           {:parent_id (:task_id row)
@@ -606,37 +698,81 @@
                                                            :stage_code (:stage_code row)
                                                            :node_id (:node_id row)
                                                            :task_type "task" :duration_days 1}))])
-                            (when editable?
+                            (when row-edit?
                               [w/edit-button "编辑" #(open! (forms/task-dialog base model options row))])
-                            (when editable?
+                            (when row-edit?
                               [w/edit-button "删除" #(open! (remove-dialog (str base "/tasks/" (:task_id row)) "删除WBS任务"))])
-                            (when (and can-feedback? (= "execution" (:status project)) (not= "summary" (:task_type row)))
+                            (when (and (= "erp_kitting" mode) (not= "summary" (:task_type row)) open-transition!)
+                              [antd/button {:type "link" :size "small" :style {:padding "0 4px" :color "#0891b2" :fontWeight 600}
+                                            :on-click #(open-transition! "kitting")} "ERP导入"])
+                            (when row-fb?
                               [w/edit-button "反馈进度" #(open! (forms/feedback-dialog base row))])
+                            (when (and (not row-edit?) (not row-add?) (not row-fb?) (not is-sp?) (not= "erp_kitting" mode))
+                              [:span {:style {:color "#94a3b8" :fontSize 11 :padding "0 4px"}} "只读"])
                             (when (and (not= "summary" (:task_type row))
                                        (re-find #"预投|包材|直发|交货|出口|物料匹配" (str (:name row))))
                               [w/edit-button "业务单据→" #(rf/dispatch [:navigate :pms-project {:id (:project_id project) :tab "delivery"}])])])])))}]
         visible-columns (filterv #(not (contains? hidden-cols (:key % (name (or (:dataIndex %) ""))))) columns)
         scroll-x (reduce (fn [acc c] (+ acc (or (:width c) 120))) 0 visible-columns)]
-    [shared/panel "项目计划与 WBS 树" "支持项目计划 → 一级至五级计划 → 任务/里程碑多级分解, 汇总节点自动卷积进度与状态"
-     (when editable?
+        [shared/panel (if focused-sp (str "独立子计划工作区：" (:name focused-sp)) "项目计划与 WBS 树")
+     (if focused-sp
+       "已下钻至独立子计划容器，仅展示所辖专业任务块；上级汇总进度实时自动卷积"
+       "支持项目计划 → 独立子计划（分权委派/一键下钻）→ 专业任务/里程碑多级分解，汇总节点自动卷积进度与状态")
+     (when can-write-any?
        [antd/space {:size 8 :wrap true}
-        (when open-ai!
+        (when open-transition!
+          [antd/button {:style {:borderColor "#0891b2" :color "#0891b2" :background "#ecfeff" :fontWeight 600}
+                        :on-click #(open-transition! "kitting")}
+           "外部过渡导入 (ERP/汇联易)"])
+        (when (and editable? open-ai!)
           [antd/button {:style {:borderColor "#1677ff" :color "#1677ff" :background "#f0f7ff" :fontWeight 600}
                         :on-click open-ai!}
            "✦ AI 智能制定计划"])
-        (when (seq (:stages model))
+        (when (and editable? (seq (:stages model)))
           [antd/button {:on-click #(open! (forms/derive-dialog base))}
            "模板派生计划"])
-        (when open-clone!
+        (when (and editable? open-clone!)
           [antd/button {:on-click open-clone!}
            "复用标杆计划"])
-        [antd/button {:on-click #(open! (forms/task-dialog base model options nil
-                                                           {:task_type "summary" :duration_days 0
-                                                            :wbs_code (forms/next-child-code "" tasks)}))}
-         "新建一级计划"]
-        [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil))}
-         "新建WBS任务"]])
+        (when editable?
+          [antd/button {:on-click #(open! (forms/task-dialog base model options nil
+                                                             {:task_type "summary" :duration_days 0
+                                                              :wbs_code (forms/next-child-code "" tasks)}))}
+           "新建一级计划"])
+        (when editable?
+          [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil))}
+           "新建WBS任务"])
+        (when (and (not editable?) focused-sp (:can_manage focused-sp))
+          [antd/button {:type "primary" :on-click #(open! (forms/task-dialog base model options nil
+                                                                             {:parent_id (:task_id focused-sp)
+                                                                              :wbs_code (forms/next-child-code (:wbs_code focused-sp) tasks)
+                                                                              :task_type "task" :duration_days 1}))}
+           "+ 拆解本子计划任务"])])
      [:div
+      (when focused-sp
+        [:div {:style {:display "flex" :alignItems "center" :gap 12 :flexWrap "wrap"
+                       :padding "10px 14px" :marginBottom 12 :borderRadius 8
+                       :background "#eff6ff" :border "1px solid #bfdbfe"}}
+         [antd/button {:size "small" :on-click #(do (set-focused-subplan-id! nil) (set-expanded! nil))}
+          "← 返回主计划"]
+         [:span {:style {:fontSize 13 :color "#1e3a8a" :fontWeight 650}}
+          (str "整项目主计划 / " (:name focused-sp))]
+         [antd/tag {:color "purple" :style {:marginRight 0}}
+          (str "责任PM: " (or (not-empty (:subplan_owner_name focused-sp)) "未委派"))]
+         (when (seq (:window_end_date focused-sp))
+           [antd/tag {:color (if (pos? (or (:conflict_count focused-sp) 0)) "red" "blue") :style {:marginRight 0}}
+            (str "主计划红线: " (:window_end_date focused-sp))])
+         [antd/tag {:color (if (>= (or (:rollup_percent focused-sp) 0) 100) "green" "blue") :style {:marginRight 0}}
+          (str "卷积进度: " (or (:rollup_percent focused-sp) 0) "%")]
+         (when (pos? (or (:conflict_count focused-sp) 0))
+           [antd/tag {:color "red" :style {:marginRight 0}} (str "超窗冲突 " (:conflict_count focused-sp) " 项")])
+         (when-not main-editor?
+           [antd/tag {:color "gold" :style {:marginRight 0}} "子计划分权模式：仅可维护所辖子计划"])])
+      (when (and (not focused-sp) (seq subplans))
+        [:div
+         [:div {:style {:fontSize 12 :fontWeight 650 :color "#475569" :marginBottom 6}}
+          "独立子计划快速下钻（点击进入对应专业/单机分权子计划）："]
+         [subplan-strip subplans focused-subplan-id #(do (set-focused-subplan-id! %) (set-expanded! nil))]])
       [kpi-strip summary]
       [:div {:style {:display "flex" :gap 10 :alignItems "center" :flexWrap "wrap" :marginBottom 12}}
        [antd/input {:allowClear true :value query :placeholder "请输入搜索关键字 (编码 / 名称 / 执行人)"
@@ -660,7 +796,7 @@
        (when (= display-mode "table")
          [antd/button {:size "small" :type (if show-col-cfg? "primary" "default")
                        :on-click #(set-show-col-cfg! not)} "列设置"])
-       (when (and editable? (seq selected-ids))
+       (when (and can-write-any? (seq selected-ids))
          [antd/space {:size 6}
           [antd/tag {:color "blue" :style {:marginRight 0}} (str "已选 " (count selected-ids) " 条")]
           [antd/button {:size "small" :loading batch-busy? :on-click #(run-batch! "pause" "暂停")} "批量暂停"]
@@ -675,7 +811,7 @@
          [:strong {:style {:color "#475569"}} "显示列："]
          (for [[k lbl] [["wbs_code" "编码"] ["predecessors" "前置任务"] ["owner_name" "执行人"]
                         ["planned_start" "计划开始"] ["planned_end" "计划完成"]
-                        ["progress" "实际进度"] ["variance" "进度偏差"]
+                        ["progress" "实际进度"] ["data_source_mode" "数据驱动"] ["variance" "进度偏差"]
                         ["actual" "实际起止"] ["source_type" "来源"] ["scope_base" "范围/基线"]]]
            ^{:key k}
            [antd/checkbox {:checked (not (contains? hidden-cols k))
@@ -689,7 +825,7 @@
           :toggle! toggle!
           :on-edit (when editable? #(open! (forms/task-dialog base model options %)))}]
         [antd/table {:rowKey (fn [^js r _] (or (.-tree_key r) (.-task_id r)))
-                     :rowSelection (when editable?
+                     :rowSelection (when (and editable? (not focused-sp))
                                      {:selectedRowKeys (clj->js selected-ids)
                                       :onChange (fn [ks] (set-selected-ids! (vec (js->clj ks))))
                                       :getCheckboxProps (fn [^js r]

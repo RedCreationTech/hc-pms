@@ -37,7 +37,7 @@
 
 (defn- identity-fields
   "项目唯一标识与业务来源."
-  [form]
+  [form program-options]
   (let [[hint set-hint!] (hooks/use-state nil)]
     [:<>
      [:div {:style {:display "grid" :gridTemplateColumns "minmax(0, 1fr) auto" :gap 12 :alignItems "end"}}
@@ -50,6 +50,13 @@
       [antd/form-item {:name "project_type" :label "项目类型" :rules [{:required true}]}
        [antd/select {:options shared/project-types}]]
       [text-field "contract_no" "合同编号" false "关联合同"]]
+     [:div {:style {:display "grid" :gridTemplateColumns "repeat(2, minmax(0, 1fr))" :gap 16}}
+      [antd/form-item {:name "project_level" :label "项目层级"}
+       [antd/select {:options [{:value "order" :label "订单项目（默认）"}
+                               {:value "program" :label "大项目群（Program 汇总层）"}]}]]
+      [antd/form-item {:name "parent_project_id" :label "所属大项目群（可选）"}
+       [antd/select {:allowClear true :placeholder "挂接到大项目群以向上卷积"
+                     :options program-options}]]]
      [text-field "customer" "客户名称" false "客户或业主单位"]]))
 
 
@@ -149,10 +156,16 @@
         [validation set-validation!] (hooks/use-state nil)
         [busy? set-busy!] (hooks/use-state false)
         tpl-res (shared/use-resource (when-not (:project_id project) "/config/project-template") {} [])
-        templates (get-in tpl-res [:data :rows] [])]
+        templates (get-in tpl-res [:data :rows] [])
+        pgm-res (shared/use-resource "/projects" {:page 1 :page_size 100} [])
+        program-options (->> (get-in pgm-res [:data :rows] [])
+                             (filter #(and (= "program" (:project_level %))
+                                           (not= (:project_id project) (:project_id %))))
+                             (mapv #(hash-map :value (:project_id %) :label (str (:project_no %) " · " (:name %)))))]
     (hooks/use-effect
       (fn []
         (.setFieldsValue form (clj->js (merge {:project_type "equipment"
+                                               :project_level "order"
                                                :manager_id (:currentUserId options)} project)))
         js/undefined) [])
     [antd/drawer {:title (if (:project_id project) "编辑项目" "创建项目") :open true
@@ -165,7 +178,7 @@
      (when validation [shared/error-panel validation nil])
      [antd/form {:form form :layout "vertical" :disabled busy?
                  :onFinish #(submit-project! project % set-validation! set-busy! on-saved)}
-      [identity-fields form]
+      [identity-fields form program-options]
       [ownership-fields options]
       (when-not (:project_id project)
         [template-picker-field form templates])]]))

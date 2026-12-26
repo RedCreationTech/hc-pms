@@ -8,6 +8,7 @@
     [com.ruoyi.frontend.pages.pms.plan-forms :as forms]
     [com.ruoyi.frontend.pages.pms.plan-ai-studio :as ai-studio]
     [com.ruoyi.frontend.pages.pms.plan-tree :as plan-tree]
+    [com.ruoyi.frontend.pages.pms.transition-import-modal :as transition-modal]
     [com.ruoyi.frontend.pages.pms.plan-views :as views]
     [com.ruoyi.frontend.pages.pms.shared :as shared]
     [com.ruoyi.frontend.pages.pms.widgets :as w]
@@ -322,13 +323,20 @@
         [comparing set-comparing!] (hooks/use-state nil)
         [ai-open? set-ai-open!] (hooks/use-state false)
         [clone-open? set-clone-open!] (hooks/use-state false)
+        [transition-tab set-transition-tab!] (hooks/use-state nil)
         can-edit? (shared/use-permission "pms:project:edit")
         can-approve? (and (shared/use-permission "pms:plan:approve") (not (contains? #{"closed" "cancelled" "paused"} (:status project))))
-        editable? (and can-edit? (not (contains? #{"closed" "cancelled" "paused" "closing"} (:status project)))
-                       (not= "submitted" (get-in resource [:data :plan_status])))
+        plan-open? (and (not (contains? #{"closed" "cancelled" "paused" "closing"} (:status project)))
+                        (not= "submitted" (get-in resource [:data :plan_status])))
+        has-subplan-manage? (boolean (some :can_manage (get-in resource [:data :subplans])))
+        editable? (and can-edit? plan-open?)
+        can-feedback? (or can-edit? has-subplan-manage?
+                          (boolean (some :can_feedback (get-in resource [:data :tasks]))))
         context {:base base :model (:data resource) :project project :options options :editable? editable?
-                 :can-approve? can-approve? :can-feedback? can-edit? :open! set-dialog! :compare! set-comparing!
-                 :open-ai! #(set-ai-open! true) :open-clone! #(set-clone-open! true)}]
+                 :plan-open? plan-open? :has-subplan-manage? has-subplan-manage?
+                 :can-approve? can-approve? :can-feedback? can-feedback? :open! set-dialog! :compare! set-comparing!
+                 :open-ai! #(set-ai-open! true) :open-clone! #(set-clone-open! true)
+                 :open-transition! #(set-transition-tab! (or % "kitting"))}]
     [:div
      [w/resource-view resource (fn [_] [planning-content context])]
      (when dialog [w/mutation-dialog (merge dialog {:project project :on-close #(set-dialog! nil)
@@ -339,4 +347,9 @@
                                               :on-saved (fn [] (set-ai-open! false) (changed!))}])
      (when clone-open? [ai-studio/clone-plan-modal {:base base :project project
                                                     :on-close #(set-clone-open! false)
-                                                    :on-saved (fn [] (set-clone-open! false) (changed!))}])]))
+                                                    :on-saved (fn [] (set-clone-open! false) (changed!))}])
+     (when transition-tab
+       [transition-modal/transition-import-modal
+        {:base base :project project :initial-tab transition-tab
+         :on-close #(set-transition-tab! nil)
+         :on-saved (fn [_] (changed!))}])]))

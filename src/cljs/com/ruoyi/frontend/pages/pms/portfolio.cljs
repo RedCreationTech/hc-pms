@@ -108,6 +108,57 @@
     [micro-cell "低风险" (:risks_low p) "#64748b"]]])
 
 
+(defn- program-rollup-section
+  "大项目群（Program）-> 订单项目向上卷积视图."
+  [programs]
+  (when (seq programs)
+    [shared/panel "大项目群层级卷积（Program → 订单项目）" "自动汇总旗下订单项目进度、齐套率、高危风险与阻断问题，点击展开穿透各订单" nil
+     [antd/table {:rowKey "project_id" :size "small" :pagination false
+                  :dataSource (clj->js programs)
+                  :columns (clj->js
+                             [{:title "大项目群" :dataIndex "name" :width 290
+                               :render (fn [v row]
+                                         (r/as-element [:div
+                                                        [antd/tag {:color "purple" :style {:marginRight 6}} "项目群"]
+                                                        [antd/button {:type "link" :style {:padding 0 :fontWeight 650}
+                                                                      :on-click #(todo/open-project! (aget row "project_id"))} v]
+                                                        [:div {:style {:fontSize 11 :color "#94a3b8"}} (aget row "project_no")]]))}
+                              {:title "订单数" :dataIndex "child_count" :width 80}
+                              {:title "卷积进度" :dataIndex "overall_percent" :width 190
+                               :render (fn [v] (r/as-element [antd/progress {:percent (or v 0) :size "small" :style {:width 140}}]))}
+                              {:title "平均齐套" :dataIndex "kit_percent" :width 100 :render #(str (or % 0) "%")}
+                              {:title "缺件合计" :dataIndex "shortage_count" :width 85}
+                              {:title "阻断/问题" :key "issues" :width 140
+                               :render (fn [_ row]
+                                         (r/as-element [antd/space {:size 4}
+                                                        [antd/tag {:color (if (pos? (aget row "blocker_issues")) "red" "default")} (str "阻断 " (aget row "blocker_issues"))]
+                                                        [antd/tag (str "开放 " (aget row "open_issues"))]]))}
+                              {:title "高/中/低风险" :key "risks" :width 140
+                               :render (fn [_ row]
+                                         (r/as-element [antd/space {:size 4}
+                                                        [antd/tag {:color (if (pos? (aget row "risks_high")) "red" "default")} (str "高" (aget row "risks_high"))]
+                                                        [antd/tag {:color "orange"} (str "中" (aget row "risks_medium"))]
+                                                        [antd/tag (str "低" (aget row "risks_low"))]]))}])
+                  :expandable {:defaultExpandAllRows true :childrenColumnName "__nested_orders__"
+                               :expandedRowRender (fn [row]
+                                                    (let [kids (js->clj (aget row "children") :keywordize-keys true)]
+                                                      (r/as-element
+                                                        [antd/table {:rowKey "project_id" :size "small" :pagination false
+                                                                     :dataSource (clj->js kids)
+                                                                     :columns (clj->js
+                                                                                [{:title "子订单项目" :dataIndex "name" :width 260
+                                                                                  :render (fn [v r]
+                                                                                            (r/as-element [antd/button {:type "link" :size "small" :style {:padding 0}
+                                                                                                                        :on-click #(todo/open-project! (aget r "project_id") "planning")} v]))}
+                                                                                 {:title "编号" :dataIndex "project_no" :width 140}
+                                                                                 {:title "状态" :dataIndex "status" :width 95 :render #(r/as-element [shared/status-tag %])}
+                                                                                 {:title "进度" :dataIndex "overall_percent" :width 180
+                                                                                  :render (fn [v] (r/as-element [antd/progress {:percent (or v 0) :size "small" :style {:width 140}}]))}
+                                                                                 {:title "齐套" :dataIndex "kit_percent" :width 80 :render #(str (or % 0) "%")}
+                                                                                 {:title "经理" :dataIndex "manager_name" :width 95}])}])))
+                               :rowExpandable (fn [row] (pos? (count (aget row "children"))))}}]]))
+
+
 (defn- portfolio-overview-tab
   [data on-open-single]
   (let [all-projects (vec (or (:projects data) []))
@@ -139,6 +190,7 @@
       [metric "已逾期" (:overdue summary) (when (pos? (:overdue summary 0)) "#cf1322")]
       [metric "阻断问题" (:blocker_issues summary) (when (pos? (:blocker_issues summary 0)) "#cf1322")]
       [metric "待确认升级" (:escalations summary) "#722ed1"] [metric "平均进度" (str (:average_percent summary) "%") nil]]
+     [program-rollup-section (:programs data)]
      (when (seq projects)
        [:div {:style {:display "grid" :gridTemplateColumns "repeat(auto-fit, minmax(360px, 1fr))" :gap 14}}
         [ai-chart/render-chart-block (js/JSON.stringify (clj->js donut))]

@@ -15,7 +15,8 @@
   "项目允许由客户端维护的字段."
   [:project_no :name :customer :contract_no :project_type :manager_id
    :dept_id :start_date :end_date
-   :sales_order_no :customer_delivery_date :procurement_cycle_days :delivery_terms])
+   :sales_order_no :customer_delivery_date :procurement_cycle_days :delivery_terms
+   :parent_project_id :project_level])
 
 
 (def statuses
@@ -179,9 +180,22 @@
                                                        (if (<= 0 n 3650) n (fail! 400 "采购周期须为 0-3650 的整数天")))
                                                      :else (fail! 400 "采购周期须为 0-3650 的整数天")))
                      :delivery_terms (text! (:delivery_terms body) "交付条件" 200 false)
+                     :parent_project_id (let [v (:parent_project_id body)]
+                                          (when (and (some? v) (not (str/blank? (str v))))
+                                            (text! v "所属大项目群" 64 true)))
+                     :project_level (or (not-empty (:project_level body)) "order")
                      :project_type (or (:project_type body) "equipment")))]
     (when-not (contains? #{"equipment" "line" "service" "new_product" "new_technology" "special_rd" "dept_affairs"} (:project_type m))
       (fail! 400 "项目类型必须为 equipment,line,service,new_product,new_technology,special_rd 或 dept_affairs"))
+    (when-not (contains? #{"program" "order"} (:project_level m))
+      (fail! 400 "项目层级必须为 program 或 order"))
+    (when-let [pid (:parent_project_id m)]
+      (let [parent (query-fn :pms/project {:project_id pid})]
+        (when-not parent (fail! 400 "所属大项目群不存在"))
+        (when (and (= "program" (:project_level m)) (not= "program" (:project_level parent)))
+          (fail! 400 "大项目群只能挂接在另一大项目群下"))
+        (when-not (= "program" (:project_level parent))
+          (fail! 400 "所属父项目必须是 program (大项目群) 层级"))))
     (when (and (:start_date m) (:end_date m)
                (pos? (compare (:start_date m) (:end_date m))))
       (fail! 400 "结束日期不能早于开始日期"))

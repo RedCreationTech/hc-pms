@@ -183,26 +183,43 @@
 
 
 (defn conflicts
-  "主子约束冲突定位: 子项目/单机的阶段任务排程完成日晚于主计划同阶段窗口 (主计划层同阶段叶子任务的最晚完成日) 即为冲突; 读取时派生, 不落库."
+  "主子约束冲突定位: 1) 子项目/单机阶段任务排程完成日晚于主计划同阶段窗口;
+   2) 独立子计划容器 (subplan_flag=1) 设定了 window_end_date 红线时, 其后代叶子排程完成日晚于红线; 读取时派生, 不落库."
   [tasks schedule nodes]
   (let [leaves (progress/leaf-rows tasks)
+        by-id (into {} (map (juxt :task_id identity) tasks))
         rows (into {} (map (juxt :task_id identity) (:tasks schedule)))
         node-name (into {} (map (juxt :node_id :node_code) nodes))
         main-window (->> leaves
                          (filter #(and (nil? (:node %)) (some? (:stage %))))
                          (group-by :stage)
                          (map (fn [[stage items]] [stage (last (sort (keep #(:end_date (rows (:task_id %))) items)))]))
-                         (into {}))]
-    (->> leaves
-         (filter #(and (some? (:node %)) (some? (:stage %)) (get main-window (:stage %))))
-         (keep (fn [task]
-                 (let [end (:end_date (rows (:task_id task))) limit (get main-window (:stage task))]
-                   (when (and end limit (pos? (compare end limit)))
-                     {:task_id (:task_id task) :wbs_code (:wbs_code task) :name (:name task)
-                      :node_id (:node task) :node_code (node-name (:node task)) :stage (:stage task)
-                      :end_date end :main_end_date limit
-                      :days_late (.between java.time.temporal.ChronoUnit/DAYS (LocalDate/parse limit) (LocalDate/parse end))}))))
-         (sort-by (juxt :stage :node_code)) vec)))
+                         (into {}))
+        stage-conflicts (->> leaves
+                             (filter #(and (some? (:node %)) (some? (:stage %)) (get main-window (:stage %))))
+                             (keep (fn [task]
+                                     (let [end (:end_date (rows (:task_id task))) limit (get main-window (:stage task))]
+                                       (when (and end limit (pos? (compare end limit)))
+                                         {:conflict_type "stage_window"
+                                          :task_id (:task_id task) :wbs_code (:wbs_code task) :name (:name task)
+                                          :node_id (:node task) :node_code (node-name (:node task)) :stage (:stage task)
+                                          :end_date end :main_end_date limit
+                                          :days_late (.between java.time.temporal.ChronoUnit/DAYS (LocalDate/parse limit) (LocalDate/parse end))})))))
+        subplan-conflicts (->> leaves
+                               (keep (fn [task]
+                                       (when-let [sp (tasks/enclosing-subplan by-id task false)]
+                                         (let [limit (not-empty (:window_end_date sp))
+                                               end (:end_date (rows (:task_id task)))]
+                                           (when (and end limit (pos? (compare end limit)))
+                                             {:conflict_type "subplan_window"
+                                              :subplan_id (:task_id sp) :subplan_code (:wbs_code sp) :subplan_name (:name sp)
+                                              :task_id (:task_id task) :wbs_code (:wbs_code task) :name (:name task)
+                                              :node_id (:node task) :node_code (node-name (:node task)) :stage (:stage task)
+                                              :end_date end :window_end_date limit :main_end_date limit
+                                              :days_late (.between java.time.temporal.ChronoUnit/DAYS (LocalDate/parse limit) (LocalDate/parse end))}))))))]
+    (->> (concat stage-conflicts subplan-conflicts)
+         (sort-by (juxt #(or (:stage %) "") #(or (:node_code %) (:subplan_code %) "") :wbs_code))
+         vec)))
 
 
 (defn reschedule!

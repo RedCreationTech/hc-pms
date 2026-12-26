@@ -737,6 +737,9 @@
   (let [[collapsed set-collapsed!] (hooks/use-state false)
         [open-keys set-open-keys!] (hooks/use-state [])
         [settings-open? set-settings-open!] (hooks/use-state false)
+        embed? (let [params (try (js/URLSearchParams. (.-search js/window.location)) (catch js/Error _ nil))
+                     v (when params (.get params "embed"))]
+                 (or (= v "1") (= v "true")))
         user @(rf/subscribe [:auth/user])
         display-name (let [info (:user user)
                            name (or (not-empty (:nick_name info)) (not-empty (:user_name info)))]
@@ -808,7 +811,7 @@
                         :fontSize 14}}
      ;; Tab 动画样式
      [tab-animation-styles]
-     (when-not top-nav?
+     (when-not (or embed? top-nav?) 
        [:> Layout.Sider {:collapsible true
                          :collapsed collapsed
                          :onCollapse set-collapsed!
@@ -839,7 +842,12 @@
                   :onClick handle-menu-click}]])
      ;; Main area
      [:> Layout {:style {:background bg-content}}
-      [:> Layout.Header {:style {:padding "0 16px"
+      (when embed?
+        [:div {:style {:position "fixed" :top 10 :right 12 :zIndex 100 :display "flex" :gap 6 :opacity 0.65}}
+         [antd/button {:size "small" :on-click #(.reload js/window.location)} "刷新"]
+         [antd/button {:size "small" :on-click #(set! (.-href js/window.location) (.-pathname js/window.location))} "退出大屏模式"]])
+      (when-not embed?
+        [:> Layout.Header {:style {:padding "0 16px"
                                  :display "flex" :justifyContent "space-between"
                                  :alignItems "center" :height 56
                                  :background bg-header
@@ -932,18 +940,18 @@
            (subs display-name 0 1)]
           [:span {:style {:fontSize 14 :fontWeight 600 :color text-primary}} display-name]]]]
        [layout-settings/layout-settings-drawer {:open? settings-open?
-                                                :on-close #(set-settings-open! false)}]]
+                                                :on-close #(set-settings-open! false)}]])
       ;; Tab 栏
-      (when (get layout-settings :open-tags? true)
+      (when (and (not embed?) (get layout-settings :open-tags? true))
         [tab-bar])
       ;; 内容区(加 Error Boundary,避免单个页面崩溃导致整个布局白屏)
       [:> Layout.Content {:style {:margin 0
                                   :padding 0
                                   :background bg-content
-                                  :minHeight (if (get layout-settings :open-tags? true)
-                                               "calc(100vh - 96px)"
-                                               "calc(100vh - 56px)")
-                                  :paddingBottom (if (get layout-settings :show-footer? true) 36 0)
+                                  :minHeight (cond embed? "100vh"
+                                                   (get layout-settings :open-tags? true) "calc(100vh - 96px)"
+                                                   :else "calc(100vh - 56px)")
+                                  :paddingBottom (if (and (not embed?) (get layout-settings :show-footer? true)) 36 0)
                                   :position "relative"}
                           :key (name page)
                           :class "tab-content-enter"}
@@ -1011,7 +1019,7 @@
             [:div {:style {:padding 48 :textAlign "center" :color "#999" :fontSize 16}}
              "页面建设中"]))]
 
-       (when (get layout-settings :show-footer? true)
+       (when (and (not embed?) (get layout-settings :show-footer? true))
          [:div {:class "app-layout-footer"
                 :style {:position "fixed" :left content-left :right 0 :bottom 0
                         :height 36 :display "flex" :alignItems "center" :justifyContent "flex-end"

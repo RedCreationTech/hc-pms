@@ -150,6 +150,8 @@
                         _ (rules/editable! old)
                         version (rules/version! old (:version body))
                         project (merge old (rules/project-input! q (merge old body)))]
+                    (when (= id (:parent_project_id project))
+                      (rules/fail! 400 "项目不能将自身设为所属大项目群"))
                     (unique-project-no! q project)
                     (let [node (q :pms/node-code {:project_id id :node_code (:project_no project)})]
                       (when (and node (not= "main" (:node_type node)))

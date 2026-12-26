@@ -311,4 +311,4 @@ sequenceDiagram
 - **P1（核心交付拉通）**：CRM 商机合同/交底回推 + MES 车间装配实绩 + SRM 六类采购与供应商交期回传。
 - **P2（研发与经营生态）**：PLM 图纸 BOM/ECN 关联 + 销服装箱与售后工单 + BI 跨系统经营分析主题仓。
 
-> **关联文档**：关于角色使用路径与业务泳道，请参阅 [HC-PMS 产品功能白皮书](HC-PMS-产品功能白皮书.md)；关于系统边界与事实所有权摘要，请参阅 [C4 系统上下文](03-c4-context.md)；关于通用集成运行时接口字段，请参阅 [集成运行时合同](contracts/integration.md)。
+> **关联文档**：关于尚水真实 IT 约束下的单项目数据脉络与过渡打法，请参阅 [尚水单项目端到端业务流、数据脉络与缺系统过渡方案](23-shangshui-e2e-data-and-transition-plan.md)；关于 L0–L3 四层分权计划、自动卷积与一键下钻，请参阅 [多层级分权计划、向上卷积与一键下钻设计方案](24-multilevel-plan-governance-and-rollup.md)；关于角色使用路径与业务泳道，请参阅 [HC-PMS 产品功能白皮书](HC-PMS-产品功能白皮书.md)；关于系统边界与事实所有权摘要，请参阅 [C4 系统上下文](03-c4-context.md)；关于通用集成运行时接口字段，请参阅 [集成运行时合同](contracts/integration.md)。

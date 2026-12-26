@@ -15,7 +15,11 @@ UPDATE pms_plan SET calendar_json=:calendar_json WHERE project_id=:project_id
 --;;
 
 -- :name planning/tasks :? :*
-SELECT t.*,u.nick_name AS owner_name FROM pms_plan_task t LEFT JOIN sys_user u ON u.user_id=t.owner_id WHERE t.project_id=:project_id ORDER BY t.wbs_code,t.task_id
+SELECT t.*,u.nick_name AS owner_name,COALESCE(su.nick_name,su.user_name) AS subplan_owner_name
+FROM pms_plan_task t
+LEFT JOIN sys_user u ON u.user_id=t.owner_id
+LEFT JOIN sys_user su ON su.user_id=t.subplan_owner_id
+WHERE t.project_id=:project_id ORDER BY t.wbs_code,t.task_id
 --;;
 
 -- :name planning/task :? :1
@@ -27,13 +31,14 @@ SELECT task_id FROM pms_plan_task WHERE project_id=:project_id AND wbs_code=:wbs
 --;;
 
 -- :name planning/create-task! :! :n
-INSERT INTO pms_plan_task(task_id,project_id,parent_id,wbs_code,name,task_type,duration_days,owner_id,start_date,description,remaining_days,source_type,source_id,node_id,stage_code,required_skills)
-VALUES (:task_id,:project_id,:parent_id,:wbs_code,:name,:task_type,:duration_days,:owner_id,:start_date,:description,:duration_days,:source_type,:source_id,:node_id,:stage_code,:required_skills)
+INSERT INTO pms_plan_task(task_id,project_id,parent_id,wbs_code,name,task_type,duration_days,owner_id,start_date,description,remaining_days,source_type,source_id,node_id,stage_code,required_skills,subplan_flag,subplan_owner_id,data_source_mode,external_work_order,window_end_date)
+VALUES (:task_id,:project_id,:parent_id,:wbs_code,:name,:task_type,:duration_days,:owner_id,:start_date,:description,:duration_days,:source_type,:source_id,:node_id,:stage_code,:required_skills,:subplan_flag,:subplan_owner_id,:data_source_mode,:external_work_order,:window_end_date)
 --;;
 
 -- :name planning/update-task! :! :n
 UPDATE pms_plan_task SET parent_id=:parent_id,wbs_code=:wbs_code,name=:name,task_type=:task_type,
 duration_days=:duration_days,owner_id=:owner_id,start_date=:start_date,description=:description,node_id=:node_id,stage_code=:stage_code,required_skills=:required_skills,
+subplan_flag=:subplan_flag,subplan_owner_id=:subplan_owner_id,data_source_mode=:data_source_mode,external_work_order=:external_work_order,window_end_date=:window_end_date,
 remaining_days=CASE WHEN status='todo' THEN :duration_days ELSE remaining_days END
 WHERE project_id=:project_id AND task_id=:task_id
 --;;

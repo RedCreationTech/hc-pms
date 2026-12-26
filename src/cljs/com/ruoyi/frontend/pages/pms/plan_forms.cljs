@@ -37,26 +37,63 @@
     (mapv (fn [t] {:value (:task_id t) :label (label-of t)}) (sort-by :wbs_code summaries))))
 
 
+(def data-source-options
+  [{:value "manual_report" :label "手工报工（子计划/工程师）"}
+   {:value "plm_release" :label "PLM 发布回写（设计定型）"}
+   {:value "erp_kitting" :label "ERP 齐套单向拉取（只读禁报工）"}
+   {:value "erp_wo_receipt" :label "ERP 生产工单入库（免车间报工）"}])
+
+
+(defn- scoped-parent-options
+  "主计划编辑人可选全部汇总项; 子计划负责人仅可选自己负责的子计划树."
+  [model]
+  (let [tasks (:tasks model)
+        main? (not= false (:is_main_plan_editor model))]
+    (if main?
+      (parent-options tasks)
+      (let [by-id (into {} (map (juxt :task_id identity) tasks))
+            my-sp-ids (set (map :task_id (filter :can_manage (:subplans model))))
+            in-my-sp? (fn [t]
+                        (loop [cur t depth 0]
+                          (cond (nil? cur) false
+                                (> depth 40) false
+                                (contains? my-sp-ids (:task_id cur)) true
+                                :else (recur (get by-id (:parent_id cur)) (inc depth)))))]
+        (parent-options (filter in-my-sp? tasks))))))
+
+
 (defn task-fields
-  "选择汇总父项,责任人和明确的任务类型."
+  "选择汇总父项,责任人,数据驱动模式与子计划授权边界."
   [model options]
-  [{:key :wbs_code :label "WBS编号" :required? true}
-   {:key :name :label "任务名称" :required? true}
-   {:key :task_type :label "任务类型" :type :select :required? true :options (w/choices ["summary" "task" "milestone"])}
-   {:key :parent_id :label "汇总父项" :type :select
-    :options (parent-options (:tasks model))}
-   {:key :owner_id :label "责任人" :type :select :options (w/user-options (:users options))}
-   {:key :node_id :label "结构节点 (主/子/单机计划)" :type :select
-    :options (mapv #(hash-map :value (:node_id %) :label (str (:node_code %) " · " (:name %))) (:nodes model))
-    :hint "留空表示主计划层; 子项目/单机任务映射到对应节点后参与分层卷积."}
-   {:key :stage_code :label "所属阶段" :type :select
-    :options (mapv #(hash-map :value (:code %) :label (str (:code %) " · " (:name %) " (" (:weight %) "%)")) (:stages model))
-    :hint "阶段权重来自已实例化的项目模板, 用于进度卷积."}
-   {:key :duration_days :label "工期(工作日)" :type :number :min 0 :required? true
-    :hint "普通任务至少1天,汇总任务和里程碑填0."}
-   {:key :start_date :label "最早开始日期" :type :date}
-   {:key :description :label "交付内容" :type :textarea}
-   {:key :required_skills :label "所需技能" :hint "逗号分隔, 可留空; 与承担该任务的人力资源已声明技能在读取时逐条比对, 不构成门控"}])
+  (let [main? (not= false (:is_main_plan_editor model))]
+    (vec (concat
+           [{:key :wbs_code :label "WBS编号" :required? true}
+            {:key :name :label "任务名称" :required? true}
+            {:key :task_type :label "任务类型" :type :select :required? true :options (w/choices ["summary" "task" "milestone"])}
+            {:key :parent_id :label "汇总父项" :type :select
+             :options (scoped-parent-options model)}
+            {:key :owner_id :label "责任人" :type :select :options (w/user-options (:users options))}
+            {:key :data_source_mode :label "数据驱动模式" :type :select :options data-source-options
+             :hint "ERP齐套节点自动禁用手工报工，统一通过过渡导入/接口拉取。"}
+            {:key :external_work_order :label "关联外部工单 / 任务号" :hint "如 ERP 生产工单号 WO-ERP-20260301 或 PLM 任务号"}]
+           (when main?
+             [{:key :subplan_flag :label "独立子计划容器 (仅汇总任务)" :type :select
+               :options [{:value 0 :label "否（普通汇总层级）"} {:value 1 :label "是（可分权委派与一键下钻）"}]}
+              {:key :subplan_owner_id :label "子计划责任 PM" :type :select :options (w/user-options (:users options))
+               :hint "委派后该 PM 可在自己所辖子计划内自由拆解任务，无权改动主计划边界。"}
+              {:key :window_end_date :label "主计划框定截止红线" :type :date
+               :hint "子计划下任一任务排程超出该日期时，系统自动标红冲突告警。"}])
+           [{:key :node_id :label "结构节点 (主/子/单机计划)" :type :select
+             :options (mapv #(hash-map :value (:node_id %) :label (str (:node_code %) " · " (:name %))) (:nodes model))
+             :hint "留空表示主计划层; 子项目/单机任务映射到对应节点后参与分层卷积."}
+            {:key :stage_code :label "所属阶段" :type :select
+             :options (mapv #(hash-map :value (:code %) :label (str (:code %) " · " (:name %) " (" (:weight %) "%)")) (:stages model))
+             :hint "阶段权重来自已实例化的项目模板, 用于进度卷积."}
+            {:key :duration_days :label "工期(工作日)" :type :number :min 0 :required? true
+             :hint "普通任务至少1天,汇总任务和里程碑填0."}
+            {:key :start_date :label "最早开始日期" :type :date}
+            {:key :description :label "交付内容" :type :textarea}
+            {:key :required_skills :label "所需技能" :hint "逗号分隔, 可留空; 与承担该任务的人力资源已声明技能在读取时逐条比对, 不构成门控"}]))))
 
 
 (defn task-dialog
@@ -67,8 +104,15 @@
    {:title (if task "编辑WBS任务" "新建WBS任务")
     :path (str base "/tasks" (when task (str "/" (:task_id task))))
     :method (if task :put :post) :fields (task-fields model options)
-    :initial (if task (select-keys task [:wbs_code :name :task_type :parent_id :owner_id :duration_days :start_date :description :node_id :stage_code :required_skills])
-                 (merge {:task_type "task" :duration_days 1} preset))}))
+    :transform (fn [data]
+                 (cond-> data
+                   (contains? data :subplan_flag) (update :subplan_flag #(if (or (= 1 %) (= "1" %) (true? %)) 1 0))))
+    :initial (if task
+               (-> (select-keys task [:wbs_code :name :task_type :parent_id :owner_id :duration_days :start_date :description :node_id :stage_code :required_skills
+                                      :subplan_flag :subplan_owner_id :data_source_mode :external_work_order :window_end_date])
+                   (update :subplan_flag #(or % 0))
+                   (update :data_source_mode #(or (not-empty %) "manual_report")))
+               (merge {:task_type "task" :duration_days 1 :subplan_flag 0 :data_source_mode "manual_report"} preset))}))
 
 
 (defn dependency-dialog

@@ -45,11 +45,29 @@
                         raw-by-id (into {} (map (juxt :task_id identity) raw-tasks))
                         deps-by-succ (group-by :successor_id (:dependencies snapshot))
                         tree-meta (progress/tree-rollup raw-tasks)
+                        main-editor? (tasks/main-plan-editor? q actor project)
+                        nodes (vec (q :pms/nodes {:project_id (:project_id project)}))
+                        plan-conflicts (network/conflicts raw-tasks (:schedule snapshot) nodes)
+                        conflicts-by-subplan (frequencies (keep :subplan_id plan-conflicts))
                         tasks (mapv (fn [t]
                                       (let [tid (:task_id t)
                                             sched (get sched-by-id tid)
                                             meta (get tree-meta tid)
                                             level (or (:wbs_level meta) 1)
+                                            sp (tasks/enclosing-subplan raw-by-id t false)
+                                            sp-self (when (= 1 (or (:subplan_flag t) 0)) t)
+                                            sp-owned? (boolean (and sp (= (:user_id actor) (:subplan_owner_id sp))))
+                                            can-edit? (boolean (or main-editor? sp-owned?))
+                                            can-add-child? (boolean (and (= "summary" (:task_type t))
+                                                                         (or main-editor?
+                                                                             sp-owned?
+                                                                             (and sp-self (= (:user_id actor) (:subplan_owner_id sp-self))))))
+                                            mode (or (not-empty (:data_source_mode t)) "manual_report")
+                                            can-feedback? (boolean (and (not= "summary" (:task_type t))
+                                                                        (not= "erp_kitting" mode)
+                                                                        (or main-editor?
+                                                                            sp-owned?
+                                                                            (and sp (= (:user_id actor) (:owner_id t))))))
                                             preds (mapv (fn [d]
                                                           (let [pt (get raw-by-id (:predecessor_id d))]
                                                             {:dependency_id (:dependency_id d)
@@ -72,9 +90,32 @@
                                                 :rollup_percent (or (:rollup_percent meta) (or (:percent_complete t) 0))
                                                 :rollup_status (or (:rollup_status meta) (or (:status t) "todo"))
                                                 :plan_level_label (progress/plan-level-label (:task_type t) level)
+                                                :data_source_mode mode
+                                                :enclosing_subplan_id (:task_id sp)
+                                                :enclosing_subplan_name (:name sp)
+                                                :enclosing_subplan_owner_id (:subplan_owner_id sp)
+                                                :can_edit can-edit?
+                                                :can_add_child can-add-child?
+                                                :can_feedback can-feedback?
                                                 :predecessors preds})))
                                     raw-tasks)
-                        nodes (vec (q :pms/nodes {:project_id (:project_id project)}))
+                        subplans (->> tasks
+                                      (filter #(= 1 (or (:subplan_flag %) 0)))
+                                      (mapv (fn [sp]
+                                              {:task_id (:task_id sp)
+                                               :wbs_code (:wbs_code sp)
+                                               :name (:name sp)
+                                               :subplan_owner_id (:subplan_owner_id sp)
+                                               :subplan_owner_name (:subplan_owner_name sp)
+                                               :window_end_date (:window_end_date sp)
+                                               :data_source_mode (:data_source_mode sp)
+                                               :planned_start (:planned_start sp)
+                                               :planned_end (:planned_end sp)
+                                               :rollup_percent (:rollup_percent sp)
+                                               :rollup_status (:rollup_status sp)
+                                               :child_count (:child_count sp)
+                                               :conflict_count (or (get conflicts-by-subplan (:task_id sp)) 0)
+                                               :can_manage (boolean (or main-editor? (= (:user_id actor) (:subplan_owner_id sp))))})))
                         stages (network/effective-stages q project)
                         rollup (assoc (progress/rollup tasks nodes stages) :source (network/stage-weight-source q project))
                         gate-count (count (governance/records q project "gate-template"))
@@ -97,6 +138,7 @@
                         overloads (capacity/overloads q project snapshot)]
                     (merge snapshot
                            {:tasks tasks :nodes nodes :stages (or stages []) :plan_summary plan-summary
+                            :subplans subplans :is_main_plan_editor (boolean main-editor?)
                             :stage_weight_source (network/stage-weight-source q project)
                             :stage_weights (first (governance/records q project "stage-weights"))
                             :node_pauses (governance/records q project "node-pause")
@@ -108,7 +150,7 @@
                                           (scope/statements (:acceptance_criteria charter)))
                             :baseline_variance (:summary bvar)
                             :progress_rollup rollup
-                            :plan_conflicts (network/conflicts raw-tasks (:schedule snapshot) nodes)
+                            :plan_conflicts plan-conflicts
                             :earned_value evm :performance_variances variances
                             :variance_closure (ev/variance-closure-summary variances gov-actions)
                             :progress_history (->> (governance/records q project "progress-snapshot") (sort-by :snapshot_date) vec)

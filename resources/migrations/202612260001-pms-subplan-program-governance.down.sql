@@ -1,0 +1,14 @@
+ALTER TABLE pms_plan_task DROP COLUMN window_end_date;
+--;;
+ALTER TABLE pms_plan_task DROP COLUMN external_work_order;
+--;;
+ALTER TABLE pms_plan_task DROP COLUMN data_source_mode;
+--;;
+ALTER TABLE pms_plan_task DROP COLUMN subplan_owner_id;
+--;;
+ALTER TABLE pms_plan_task DROP COLUMN subplan_flag;
+--;;
+ALTER TABLE pms_project DROP COLUMN project_level;
+--;;
+ALTER TABLE pms_project DROP COLUMN parent_project_id;
+--;;

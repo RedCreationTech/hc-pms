@@ -392,7 +392,8 @@
         done-leaves (filter #(= "done" (:status %)) leaves)
         open-risks (remove #(= "closed" (:status %)) risks)]
     (merge (project-ref project)
-           {:project_type (:project_type project) :manager_name (:manager_name project) :end_date (:end_date project)
+           {:project_type (:project_type project) :project_level (or (:project_level project) "order") :parent_project_id (:parent_project_id project)
+            :manager_name (:manager_name project) :end_date (:end_date project)
             :dept_id (:dept_id project) :dept_name (or (:dept_name project) "项目管理部")
             :tasks_pending (count pending-leaves)
             :tasks_overdue (count overdue-leaves)
@@ -443,8 +444,34 @@
                         (project-card actor project {:tasks (vec (get tasks-by pid [])) :nodes (vec (get nodes-by pid []))
                                                      :gov (get gov-by pid []) :del (get del-by pid [])
                                                      :versions (get versions-by pid []) :entries (get entries-by pid [])})))
-                    projects)]
+                    projects)
+        children-by-pgm (group-by :parent_project_id (filter #(:parent_project_id %) cards))
+        programs (->> cards
+                      (filter #(= "program" (:project_level %)))
+                      (mapv (fn [pgm]
+                              (let [kids (vec (get children-by-pgm (:project_id pgm) []))
+                                    cnt (count kids)
+                                    avg-pct (if (pos? cnt) (rm/mean-int cnt (reduce + 0 (map :overall_percent kids))) (:overall_percent pgm))
+                                    avg-kit (if (pos? cnt) (rm/mean-int cnt (reduce + 0 (map #(or (:kit_percent %) 0) kids))) (or (:kit_percent pgm) 0))]
+                                {:project_id (:project_id pgm)
+                                 :project_no (:project_no pgm)
+                                 :name (:name pgm)
+                                 :status (:status pgm)
+                                 :manager_name (:manager_name pgm)
+                                 :child_count cnt
+                                 :active_count (count (filter #(contains? #{"initiated" "planning" "execution" "paused" "closing"} (:status %)) kids))
+                                 :overdue_count (count (filter #(and (some? (:days_to_end %)) (neg? (:days_to_end %)) (not (contains? #{"closed" "cancelled"} (:status %)))) kids))
+                                 :overall_percent avg-pct
+                                 :kit_percent avg-kit
+                                 :open_issues (reduce + 0 (map #(or (:open_issues %) 0) kids))
+                                 :blocker_issues (reduce + 0 (map #(or (:blocker_issues %) 0) kids))
+                                 :risks_high (reduce + 0 (map #(or (:risks_high %) 0) kids))
+                                 :risks_medium (reduce + 0 (map #(or (:risks_medium %) 0) kids))
+                                 :risks_low (reduce + 0 (map #(or (:risks_low %) 0) kids))
+                                 :shortage_count (reduce + 0 (map #(or (:shortage_count %) 0) kids))
+                                 :children kids}))))]
     {:projects cards
+     :programs programs
      :summary {:total (count cards)
                :active (count (filter #(contains? #{"initiated" "planning" "execution" "paused" "closing"} (:status %)) cards))
                :overdue (count (filter #(and (some? (:days_to_end %)) (neg? (:days_to_end %)) (not (contains? #{"closed" "cancelled"} (:status %)))) cards))
